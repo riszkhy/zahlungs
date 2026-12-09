@@ -24,6 +24,26 @@ defmodule Zahlungs.StoresTest do
     end
   end
 
+  describe "the business type and open shifts" do
+    import Zahlungs.ShiftsFixtures
+
+    test "a store's type can't change while it has an open shift" do
+      store = store_fixture()
+      user_on_shift_fixture(%{store_id: store.id})
+
+      assert {:error, changeset} = Stores.update_store(store, %{business_type: "coffee"})
+
+      assert errors_on(changeset).business_type == [
+               "Tidak bisa diubah selama ada shift yang masih buka di cabang ini."
+             ]
+
+      # Other fields still save, and so does naming the type it already has.
+      assert {:ok, store} = Stores.update_store(store, %{name: "Cabang Baru"})
+      assert {:ok, store} = Stores.update_store(store, %{business_type: "retail"})
+      assert Stores.business_type(store) == "retail"
+    end
+  end
+
   describe "create_store/1" do
     test "upcases the code and defaults to WIB and active" do
       assert {:ok, store} = Stores.create_store(%{name: "Cabang Bandung", code: " bdg1 "})

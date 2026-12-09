@@ -156,6 +156,42 @@ defmodule Zahlungs.OrganizationsTest do
     end
   end
 
+  describe "set_business_type/2" do
+    test "only an admin, by the role in the database" do
+      assert Organizations.set_business_type(user_fixture(), "coffee") == {:error, :not_admin}
+
+      admin = admin_fixture()
+      {:ok, _} = Accounts.set_user_role(admin, "cashier")
+      assert Organizations.set_business_type(admin, "coffee") == {:error, :not_admin}
+    end
+
+    test "not while a store that follows the organization has an open shift" do
+      admin = admin_fixture()
+      user_on_shift_fixture()
+
+      assert Organizations.set_business_type(admin, "coffee") == {:error, :open_shift}
+      assert Organizations.business_type(admin.organization_id) == "retail"
+    end
+
+    test "a store with its own type doesn't block it" do
+      admin = admin_fixture()
+      own = store_fixture(%{business_type: "retail"})
+      user_on_shift_fixture(%{store_id: own.id})
+
+      assert {:ok, org} = Organizations.set_business_type(admin, "coffee")
+      assert org.business_type == "coffee"
+      assert Stores.business_type(default_store()) == "coffee"
+      assert Stores.business_type(own) == "retail"
+    end
+
+    test "an unknown type is refused" do
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Organizations.set_business_type(admin_fixture(), "bar")
+
+      assert errors_on(changeset)[:business_type]
+    end
+  end
+
   describe "register/1" do
     @valid %{
       "business_name" => "Toko Berkah",
@@ -181,6 +217,33 @@ defmodule Zahlungs.OrganizationsTest do
       assert Accounts.get_user_by_email_and_password(email, "rahasia-sekali-123")
       # Registering does not move the caller into the new organization.
       assert Zahlungs.Repo.get_org_id() == before
+    end
+
+    test "signing up as a coffee shop" do
+      attrs =
+        @valid |> Map.put("email", unique_user_email()) |> Map.put("business_type", "coffee")
+
+      assert {:ok, %{organization: org, store: store}} = Organizations.register(attrs)
+
+      assert org.business_type == "coffee"
+      assert is_nil(store.business_type)
+      assert {store.name, store.code} == {"Kedai Utama", "KU"}
+    end
+
+    test "a sign-up is a shop unless it says otherwise" do
+      {:ok, %{organization: org}} =
+        Organizations.register(Map.put(@valid, "email", unique_user_email()))
+
+      assert org.business_type == "retail"
+
+      assert {:error, changeset} =
+               Organizations.register(
+                 @valid
+                 |> Map.put("email", unique_user_email())
+                 |> Map.put("business_type", "bar")
+               )
+
+      assert errors_on(changeset)[:business_type]
     end
 
     test "the owner cannot use the application until the organization is approved" do

@@ -44,11 +44,22 @@ defmodule Zahlungs.Organizations.Organization do
     )
   end
 
+  @business_types ["retail", "coffee"]
+
+  @doc "Changeset for the organization's business type (admin)."
+  def business_type_changeset(organization, attrs) do
+    organization
+    |> cast(attrs, [:business_type])
+    |> validate_required([:business_type])
+    |> validate_inclusion(:business_type, @business_types)
+  end
+
   @doc "Changeset for the business details given at sign-up."
   def registration_changeset(organization, attrs) do
     organization
-    |> cast(attrs, [:name, :phone])
-    |> validate_required([:name])
+    |> cast(attrs, [:name, :phone, :business_type])
+    |> validate_required([:name, :business_type])
+    |> validate_inclusion(:business_type, @business_types)
     |> validate_length(:name, max: 160)
     |> validate_length(:phone, max: 40)
   end
