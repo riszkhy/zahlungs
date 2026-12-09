@@ -322,7 +322,10 @@ defmodule ZahlungsWeb.ServiceLive.History do
         >
           <span class="min-w-0 flex-1">
             <span class="block truncate font-medium">{tx.product_name}</span>
-            <span class="block font-medium">{Layanan.group_digits(tx.customer_ref)}</span>
+            <span class="flex items-center font-medium">
+              {Layanan.group_digits(tx.customer_ref)}
+              <.md_copy_button value={tx.customer_ref} class="ml-1" />
+            </span>
             <span class="block truncate text-body-sm text-on-surface-variant" title={tx.code}>
               {tx.code}
             </span>
@@ -376,6 +379,7 @@ defmodule ZahlungsWeb.ServiceLive.History do
               </td>
               <td class="whitespace-nowrap px-3 py-2 align-top">
                 {Layanan.group_digits(tx.customer_ref)}
+                <.md_copy_button value={tx.customer_ref} class="ml-1" />
               </td>
               <td :if={is_nil(@current_scope.store)} class="whitespace-nowrap px-3 py-2 align-top">
                 {tx.store.name}

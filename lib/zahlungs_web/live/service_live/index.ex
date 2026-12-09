@@ -1036,8 +1036,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
         class="mt-2 flex items-center gap-3 rounded-md3-md bg-surface-container-low px-4 py-3 text-body-md"
       >
         <span class="min-w-0 flex-1">
-          <span class="block truncate font-medium">
-            {tx.product_name} · {group_digits(tx.customer_ref)}
+          <span class="flex min-w-0 items-center font-medium">
+            <span class="truncate">{tx.product_name} · {group_digits(tx.customer_ref)}</span>
+            <.md_copy_button value={tx.customer_ref} class="ml-1" />
           </span>
           <span :if={tx.token_sn} class="block break-words text-body-sm text-on-surface-variant">
             Token / SN: {token_text(tx.token_sn)}
