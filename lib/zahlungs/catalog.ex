@@ -56,7 +56,13 @@ defmodule Zahlungs.Catalog do
     |> filter_active(opts[:active])
     |> filter_in_stock(opts[:in_stock])
     |> filter_ids(opts[:ids])
+    |> filter_kind(opts[:kind])
   end
+
+  defp filter_kind(query, kind) when kind in ["goods", "menu"],
+    do: where(query, [p], p.kind == ^kind)
+
+  defp filter_kind(query, _), do: query
 
   # Non-deleted products joined with their stock in the scope's store, as the
   # named binding `:stock` (nil when the store has no row for the product).
@@ -82,10 +88,28 @@ defmodule Zahlungs.Catalog do
     end
   end
 
-  # Fills the virtual `stock` field from the joined stock.
+  # Fills the virtual `stock` field from the joined stock. A menu product has
+  # no stock units: it is always available, up to the most one sale line may
+  # hold (Product.menu_max_quantity/0), whatever rows product_stocks still has.
   defp with_stock(query) do
-    select_merge(query, [stock: st], %{stock: type(coalesce(st.stock, 0), :integer)})
+    menu_units = Product.menu_max_quantity()
+
+    select_merge(query, [p, stock: st], %{
+      stock:
+        type(
+          fragment(
+            "CASE WHEN ? = 'menu' THEN ? ELSE COALESCE(?, 0) END",
+            p.kind,
+            ^menu_units,
+            st.stock
+          ),
+          :integer
+        )
+    })
   end
+
+  # Only goods have stock: every stock figure leaves menu products out.
+  defp goods_only(query), do: where(query, [p], p.kind == "goods")
 
   defp maybe_limit(query, nil), do: query
   defp maybe_limit(query, n), do: limit(query, ^n)
@@ -94,7 +118,9 @@ defmodule Zahlungs.Catalog do
   defp maybe_offset(query, 0), do: query
   defp maybe_offset(query, n), do: offset(query, ^n)
 
-  defp filter_in_stock(query, true), do: where(query, [stock: st], coalesce(st.stock, 0) > 0)
+  defp filter_in_stock(query, true),
+    do: where(query, [p, stock: st], p.kind == "menu" or coalesce(st.stock, 0) > 0)
+
   defp filter_in_stock(query, _), do: query
 
   defp filter_search(query, term) when is_binary(term) do
@@ -179,6 +205,7 @@ defmodule Zahlungs.Catalog do
   def list_low_stock_products(%Scope{} = scope, threshold \\ 5) do
     scope
     |> products_query()
+    |> goods_only()
     |> where([p, stock: st], p.active == true and coalesce(st.stock, 0) <= ^threshold)
     |> order_by([stock: st], asc: coalesce(st.stock, 0))
     |> with_stock()
@@ -190,7 +217,7 @@ defmodule Zahlungs.Catalog do
   retail (potential profit), plus low-stock and out-of-stock product lists.
   """
   def stock_report(%Scope{} = scope, threshold \\ 5) do
-    base = scope |> products_query() |> where([p], p.active == true)
+    base = scope |> products_query() |> goods_only() |> where([p], p.active == true)
 
     summary =
       Repo.one(
@@ -259,6 +286,10 @@ defmodule Zahlungs.Catalog do
   defp put_stock(scope, product, changeset) do
     case {Ecto.Changeset.fetch_change(changeset, :stock), scope.store} do
       {:error, _store} ->
+        :ok
+
+      # A menu product has no stock units.
+      {_stock, _store} when product.kind == "menu" ->
         :ok
 
       # Stock belongs to a store; an admin looking at all stores must pick one.
