@@ -13,6 +13,9 @@ defmodule Zahlungs.Sales.SaleItem do
     # copied, like the prices). line_total = unit_price × quantity − discount.
     field :discount, :decimal, default: Decimal.new(0)
     field :promotion_name, :string
+    # Did this line take units out of stock (goods)? Copied at sale time, so a
+    # return or void puts back only what was taken, whatever the product is now.
+    field :stocked, :boolean, default: true
 
     belongs_to :sale, Zahlungs.Sales.Sale
     belongs_to :product, Zahlungs.Catalog.Product
@@ -36,7 +39,8 @@ defmodule Zahlungs.Sales.SaleItem do
       :supplier_id,
       :discount,
       :promotion_id,
-      :promotion_name
+      :promotion_name,
+      :stocked
     ])
     |> validate_required([:quantity, :unit_price, :line_total])
     |> validate_number(:quantity, greater_than: 0)

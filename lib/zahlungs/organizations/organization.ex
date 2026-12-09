@@ -23,6 +23,9 @@ defmodule Zahlungs.Organizations.Organization do
     # The most a cashier may take off a sale by hand, in percent of its
     # subtotal; nil = no limit. Set by the organization's admin.
     field :max_cashier_discount_percent, :decimal
+    # "retail" (Toko) or "coffee" (Kedai kopi); a store without its own type
+    # follows this one (Stores.business_type/1).
+    field :business_type, :string, default: "retail"
 
     belongs_to :reviewed_by, Zahlungs.Accounts.User
 

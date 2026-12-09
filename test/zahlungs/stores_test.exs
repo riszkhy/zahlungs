@@ -11,6 +11,19 @@ defmodule Zahlungs.StoresTest do
     admin
   end
 
+  describe "business_type/1" do
+    test "a store follows its organization's type until it has its own" do
+      store = store_fixture()
+      assert Stores.business_type(store) == "retail"
+
+      {:ok, store} = Stores.update_store(store, %{business_type: "coffee"})
+      assert Stores.business_type(store) == "coffee"
+
+      assert {:error, changeset} = Stores.update_store(store, %{business_type: "bar"})
+      assert errors_on(changeset)[:business_type]
+    end
+  end
+
   describe "create_store/1" do
     test "upcases the code and defaults to WIB and active" do
       assert {:ok, store} = Stores.create_store(%{name: "Cabang Bandung", code: " bdg1 "})

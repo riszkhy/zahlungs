@@ -87,6 +87,25 @@ defmodule Zahlungs.Stores do
     })
   end
 
+  @business_types [{"Toko", "retail"}, {"Kedai kopi", "coffee"}]
+
+  @doc "The business types, as `{label, value}` for a select."
+  def business_types, do: @business_types
+
+  @doc """
+  The store's effective business type: its own, or its organization's when
+  it has none (`nil` = follow the organization).
+  """
+  def business_type(%Store{business_type: type}) when type in ["retail", "coffee"], do: type
+
+  def business_type(%Store{organization_id: org_id}) do
+    Repo.one(
+      from o in Zahlungs.Organizations.Organization,
+        where: o.id == ^org_id,
+        select: o.business_type
+    ) || "retail"
+  end
+
   def update_store(%Store{} = store, attrs) do
     store
     |> Store.changeset(attrs)

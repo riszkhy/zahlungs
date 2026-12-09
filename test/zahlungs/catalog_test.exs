@@ -7,6 +7,32 @@ defmodule Zahlungs.CatalogTest do
   import Zahlungs.CatalogFixtures
   import Zahlungs.StoresFixtures
 
+  describe "product kind" do
+    test "a menu product loses barcode and consignment" do
+      supplier = supplier_fixture()
+
+      product =
+        product_fixture(%{
+          kind: "menu",
+          barcode: "8990001#{System.unique_integer([:positive])}",
+          consignment: true,
+          supplier_id: supplier.id
+        })
+
+      assert product.kind == "menu"
+      assert is_nil(product.barcode)
+      assert product.consignment == false
+      assert product_fixture().kind == "goods"
+    end
+
+    test "an unknown kind is refused" do
+      assert {:error, changeset} =
+               Catalog.create_product(store_scope(), %{name: "X", price: 1, kind: "food"})
+
+      assert errors_on(changeset)[:kind]
+    end
+  end
+
   describe "categories" do
     test "create_category/1 with valid data creates a category" do
       # Use a unique name: dev and test share one database, so a hardcoded name
