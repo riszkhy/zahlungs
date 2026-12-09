@@ -35,6 +35,33 @@ defmodule ZahlungsWeb.MdComponents do
     """
   end
 
+  @doc """
+  A small icon button that puts `value` on the clipboard, e.g. a customer
+  number as stored (no grouping spaces) so it pastes straight into the
+  provider's app. The copy is done by the `"zahlungs:copy"` listener in
+  `assets/js/app.js`, which shows a check mark for a moment.
+  """
+  attr :value, :string, required: true
+  attr :class, :any, default: nil
+
+  def md_copy_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-click={JS.dispatch("zahlungs:copy")}
+      data-copy={@value}
+      aria-label={"Salin nomor #{@value}"}
+      title="Salin nomor"
+      class={[
+        "md-state inline-flex size-7 shrink-0 items-center justify-center rounded-full align-middle text-on-surface-variant hover:text-primary",
+        @class
+      ]}
+    >
+      <.md_icon name="copy" class="size-4" />
+    </button>
+    """
+  end
+
   defp icon_path("search"),
     do:
       "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
@@ -62,6 +89,10 @@ defmodule ZahlungsWeb.MdComponents do
   defp icon_path("receipt"),
     do:
       "M18 17H6v-2h12v2zm0-4H6v-2h12v2zm0-4H6V7h12v2zM3 22l1.5-1.5L6 22l1.5-1.5L9 22l1.5-1.5L12 22l1.5-1.5L15 22l1.5-1.5L18 22l1.5-1.5L21 22V2l-1.5 1.5L18 2l-1.5 1.5L15 2l-1.5 1.5L12 2l-1.5 1.5L9 2 7.5 3.5 6 2 4.5 3.5 3 2v20z"
+
+  defp icon_path("copy"),
+    do:
+      "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
 
   defp icon_path("person"),
     do:

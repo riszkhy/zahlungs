@@ -266,6 +266,56 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", info => topbar.show())
 window.addEventListener("phx:page-loading-stop", info => topbar.hide())
 
+// Copy button (JS.dispatch("zahlungs:copy") on an element with data-copy):
+// puts the value on the clipboard and shows a check mark for a moment.
+// navigator.clipboard needs a secure context (HTTPS or localhost); on plain
+// HTTP in the shop's LAN fall back to a hidden textarea + execCommand.
+const CHECK_PATH = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
+
+const copyText = text => {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text)
+  }
+
+  return new Promise((resolve, reject) => {
+    const area = document.createElement("textarea")
+    area.value = text
+    area.setAttribute("readonly", "")
+    area.style.position = "fixed"
+    area.style.opacity = "0"
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand("copy")
+    document.body.removeChild(area)
+    ok ? resolve() : reject(new Error("copy failed"))
+  })
+}
+
+window.addEventListener("zahlungs:copy", event => {
+  const button = event.target
+  const value = button.dataset.copy
+  if (!value) return
+
+  copyText(value).then(() => {
+    const path = button.querySelector("svg path")
+    const original = path && path.getAttribute("d")
+    const title = button.getAttribute("title")
+
+    if (path) path.setAttribute("d", CHECK_PATH)
+    button.setAttribute("title", "Tersalin")
+    button.classList.add("text-primary")
+
+    clearTimeout(button._copyTimer)
+    button._copyTimer = setTimeout(() => {
+      if (path && original) path.setAttribute("d", original)
+      button.setAttribute("title", title === "Tersalin" ? "Salin nomor" : title)
+      button.classList.remove("text-primary")
+    }, 1500)
+  }).catch(() => {
+    button.setAttribute("title", "Gagal menyalin")
+  })
+})
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 

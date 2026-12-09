@@ -7,6 +7,19 @@ defmodule ZahlungsWeb.MdComponentsTest do
 
   defp slot(text), do: [%{inner_block: fn _, _ -> text end}]
 
+  describe "md_copy_button" do
+    test "copies its value through the zahlungs:copy listener" do
+      html = render_component(&MdComponents.md_copy_button/1, value: "081234567890")
+
+      [button] = Regex.run(~r/<button[^>]*>/, html)
+      assert button =~ ~s(type="button")
+      assert button =~ ~s(data-copy="081234567890")
+      assert button =~ ~s(aria-label="Salin nomor 081234567890")
+      assert button =~ "zahlungs:copy"
+      assert html =~ "<svg"
+    end
+  end
+
   describe "md_button" do
     test "each variant has its colours and no uppercase" do
       for {variant, class} <- [

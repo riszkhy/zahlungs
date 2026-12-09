@@ -160,6 +160,27 @@ defmodule ZahlungsWeb.ServiceHistoryLiveTest do
       assert actions =~ "Koreksi status"
     end
 
+    test "the customer number has a copy button, in a row and in a card", %{
+      cashier: cashier,
+      pulsa: pulsa
+    } do
+      tx = service_fixture(cashier, pulsa)
+      html = ServiceLive.History |> mount_live(cashier) |> html()
+
+      [row] = Regex.run(~r/<tr[^>]*id="service-history-#{tx.id}".*?<\/tr>/s, html)
+      [card] = Regex.run(~r/<div[^>]*id="service-card-#{tx.id}".*?<\/div>/s, html)
+
+      for part <- [row, card] do
+        [button] = Regex.run(~r/<button[^>]*data-copy=[^>]*>.*?<\/button>/s, part)
+        # The digits exactly as stored, without the grouping spaces shown.
+        assert button =~ ~s(data-copy="#{tx.customer_ref}")
+        assert button =~ ~s(type="button")
+        assert button =~ ~s(aria-label="Salin nomor #{tx.customer_ref}")
+        assert button =~ "zahlungs:copy"
+        assert button =~ "<svg"
+      end
+    end
+
     test "a card puts the code on its own line", %{cashier: cashier, pulsa: pulsa} do
       tx = service_fixture(cashier, pulsa)
       html = ServiceLive.History |> mount_live(cashier) |> html()

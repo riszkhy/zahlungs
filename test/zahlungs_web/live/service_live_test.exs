@@ -368,6 +368,20 @@ defmodule ZahlungsWeb.ServiceLiveTest do
       assert html =~ ~r/id="history-#{tx.id}".*?bg-error-container[^>]*>\s*Gagal/s
     end
 
+    test "a service in the shift history has a copy button for its number", ctx do
+      tx = service_fixture(ctx.cashier, ctx.product)
+
+      html =
+        ServiceLive.Index
+        |> mount_live(ctx.cashier)
+        |> event("mark_failed", %{"transaction_id" => tx.id, "reason" => "nomor tidak aktif"})
+        |> html()
+
+      [row] = Regex.run(~r/<div[^>]*id="history-#{tx.id}".*?<button[^>]*data-copy=[^>]*>/s, html)
+      assert row =~ ~s(data-copy="#{tx.customer_ref}")
+      assert row =~ ~s(aria-label="Salin nomor #{tx.customer_ref}")
+    end
+
     test "no old classes are left below the panel", ctx do
       _processing = service_fixture(ctx.cashier, ctx.product)
       failed = service_fixture(ctx.cashier, ctx.product)
