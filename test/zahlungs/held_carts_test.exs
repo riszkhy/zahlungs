@@ -20,6 +20,34 @@ defmodule Zahlungs.HeldCartsTest do
     %{user: user, shift: Shifts.current_shift(user), product: product_fixture()}
   end
 
+  describe "menu items" do
+    defp coffee_cashier do
+      store = store_fixture(%{business_type: "coffee"})
+      {store, user_on_shift_fixture(%{store_id: store.id})}
+    end
+
+    test "a held menu item comes back whole in a coffee store" do
+      {_store, cashier} = coffee_cashier()
+      menu = product_fixture(%{kind: "menu"})
+
+      {:ok, held} = HeldCarts.hold(cashier, [%{product_id: menu.id, quantity: 5}], %{})
+      assert {:ok, %{items: [item], adjusted: 0}} = HeldCarts.resume(cashier, held.id)
+      assert {item.product.id, item.quantity} == {menu.id, 5}
+    end
+
+    test "a held menu item is dropped once its store is retail" do
+      {store, cashier} = coffee_cashier()
+      menu = product_fixture(%{kind: "menu"})
+      {:ok, held} = HeldCarts.hold(cashier, [%{product_id: menu.id, quantity: 2}], %{})
+
+      {:ok, _} = Shifts.close_shift(Shifts.current_shift(cashier), 0)
+      {:ok, _} = Zahlungs.Stores.update_store(store, %{business_type: "retail"})
+      shift_fixture(cashier)
+
+      assert {:ok, %{items: [], adjusted: 1}} = HeldCarts.resume(cashier, held.id)
+    end
+  end
+
   describe "hold/3" do
     test "needs an open shift", %{product: p} do
       assert HeldCarts.hold(user_fixture(), [%{product_id: p.id, quantity: 1}], %{}) ==
