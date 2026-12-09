@@ -64,6 +64,30 @@ defmodule Zahlungs.CatalogTest do
              |> Map.get(:stock) == Product.menu_max_quantity()
     end
 
+    test "a menu turned goods again starts at zero in every store" do
+      other = store_fixture()
+      goods = product_fixture(%{stock: 3})
+      {:ok, goods} = Catalog.update_product(store_scope(other), goods, %{stock: 4})
+
+      {:ok, menu} = Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+      {:ok, _} = Catalog.update_product(store_scope(), menu, %{kind: "goods"})
+
+      assert stock_of(goods) == 0
+      assert stock_of(goods, other) == 0
+    end
+
+    test "a menu turned goods with a stock gets that stock in the scope's store only" do
+      other = store_fixture()
+      goods = product_fixture(%{stock: 3})
+      {:ok, goods} = Catalog.update_product(store_scope(other), goods, %{stock: 4})
+      {:ok, menu} = Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+
+      {:ok, _} = Catalog.update_product(store_scope(), menu, %{kind: "goods", stock: 7})
+
+      assert stock_of(goods) == 7
+      assert stock_of(goods, other) == 0
+    end
+
     test "saving a menu product writes no stock row" do
       menu = product_fixture(%{kind: "menu", stock: 7})
       assert is_nil(Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: menu.id))

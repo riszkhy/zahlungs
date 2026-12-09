@@ -298,11 +298,11 @@ defmodule Zahlungs.SalesTest do
       {:ok, sale} =
         Sales.create_sale(user, [%{product_id: goods.id, quantity: 2}], %{amount_paid: "2000"})
 
-      {:ok, menu} = Zahlungs.Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+      {:ok, _menu} = Zahlungs.Catalog.update_product(store_scope(), goods, %{kind: "menu"})
       assert {:ok, _} = Sales.return_sale(sale)
 
-      {:ok, _} = Zahlungs.Catalog.update_product(store_scope(), menu, %{kind: "goods"})
-      assert stock_of(goods) == 10
+      row = Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: goods.id)
+      assert row.stock == 10
     end
   end
 

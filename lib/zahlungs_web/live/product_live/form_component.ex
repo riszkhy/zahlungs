@@ -181,6 +181,10 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   @impl true
   def update(%{product: product} = assigns, socket) do
+    # A menu product's "stock" is only the cap on a sale line (999); if it is
+    # turned into goods here, its stock starts at 0, as Catalog sets it.
+    product = if product.kind == "menu", do: %{product | stock: 0}, else: product
+
     {:ok,
      socket
      |> assign(assigns)

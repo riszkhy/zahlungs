@@ -275,12 +275,25 @@ defmodule Zahlungs.Catalog do
   defp save_with_stock(changeset, scope, save) do
     Repo.transaction(fn ->
       with {:ok, product} <- save.(changeset),
+           :ok <- reset_stock_back_to_goods(product, changeset),
            :ok <- put_stock(scope, product, changeset) do
         product
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  # A menu product turned goods again starts at zero in every store: the rows
+  # it had as goods before are months old by now (they were never read as menu).
+  defp reset_stock_back_to_goods(product, changeset) do
+    if changeset.data.kind == "menu" and product.kind == "goods" do
+      Repo.update_all(from(ps in ProductStock, where: ps.product_id == ^product.id),
+        set: [stock: 0, updated_at: now()]
+      )
+    end
+
+    :ok
   end
 
   defp put_stock(scope, product, changeset) do

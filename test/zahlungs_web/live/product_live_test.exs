@@ -78,6 +78,23 @@ defmodule ZahlungsWeb.ProductLiveTest do
       assert html =~ ~s(name="product[stock]")
     end
 
+    test "editing a menu product starts its stock field at 0, not 999" do
+      {:ok, socket} =
+        ProductLive.FormComponent.update(
+          %{
+            id: 1,
+            product: %Product{kind: "menu", stock: Product.menu_max_quantity()},
+            action: :edit,
+            title: "Edit Product",
+            scope: store_scope(),
+            patch: "/products"
+          },
+          %Phoenix.LiveView.Socket{}
+        )
+
+      assert socket.assigns.form[:stock].value == 0
+    end
+
     test "a menu product has no barcode, consignment or stock fields" do
       html = render_form(%Product{kind: "menu"})
 
