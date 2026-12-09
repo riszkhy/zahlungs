@@ -72,6 +72,7 @@ defmodule ZahlungsWeb.CashierLive do
     assign(socket,
       shift: shift,
       sale_scope: sale_scope,
+      business_type: business_type(shift, sale_scope),
       promotions: promotions(shift, sale_scope)
     )
   end
@@ -101,6 +102,11 @@ defmodule ZahlungsWeb.CashierLive do
     |> assign_totals()
   end
 
+  # "coffee" shows menu items and hides the camera. The open shift's store
+  # decides, and the sale checks it again.
+  defp business_type(nil, _sale_scope), do: "retail"
+  defp business_type(_shift, sale_scope), do: Zahlungs.Stores.business_type(sale_scope.store)
+
   defp promotions(nil, _sale_scope), do: []
 
   defp promotions(_shift, sale_scope) do
@@ -129,12 +135,14 @@ defmodule ZahlungsWeb.CashierLive do
   defp load_products(socket) do
     results =
       if socket.assigns.shift do
-        Catalog.list_products(socket.assigns.sale_scope,
-          search: socket.assigns.search,
-          category_id: socket.assigns.category_id,
-          active: true,
-          in_stock: true,
-          limit: @tile_limit
+        Catalog.list_products(
+          socket.assigns.sale_scope,
+          [
+            search: socket.assigns.search,
+            category_id: socket.assigns.category_id,
+            active: true,
+            limit: @tile_limit
+          ] ++ tile_filter(socket.assigns.business_type)
         )
       else
         []
@@ -142,6 +150,19 @@ defmodule ZahlungsWeb.CashierLive do
 
     assign(socket, :results, results)
   end
+
+  # A shop lists goods in stock; a coffee shop its menu and its goods, the
+  # sold-out ones too (shown "Habis").
+  defp tile_filter("coffee"), do: []
+  defp tile_filter(_retail), do: [kind: "goods", in_stock: true]
+
+  # What this screen can't sell: goods with nothing left, a menu item in a shop.
+  defp unsellable(%{kind: "menu"}, "retail"), do: "Produk ini hanya dijual di kedai."
+
+  defp unsellable(%{kind: "goods", stock: stock}, _type) when stock <= 0,
+    do: "Product is out of stock."
+
+  defp unsellable(_product, _type), do: nil
 
   # How many carts are held in the open shift's store (Tunda).
   defp load_held_count(socket) do
@@ -324,21 +345,24 @@ defmodule ZahlungsWeb.CashierLive do
          |> push_event("beep", %{type: "error"})
          |> put_flash(:error, "No product found for \"#{String.trim(code)}\".")}
 
-      %{stock: stock} when stock <= 0 ->
-        {:noreply,
-         socket
-         |> push_event("beep", %{type: "error"})
-         |> put_flash(:error, "Product is out of stock.")}
-
       product ->
-        {:noreply,
-         socket
-         |> add_to_cart(product)
-         |> assign(:search, "")
-         |> load_products()
-         |> assign_totals()
-         |> push_event("beep", %{type: "ok"})
-         |> put_flash(:info, "Added #{product.name}.")}
+        case unsellable(product, socket.assigns.business_type) do
+          nil ->
+            {:noreply,
+             socket
+             |> add_to_cart(product)
+             |> assign(:search, "")
+             |> load_products()
+             |> assign_totals()
+             |> push_event("beep", %{type: "ok"})
+             |> put_flash(:info, "Added #{product.name}.")}
+
+          message ->
+            {:noreply,
+             socket
+             |> push_event("beep", %{type: "error"})
+             |> put_flash(:error, message)}
+        end
     end
   end
 
@@ -368,7 +392,7 @@ defmodule ZahlungsWeb.CashierLive do
     product = Enum.find(socket.assigns.results, &(&1.id == id))
 
     socket =
-      if product,
+      if product && is_nil(unsellable(product, socket.assigns.business_type)),
         do: socket |> add_to_cart(product) |> push_event("beep", %{type: "ok"}),
         else: socket
 
@@ -947,6 +971,8 @@ defmodule ZahlungsWeb.CashierLive do
   defp error_message(:invalid_tax), do: "Pajak tidak boleh negatif."
   defp error_message(:no_open_shift), do: "Shift belum dibuka atau sudah ditutup."
   defp error_message({:insufficient_stock, name}), do: "Insufficient stock for #{name}."
+  defp error_message({:not_sold_here, name}), do: "#{name} hanya dijual di kedai."
+  defp error_message(:quantity_too_large), do: "Jumlah menu paling banyak 999 per baris."
   defp error_message(:over_credit_limit), do: "Melebihi limit piutang pelanggan."
   defp error_message(:customer_inactive), do: "Pelanggan nonaktif."
   defp error_message(:customer_required), do: "Pilih pelanggan dulu."
@@ -1115,7 +1141,7 @@ defmodule ZahlungsWeb.CashierLive do
               phx-debounce="200"
               autocomplete="off"
             >
-              <:trailing>
+              <:trailing :if={@business_type != "coffee"}>
                 <button
                   type="button"
                   phx-click="toggle_camera"
@@ -1131,7 +1157,7 @@ defmodule ZahlungsWeb.CashierLive do
             </p>
           </form>
 
-          <div :if={@scanning} class="mt-2">
+          <div :if={@scanning and @business_type != "coffee"} class="mt-2">
             <video
               id="cashier-scanner"
               phx-hook="BarcodeScanner"
@@ -1281,15 +1307,38 @@ defmodule ZahlungsWeb.CashierLive do
               :for={product <- @results}
               type="button"
               phx-click={JS.push("add", value: %{id: product.id})}
-              class="md-state min-h-[88px] rounded-md3-md bg-surface-container-low p-3 text-left"
+              disabled={not is_nil(unsellable(product, @business_type))}
+              class="md-state min-h-[88px] rounded-md3-md bg-surface-container-low p-3 text-left disabled:opacity-60"
             >
+              <span
+                :if={@business_type == "coffee"}
+                class="mb-2 flex h-16 items-center justify-center overflow-hidden rounded-md3-sm bg-surface-container-high text-on-surface-variant"
+              >
+                <img
+                  :if={product.image_url}
+                  src={product.image_url}
+                  alt=""
+                  class="h-full w-full object-cover"
+                />
+                <.md_icon :if={is_nil(product.image_url)} name="coffee" />
+              </span>
               <span class="block text-title-sm line-clamp-2">{product.name}</span>
               <span class="mt-1 block text-label-lg text-primary">{format_money(product.price)}</span>
-              <span class="mt-1 block text-body-sm text-on-surface-variant">Stok {product.stock}</span>
+              <span
+                :if={product.kind == "goods" and product.stock > 0}
+                class="mt-1 block text-body-sm text-on-surface-variant"
+              >
+                Stok {product.stock}
+              </span>
+              <span :if={product.kind == "goods" and product.stock <= 0} class="mt-1 block text-body-sm text-error">
+                Habis
+              </span>
             </button>
           </div>
           <p :if={@results == []} class="mt-3 text-body-md text-on-surface-variant">
-            Tidak ada produk berstok yang cocok.
+            {if @business_type == "coffee",
+              do: "Tidak ada menu yang cocok.",
+              else: "Tidak ada produk berstok yang cocok."}
           </p>
         </div>
 
