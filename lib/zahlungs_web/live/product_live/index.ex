@@ -14,7 +14,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(search: "", category_id: "", active_filter: "", scanning: false)
+     |> assign(search: "", category_id: "", active_filter: "", kind_filter: "", scanning: false)
      |> assign(page: 1, per_page: @per_page)
      |> assign(:category_options, Catalog.category_options())
      |> load_products()}
@@ -34,7 +34,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
   defp apply_action(socket, :new, _params) do
     socket
     |> assign(:page_title, "New Product")
-    |> assign(:product, %Product{})
+    |> assign(:product, %Product{kind: default_kind(socket.assigns.current_user)})
   end
 
   defp apply_action(socket, :edit, %{"id" => id}) do
@@ -51,6 +51,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
        search: search,
        category_id: params["category_id"] || "",
        active_filter: params["active"] || "",
+       kind_filter: params["kind"] || "",
        page: 1
      )
      |> load_products()}
@@ -130,7 +131,8 @@ defmodule ZahlungsWeb.ProductLive.Index do
     filters = [
       search: socket.assigns.search,
       category_id: parse_category(socket.assigns.category_id),
-      active: parse_active(socket.assigns.active_filter)
+      active: parse_active(socket.assigns.active_filter),
+      kind: socket.assigns.kind_filter
     ]
 
     total = Catalog.count_products(scope, filters)
@@ -145,6 +147,17 @@ defmodule ZahlungsWeb.ProductLive.Index do
 
     assign(socket, products: products, total: total, total_pages: total_pages, page: page)
   end
+
+  # A coffee shop mostly adds menu items, a shop goods.
+  defp default_kind(user) do
+    if Zahlungs.Organizations.business_type(user.organization_id) == "coffee",
+      do: "menu",
+      else: "goods"
+  end
+
+  # A menu product has no stock: its "stock" is only the cap on a sale line.
+  defp stock_text(%Product{kind: "menu"}), do: "Menu · —"
+  defp stock_text(product), do: "Stock #{product.stock}"
 
   # The page buttons use JS.push, which sends the page as a JSON number.
   defp to_int(n) when is_integer(n), do: n
@@ -200,6 +213,11 @@ defmodule ZahlungsWeb.ProductLive.Index do
         <option value="true" selected={@active_filter == "true"}>Active</option>
         <option value="false" selected={@active_filter == "false"}>Inactive</option>
       </select>
+      <select name="kind" class="form-control max-w-[10rem]">
+        <option value="" selected={@kind_filter == ""}>Barang dan menu</option>
+        <option value="goods" selected={@kind_filter == "goods"}>Barang</option>
+        <option value="menu" selected={@kind_filter == "menu"}>Menu</option>
+      </select>
       <button type="button" phx-click="toggle_scan" class="text-sm text-blue-600 hover:underline">
         {if @scanning, do: "■ Stop camera", else: "📷 Scan barcode"}
       </button>
@@ -226,7 +244,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
           <span class="block text-xs text-gray-500">
             {product.sku}
             <span :if={product.category}>· {product.category.name}</span>
-            · Stock {product.stock}
+            · {stock_text(product)}
           </span>
         </span>
         <span class="text-right">
@@ -256,7 +274,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
       <:col :let={product} label="Name">{product.name}</:col>
       <:col :let={product} label="Category">{product.category && product.category.name}</:col>
       <:col :let={product} label="Price">{format_money(product.price)}</:col>
-      <:col :let={product} label="Stock">{product.stock}</:col>
+      <:col :let={product} label="Stock">{stock_text(product)}</:col>
       <:col :let={product} label="Status"><.active_status product={product} /></:col>
       <:action :let={product}>
         <.link patch={~p"/products/#{product}/edit"}>Edit</.link>

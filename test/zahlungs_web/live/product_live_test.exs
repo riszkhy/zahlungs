@@ -51,6 +51,86 @@ defmodule ZahlungsWeb.ProductLiveTest do
     end
   end
 
+  describe "menu products" do
+    require Phoenix.LiveViewTest
+    alias Zahlungs.Catalog.Product
+
+    defp render_form(product) do
+      Phoenix.LiveViewTest.render_component(ProductLive.FormComponent,
+        id: :new,
+        product: product,
+        action: :new,
+        title: "New Product",
+        scope: store_scope(),
+        patch: "/products"
+      )
+    end
+
+    test "the form offers Barang and Menu" do
+      html = render_form(%Product{})
+      radios = Regex.scan(~r/<input[^>]*name="product\[kind\]"[^>]*>/, html) |> List.flatten()
+
+      assert Enum.any?(radios, &(&1 =~ ~s(value="goods") and &1 =~ "checked"))
+      assert Enum.any?(radios, &(&1 =~ ~s(value="menu")))
+      assert html =~ "Barang (punya stok)"
+      assert html =~ "Menu (tanpa stok)"
+      assert html =~ ~s(name="product[barcode]")
+      assert html =~ ~s(name="product[stock]")
+    end
+
+    test "a menu product has no barcode, consignment or stock fields" do
+      html = render_form(%Product{kind: "menu"})
+
+      refute html =~ ~s(name="product[barcode]")
+      refute html =~ "barcode-scan-toggle"
+      refute html =~ ~s(name="product[consignment]")
+      refute html =~ ~s(name="product[stock]")
+
+      assert html =~
+               "Menu tidak punya stok, barcode, atau titip jual. Foto disarankan untuk tampil di kasir."
+    end
+
+    test "a new product is a menu in a coffee organization, goods in a shop" do
+      admin = admin_fixture()
+      assert mount_live(ProductLive.Index, admin, action: :new).assigns.product.kind == "goods"
+
+      {:ok, _} = Zahlungs.Organizations.set_business_type(admin, "coffee")
+      assert mount_live(ProductLive.Index, admin, action: :new).assigns.product.kind == "menu"
+    end
+
+    test "the list shows Menu and a dash for its stock, and filters by kind" do
+      menu = product_fixture(%{kind: "menu"})
+      goods = product_fixture()
+      socket = mount_live(ProductLive.Index, admin_fixture())
+
+      found = event(socket, "filter", %{"search" => menu.sku})
+      assert ids(found) == [menu.id]
+      [card] = Regex.run(~r/<div[^>]*id="product-card-#{menu.id}".*?<\/div>/s, html(found))
+      assert card =~ "Menu"
+      [table] = Regex.run(~r/<table.*?<\/table>/s, html(found))
+      assert table =~ "Menu"
+      assert table =~ "—"
+      refute html(found) =~ "999"
+
+      both = %{"search" => "", "kind" => "menu"}
+      assert menu.id in ids(event(socket, "filter", both))
+      refute goods.id in ids(event(socket, "filter", both))
+      assert goods.id in ids(event(socket, "filter", %{both | "kind" => "goods"}))
+    end
+
+    test "in all stores a menu row still shows a dash" do
+      menu = product_fixture(%{kind: "menu"})
+
+      found =
+        ProductLive.Index
+        |> mount_live(admin_fixture(), store: "all")
+        |> event("filter", %{"search" => menu.sku})
+
+      assert ids(found) == [menu.id]
+      refute html(found) =~ "999"
+    end
+  end
+
   describe "product list" do
     setup do
       product = product_fixture()
