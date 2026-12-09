@@ -128,15 +128,19 @@ defmodule Zahlungs.Organizations do
           Repo.rollback(:open_shift)
 
         true ->
-          organization
-          |> Organization.business_type_changeset(%{business_type: type})
-          |> Repo.update()
-          |> case do
-            {:ok, organization} -> organization
-            {:error, changeset} -> Repo.rollback(changeset)
-          end
+          update_business_type(organization, type)
       end
     end)
+  end
+
+  defp update_business_type(organization, type) do
+    organization
+    |> Organization.business_type_changeset(%{business_type: type})
+    |> Repo.update()
+    |> case do
+      {:ok, organization} -> organization
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
   end
 
   defp admin_in_db?(user),

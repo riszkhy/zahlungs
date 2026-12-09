@@ -337,10 +337,14 @@ defmodule Zahlungs.Sales do
         })
       end)
       |> Multi.run({:stock, item.product_id}, fn repo, %{store: store} ->
-        if item.kind == "goods", do: decrement_stock(repo, store.id, item), else: {:ok, 0}
+        take_stock(repo, store.id, item)
       end)
     end)
   end
+
+  # Menu items take no stock.
+  defp take_stock(_repo, _store_id, %{kind: "menu"}), do: {:ok, 0}
+  defp take_stock(repo, store_id, item), do: decrement_stock(repo, store_id, item)
 
   # Guarded decrement of the store's stock: only succeeds while enough is left
   # (a store with no stock row for the product has none).
