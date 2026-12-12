@@ -8,12 +8,12 @@ defmodule ZahlungsWeb.StoreLive.Index do
 
   import ZahlungsWeb.StoreLive.FormFields
 
-  alias Zahlungs.Stores
+  alias Zahlungs.{Organizations, Stores}
   alias Zahlungs.Stores.Store
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, load_stores(socket)}
+    {:ok, socket |> load_org_type() |> load_stores()}
   end
 
   @impl true
@@ -53,6 +53,27 @@ defmodule ZahlungsWeb.StoreLive.Index do
     end
   end
 
+  def handle_event("save_business_type", %{"business_type" => type}, socket) do
+    case Organizations.set_business_type(socket.assigns.current_user, type) do
+      {:ok, _organization} ->
+        {:noreply, socket |> put_flash(:info, "Jenis usaha bawaan disimpan.") |> load_org_type()}
+
+      {:error, :open_shift} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Tidak bisa diubah selama ada shift yang masih buka di cabang ini."
+         )}
+
+      {:error, :not_admin} ->
+        {:noreply, put_flash(socket, :error, "Hanya admin yang bisa mengubah jenis usaha.")}
+
+      {:error, %Ecto.Changeset{}} ->
+        {:noreply, put_flash(socket, :error, "Jenis usaha tidak dikenal.")}
+    end
+  end
+
   def handle_event("toggle_active", %{"id" => id}, socket) do
     store = Stores.get_store!(id)
     current = socket.assigns.current_scope.store
@@ -73,6 +94,14 @@ defmodule ZahlungsWeb.StoreLive.Index do
   end
 
   defp load_stores(socket), do: assign(socket, :stores, Stores.list_stores())
+
+  defp load_org_type(socket),
+    do:
+      assign(
+        socket,
+        :org_type,
+        Organizations.business_type(socket.assigns.current_user.organization_id)
+      )
 
   defp coordinates(%Store{latitude: lat, longitude: lng}) when is_float(lat) and is_float(lng),
     do: "#{lat}, #{lng}"
@@ -99,12 +128,29 @@ defmodule ZahlungsWeb.StoreLive.Index do
       </:actions>
     </.header>
 
+    <form id="org-business-type" phx-submit="save_business_type" class="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-zinc-200 p-4">
+      <div>
+        <p class="text-sm font-semibold text-zinc-800">Jenis usaha bawaan</p>
+        <p class="text-xs text-gray-500">Berlaku untuk cabang yang memilih "Ikut organisasi".</p>
+      </div>
+      <select name="business_type" class="rounded-md border-zinc-300 text-sm">
+        <option :for={{label, value} <- Stores.business_types()} value={value} selected={@org_type == value}>
+          {label}
+        </option>
+      </select>
+      <.button phx-disable-with="Menyimpan...">Simpan</.button>
+    </form>
+
     <.table id="stores" rows={@stores}>
       <:col :let={store} label="Kode">{store.code}</:col>
       <:col :let={store} label="Nama">{store.name}</:col>
       <:col :let={store} label="Alamat">
         <div>{store.address || "—"}</div>
         <div :if={store.phone} class="text-xs text-gray-400">{store.phone}</div>
+      </:col>
+      <:col :let={store} label="Jenis usaha">
+        {type_label(store.business_type || @org_type)}
+        <span :if={is_nil(store.business_type)} class="text-xs text-gray-400">(ikut)</span>
       </:col>
       <:col :let={store} label="Zona waktu">{zone(store.utc_offset_hours)}</:col>
       <:col :let={store} label="Koordinat">{coordinates(store)}</:col>
@@ -133,7 +179,11 @@ defmodule ZahlungsWeb.StoreLive.Index do
       <.header>{@page_title}</.header>
 
       <.form for={@form} id="store-form" phx-change="validate" phx-submit="save">
-        <.store_fields form={@form} deposit_account_options={Zahlungs.Deposits.account_options()} />
+        <.store_fields
+          form={@form}
+          deposit_account_options={Zahlungs.Deposits.account_options()}
+          org_business_type={@org_type}
+        />
 
         <div class="mt-6">
           <.button phx-disable-with="Menyimpan...">Simpan</.button>

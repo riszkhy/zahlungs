@@ -64,12 +64,16 @@ defmodule Zahlungs.Organizations do
   defp insert_all(signup, changeset) do
     organization =
       %Organization{}
-      |> Organization.registration_changeset(%{name: signup.business_name, phone: signup.phone})
+      |> Organization.registration_changeset(%{
+        name: signup.business_name,
+        phone: signup.phone,
+        business_type: signup.business_type
+      })
       |> Repo.insert!()
 
     Repo.put_org_id(organization.id)
 
-    {:ok, store} = Stores.create_store(%{name: "Toko Utama", code: "TU"})
+    {:ok, store} = Stores.create_store(first_store(signup.business_type))
 
     case Accounts.create_user(%{
            "name" => signup.name,
@@ -84,6 +88,73 @@ defmodule Zahlungs.Organizations do
       {:error, user_changeset} ->
         Repo.rollback(Signup.copy_errors(changeset, user_changeset))
     end
+  end
+
+  # The first store follows the organization's type (business_type nil).
+  defp first_store("coffee"), do: %{name: "Kedai Utama", code: "KU"}
+  defp first_store(_retail), do: %{name: "Toko Utama", code: "TU"}
+
+  ## Business type
+
+  @doc "The organization's business type: `\"retail\"` or `\"coffee\"`."
+  def business_type(organization_id) do
+    Repo.one(from o in Organization, where: o.id == ^organization_id, select: o.business_type) ||
+      "retail"
+  end
+
+  @doc """
+  Sets the organization's business type, the one its stores without their own
+  follow. Admin only, by the role in the database. Refused with `:open_shift`
+  while any store that follows it has an open shift, so a cashier screen never
+  changes under a cashier; the organization row is locked while checking.
+
+  Returns `{:ok, organization}`, `{:error, :not_admin}`, `{:error, :open_shift}`
+  or `{:error, changeset}`.
+  """
+  def set_business_type(%User{} = user, type) do
+    Repo.put_org_id(user.organization_id)
+
+    Repo.transaction(fn ->
+      organization =
+        Repo.one!(
+          from o in Organization, where: o.id == ^user.organization_id, lock: "FOR UPDATE"
+        )
+
+      cond do
+        not admin_in_db?(user) ->
+          Repo.rollback(:not_admin)
+
+        following_store_open?(organization.id) ->
+          Repo.rollback(:open_shift)
+
+        true ->
+          update_business_type(organization, type)
+      end
+    end)
+  end
+
+  defp update_business_type(organization, type) do
+    organization
+    |> Organization.business_type_changeset(%{business_type: type})
+    |> Repo.update()
+    |> case do
+      {:ok, organization} -> organization
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
+  end
+
+  defp admin_in_db?(user),
+    do: Repo.exists?(from u in User, where: u.id == ^user.id and u.role == "admin")
+
+  defp following_store_open?(organization_id) do
+    Repo.exists?(
+      from s in Zahlungs.Shifts.Shift,
+        join: st in Store,
+        on: st.id == s.store_id,
+        where:
+          st.organization_id == ^organization_id and is_nil(st.business_type) and
+            s.status == "open"
+    )
   end
 
   ## Announcing changes

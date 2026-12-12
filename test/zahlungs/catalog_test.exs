@@ -6,6 +6,100 @@ defmodule Zahlungs.CatalogTest do
 
   import Zahlungs.CatalogFixtures
   import Zahlungs.StoresFixtures
+  import Zahlungs.AccountsFixtures
+
+  defp admin_fixture do
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+    admin
+  end
+
+  describe "product kind" do
+    test "a menu product loses barcode and consignment" do
+      supplier = supplier_fixture()
+
+      product =
+        product_fixture(%{
+          kind: "menu",
+          barcode: "8990001#{System.unique_integer([:positive])}",
+          consignment: true,
+          supplier_id: supplier.id
+        })
+
+      assert product.kind == "menu"
+      assert is_nil(product.barcode)
+      assert product.consignment == false
+      assert product_fixture().kind == "goods"
+    end
+
+    test "a menu product is always available and never in the stock figures" do
+      menu = product_fixture(%{kind: "menu", stock: 0})
+      scope = store_scope()
+      ids = &Enum.map(&1, fn p -> p.id end)
+
+      assert Catalog.get_product!(scope, menu.id).stock == Product.menu_max_quantity()
+      assert menu.id in ids.(Catalog.list_products(scope, in_stock: true, ids: [menu.id]))
+      refute menu.id in ids.(Catalog.list_products(scope, kind: "goods", ids: [menu.id]))
+      assert menu.id in ids.(Catalog.list_products(scope, kind: "menu", ids: [menu.id]))
+      refute menu.id in ids.(Catalog.list_low_stock_products(scope))
+
+      report = Catalog.stock_report(scope)
+      refute menu.id in ids.(report.out_of_stock)
+      refute menu.id in ids.(report.low_stock)
+    end
+
+    test "goods turned menu keep their stock row out of every figure" do
+      goods = product_fixture(%{stock: 3})
+      before = Catalog.stock_report(store_scope(), 5)
+      assert goods.id in Enum.map(before.low_stock, & &1.id)
+
+      {:ok, _} = Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+      report = Catalog.stock_report(store_scope(), 5)
+
+      refute goods.id in Enum.map(report.low_stock, & &1.id)
+      assert report.units == before.units - 3
+      assert stock_of(goods) == Product.menu_max_quantity()
+
+      assert Catalog.list_products(all_stores_scope(admin_fixture()), ids: [goods.id])
+             |> hd()
+             |> Map.get(:stock) == Product.menu_max_quantity()
+    end
+
+    test "a menu turned goods again starts at zero in every store" do
+      other = store_fixture()
+      goods = product_fixture(%{stock: 3})
+      {:ok, goods} = Catalog.update_product(store_scope(other), goods, %{stock: 4})
+
+      {:ok, menu} = Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+      {:ok, _} = Catalog.update_product(store_scope(), menu, %{kind: "goods"})
+
+      assert stock_of(goods) == 0
+      assert stock_of(goods, other) == 0
+    end
+
+    test "a menu turned goods with a stock gets that stock in the scope's store only" do
+      other = store_fixture()
+      goods = product_fixture(%{stock: 3})
+      {:ok, goods} = Catalog.update_product(store_scope(other), goods, %{stock: 4})
+      {:ok, menu} = Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+
+      {:ok, _} = Catalog.update_product(store_scope(), menu, %{kind: "goods", stock: 7})
+
+      assert stock_of(goods) == 7
+      assert stock_of(goods, other) == 0
+    end
+
+    test "saving a menu product writes no stock row" do
+      menu = product_fixture(%{kind: "menu", stock: 7})
+      assert is_nil(Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: menu.id))
+    end
+
+    test "an unknown kind is refused" do
+      assert {:error, changeset} =
+               Catalog.create_product(store_scope(), %{name: "X", price: 1, kind: "food"})
+
+      assert errors_on(changeset)[:kind]
+    end
+  end
 
   describe "categories" do
     test "create_category/1 with valid data creates a category" do

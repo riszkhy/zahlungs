@@ -87,10 +87,63 @@ defmodule Zahlungs.Stores do
     })
   end
 
+  @business_types [{"Toko", "retail"}, {"Kedai kopi", "coffee"}]
+
+  @doc "The business types, as `{label, value}` for a select."
+  def business_types, do: @business_types
+
+  @doc """
+  The store's effective business type: its own, or its organization's when
+  it has none (`nil` = follow the organization).
+  """
+  def business_type(%Store{business_type: type}) when type in ["retail", "coffee"], do: type
+
+  def business_type(%Store{organization_id: org_id}) do
+    Repo.one(
+      from o in Zahlungs.Organizations.Organization,
+        where: o.id == ^org_id,
+        select: o.business_type
+    ) || "retail"
+  end
+
+  @open_shift_message "Tidak bisa diubah selama ada shift yang masih buka di cabang ini."
+
+  @doc """
+  Updates a store. Its effective business type can't change while it has an
+  open shift (the cashier screen would change under the cashier): the row is
+  locked and the shift checked in the database, whatever the struct says.
+  """
   def update_store(%Store{} = store, attrs) do
-    store
-    |> Store.changeset(attrs)
-    |> Repo.update()
+    Repo.transaction(fn ->
+      locked = Repo.one!(from s in Store, where: s.id == ^store.id, lock: "FOR UPDATE")
+      changeset = Store.changeset(locked, attrs)
+
+      changeset
+      |> check_type_change(locked)
+      |> Repo.update()
+      |> case do
+        {:ok, store} -> store
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  defp check_type_change(changeset, locked) do
+    new_type =
+      business_type(%{
+        locked
+        | business_type: Ecto.Changeset.get_field(changeset, :business_type)
+      })
+
+    if changeset.valid? and new_type != business_type(locked) and open_shift?(locked.id),
+      do: Ecto.Changeset.add_error(changeset, :business_type, @open_shift_message),
+      else: changeset
+  end
+
+  defp open_shift?(store_id) do
+    Repo.exists?(
+      from s in Zahlungs.Shifts.Shift, where: s.store_id == ^store_id and s.status == "open"
+    )
   end
 
   @doc "Activates/deactivates a store. Cashiers of an inactive store can't log in."

@@ -14,6 +14,8 @@ defmodule Zahlungs.Stores.Store do
     field :latitude, :float
     field :longitude, :float
     field :active, :boolean, default: true
+    # nil = follow the organization; see Stores.business_type/1.
+    field :business_type, :string
 
     belongs_to :organization, Zahlungs.Organizations.Organization
     # The deposit account the store sells PPOB services from (see Zahlungs.Deposits).
@@ -34,8 +36,11 @@ defmodule Zahlungs.Stores.Store do
       :latitude,
       :longitude,
       :active,
-      :deposit_account_id
+      :deposit_account_id,
+      :business_type
     ])
+    |> update_change(:business_type, &blank_to_nil/1)
+    |> validate_inclusion(:business_type, ["retail", "coffee"])
     |> update_change(:code, &(&1 |> String.trim() |> String.upcase()))
     |> validate_required([:name, :code, :utc_offset_hours])
     |> validate_length(:name, max: 160)
@@ -69,4 +74,10 @@ defmodule Zahlungs.Stores.Store do
       _ -> changeset
     end
   end
+
+  defp blank_to_nil(value) when is_binary(value) do
+    if String.trim(value) == "", do: nil, else: value
+  end
+
+  defp blank_to_nil(value), do: value
 end

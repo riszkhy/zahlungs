@@ -181,13 +181,19 @@ defmodule Zahlungs.HeldCarts do
   end
 
   # Today's product for each item; the items it can't sell as held are
-  # dropped or cut to the stock.
+  # dropped or cut to the stock. A menu product has no stock (the catalog gives
+  # it Product.menu_max_quantity/0) and isn't sold in a retail store at all.
   defp fit(held, scope) do
+    retail? = Stores.business_type(scope.store) == "retail"
+
     {kept, adjusted} =
       held.items
       |> Enum.sort_by(& &1.id)
       |> Enum.flat_map_reduce(0, fn item, adjusted ->
         case current_product(scope, item.product_id) do
+          %Product{kind: "menu"} when retail? ->
+            {[], adjusted + 1}
+
           %Product{active: true, stock: stock} = product when stock >= item.quantity ->
             {[%{product: product, quantity: item.quantity}], adjusted}
 

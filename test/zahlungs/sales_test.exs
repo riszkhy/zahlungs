@@ -202,6 +202,110 @@ defmodule Zahlungs.SalesTest do
     end
   end
 
+  describe "menu items" do
+    # A cashier on shift in a coffee store, and goods with stock there.
+    defp coffee_setup do
+      store = store_fixture(%{business_type: "coffee"})
+      cashier = user_on_shift_fixture(%{store_id: store.id})
+      goods = product_fixture(%{price: Decimal.new("1000"), stock: 0})
+      {:ok, _} = Zahlungs.Catalog.update_product(store_scope(store), goods, %{stock: 5})
+      %{store: store, cashier: cashier, goods: goods}
+    end
+
+    defp no_stock_rows?(product),
+      do: is_nil(Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: product.id))
+
+    test "a menu item sells in a coffee store without touching stock" do
+      %{cashier: cashier} = coffee_setup()
+      menu = product_fixture(%{kind: "menu", price: Decimal.new("1000")})
+
+      assert {:ok, sale} =
+               Sales.create_sale(cashier, [%{product_id: menu.id, quantity: 3}], %{
+                 amount_paid: "3000"
+               })
+
+      assert [%{stocked: false, quantity: 3}] = sale.items
+      assert no_stock_rows?(menu)
+    end
+
+    test "goods still need stock in a coffee store" do
+      %{cashier: cashier, goods: goods, store: store} = coffee_setup()
+
+      assert {:error, {:insufficient_stock, _}} =
+               Sales.create_sale(cashier, [%{product_id: goods.id, quantity: 6}], %{
+                 amount_paid: "6000"
+               })
+
+      assert {:ok, sale} =
+               Sales.create_sale(cashier, [%{product_id: goods.id, quantity: 2}], %{
+                 amount_paid: "2000"
+               })
+
+      assert [%{stocked: true}] = sale.items
+      assert stock_of(goods, store) == 3
+    end
+
+    test "a menu item is refused in a retail store" do
+      name = "Es kopi susu #{System.unique_integer([:positive])}"
+      menu = product_fixture(%{kind: "menu", name: name})
+
+      assert {:error, {:not_sold_here, ^name}} =
+               Sales.create_sale(
+                 user_on_shift_fixture(),
+                 [%{product_id: menu.id, quantity: 1}],
+                 %{
+                   amount_paid: "1000"
+                 }
+               )
+    end
+
+    test "more than 999 of a menu item is refused" do
+      %{cashier: cashier} = coffee_setup()
+      menu = product_fixture(%{kind: "menu", price: Decimal.new("1")})
+
+      assert {:error, :quantity_too_large} =
+               Sales.create_sale(cashier, [%{product_id: menu.id, quantity: 1000}], %{
+                 amount_paid: "1000"
+               })
+
+      assert {:ok, _} =
+               Sales.create_sale(cashier, [%{product_id: menu.id, quantity: 999}], %{
+                 amount_paid: "999"
+               })
+    end
+
+    test "returning and voiding put back only stocked items" do
+      %{cashier: cashier, goods: goods, store: store} = coffee_setup()
+      menu = product_fixture(%{kind: "menu", price: Decimal.new("1000")})
+      cart = [%{product_id: menu.id, quantity: 1}, %{product_id: goods.id, quantity: 2}]
+
+      {:ok, sale} = Sales.create_sale(cashier, cart, %{amount_paid: "3000"})
+      assert stock_of(goods, store) == 3
+      assert {:ok, _} = Sales.return_sale(sale)
+      assert stock_of(goods, store) == 5
+      assert no_stock_rows?(menu)
+
+      {:ok, sale} = Sales.create_sale(cashier, cart, %{amount_paid: "3000"})
+      assert {:ok, _} = Sales.void_sale(sale, cashier, "salah input")
+      assert stock_of(goods, store) == 5
+      assert no_stock_rows?(menu)
+    end
+
+    test "goods turned menu after the sale still come back on return" do
+      user = user_on_shift_fixture()
+      goods = product_fixture(%{price: Decimal.new("1000"), stock: 10})
+
+      {:ok, sale} =
+        Sales.create_sale(user, [%{product_id: goods.id, quantity: 2}], %{amount_paid: "2000"})
+
+      {:ok, _menu} = Zahlungs.Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+      assert {:ok, _} = Sales.return_sale(sale)
+
+      row = Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: goods.id)
+      assert row.stock == 10
+    end
+  end
+
   describe "return_sale/1" do
     test "restores stock and marks the sale returned" do
       user = user_on_shift_fixture()

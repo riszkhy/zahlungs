@@ -13,6 +13,10 @@ defmodule ZahlungsWeb.StoreLive.FormFields do
     default: [],
     doc: "active deposit accounts as `{name, id}`, for the PPOB services the store sells"
 
+  attr :org_business_type, :string,
+    default: "retail",
+    doc: "the organization's type, which a store without its own follows"
+
   def store_fields(assigns) do
     ~H"""
     <.input field={@form[:name]} type="text" label="Nama" required />
@@ -25,6 +29,15 @@ defmodule ZahlungsWeb.StoreLive.FormFields do
       label="Zona waktu"
       options={[{"WIB (UTC+7)", 7}, {"WITA (UTC+8)", 8}, {"WIT (UTC+9)", 9}]}
     />
+    <.input
+      field={@form[:business_type]}
+      type="select"
+      label="Jenis usaha"
+      options={[{"Ikut organisasi (#{type_label(@org_business_type)})", ""} | Zahlungs.Stores.business_types()]}
+    />
+    <p class="mt-1 text-xs text-gray-500">
+      Tidak bisa diubah selama ada shift yang masih buka di cabang ini.
+    </p>
     <.input
       field={@form[:deposit_account_id]}
       type="select"
@@ -43,4 +56,8 @@ defmodule ZahlungsWeb.StoreLive.FormFields do
     </div>
     """
   end
+
+  @doc "The screen label of a business type: \"Toko\" or \"Kedai kopi\"."
+  def type_label("coffee"), do: "Kedai kopi"
+  def type_label(_retail), do: "Toko"
 end

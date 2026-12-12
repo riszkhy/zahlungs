@@ -329,6 +329,157 @@ defmodule ZahlungsWeb.CashierLiveTest do
     end
   end
 
+  describe "coffee shop mode" do
+    setup do
+      coffee = store_fixture(%{business_type: "coffee"})
+      label = "Kopi #{System.unique_integer([:positive])}"
+
+      menu =
+        product_fixture(%{
+          kind: "menu",
+          name: "#{label} Es kopi",
+          image_url: "/images/es-kopi.png"
+        })
+
+      plain_menu = product_fixture(%{kind: "menu", name: "#{label} Americano"})
+
+      goods =
+        product_fixture(%{
+          name: "#{label} Air mineral",
+          stock: 0,
+          barcode: "899#{System.unique_integer([:positive])}"
+        })
+
+      {:ok, _} = Catalog.update_product(store_scope(coffee), goods, %{stock: 24})
+      sold_out = product_fixture(%{name: "#{label} Teh botol", stock: 0})
+
+      %{
+        coffee: coffee,
+        label: label,
+        menu: menu,
+        plain_menu: plain_menu,
+        goods: goods,
+        sold_out: sold_out
+      }
+    end
+
+    defp coffee_socket(ctx) do
+      cashier = user_on_shift_fixture(%{store_id: ctx.coffee.id})
+      CashierLive |> mount_live(cashier) |> event("search", %{"q" => ctx.label})
+    end
+
+    defp result_ids(socket), do: Enum.map(socket.assigns.results, & &1.id)
+
+    test "a retail store never lists menu items, and a scanned menu SKU is refused", ctx do
+      socket =
+        CashierLive |> mount_live(user_on_shift_fixture()) |> event("search", %{"q" => ctx.label})
+
+      refute ctx.menu.id in result_ids(socket)
+
+      socket = event(socket, "scan", %{"q" => ctx.menu.sku})
+      assert flash(socket, :error) == "Produk ini hanya dijual di kedai."
+      assert socket.assigns.cart == []
+    end
+
+    test "a coffee store lists menu and goods, sold-out goods as Habis", ctx do
+      socket = coffee_socket(ctx)
+      ids = result_ids(socket)
+
+      assert ctx.menu.id in ids and ctx.plain_menu.id in ids
+      assert ctx.goods.id in ids and ctx.sold_out.id in ids
+
+      html = html(socket)
+
+      [sold_out_tile] =
+        Regex.run(~r/<button[^>]*>(?:(?!<\/button>).)*#{ctx.label} Teh botol.*?<\/button>/s, html)
+
+      assert sold_out_tile =~ "Habis"
+      assert sold_out_tile =~ "disabled"
+
+      [menu_tile] =
+        Regex.run(~r/<button[^>]*>(?:(?!<\/button>).)*#{ctx.label} Es kopi.*?<\/button>/s, html)
+
+      assert menu_tile =~ ~s(src="/images/es-kopi.png")
+      refute menu_tile =~ "Stok"
+
+      [plain_tile] =
+        Regex.run(~r/<button[^>]*>(?:(?!<\/button>).)*#{ctx.label} Americano.*?<\/button>/s, html)
+
+      assert plain_tile =~ "<svg"
+
+      [goods_tile] =
+        Regex.run(
+          ~r/<button[^>]*>(?:(?!<\/button>).)*#{ctx.label} Air mineral.*?<\/button>/s,
+          html
+        )
+
+      assert goods_tile =~ "Stok 24"
+    end
+
+    test "a sold-out goods tile adds nothing", ctx do
+      socket = ctx |> coffee_socket() |> event("add", %{"id" => ctx.sold_out.id})
+      assert socket.assigns.cart == []
+    end
+
+    test "no camera in a coffee store, but a scanned barcode still adds goods", ctx do
+      socket = coffee_socket(ctx)
+      html = html(socket)
+
+      refute html =~ "toggle_camera"
+      refute html =~ "Point the camera at a barcode."
+
+      socket = event(socket, "scan", %{"q" => ctx.goods.barcode})
+      assert [%{product_id: id}] = socket.assigns.cart
+      assert id == ctx.goods.id
+    end
+
+    test "a menu line stops at 999", ctx do
+      socket = coffee_socket(ctx)
+
+      socket =
+        Enum.reduce(1..1000, socket, fn _, socket ->
+          event(socket, "add", %{"id" => ctx.menu.id})
+        end)
+
+      assert [%{quantity: 999}] = socket.assigns.cart
+    end
+
+    test "the mode follows the open shift's store, not the navbar", ctx do
+      admin = admin_on_shift_in(ctx.coffee)
+      retail = default_store()
+
+      socket =
+        CashierLive
+        |> mount_live(admin, store: retail.id)
+        |> event("search", %{"q" => ctx.label})
+
+      assert ctx.menu.id in result_ids(socket)
+      refute html(socket) =~ "toggle_camera"
+    end
+
+    test "a sale refused for a menu item says so", ctx do
+      socket = coffee_socket(ctx) |> event("add", %{"id" => ctx.menu.id})
+
+      # The store turned retail behind the screen's back (update_store refuses
+      # this with a shift open; the sale must refuse it on its own too).
+      import Ecto.Query
+
+      Zahlungs.Repo.update_all(
+        from(s in Zahlungs.Stores.Store, where: s.id == ^ctx.coffee.id),
+        set: [business_type: "retail"]
+      )
+
+      socket = socket |> event("set_amount_paid", %{"value" => "100000"}) |> checkout()
+      assert flash(socket, :error) == "#{ctx.menu.name} hanya dijual di kedai."
+    end
+  end
+
+  defp admin_on_shift_in(store) do
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(%{store_id: store.id}), "admin")
+    {:ok, _} = Shifts.open_shift(Zahlungs.Scope.for_user(admin, store.id), 0)
+    admin
+  end
+
   describe "product tiles" do
     setup do
       user = user_on_shift_fixture()

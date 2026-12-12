@@ -27,8 +27,25 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
           </div>
         <% end %>
 
+        <fieldset class="mt-4">
+          <legend class="block text-sm font-semibold leading-6 text-zinc-800">Jenis produk</legend>
+          <div class="mt-1 flex flex-wrap gap-3">
+            <label
+              :for={{value, label} <- [{"goods", "Barang (punya stok)"}, {"menu", "Menu (tanpa stok)"}]}
+              class="flex cursor-pointer items-center gap-2 rounded-full border border-zinc-300 px-3 py-1 text-sm has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-50"
+            >
+              <input type="radio" name="product[kind]" value={value} checked={kind(@form) == value} />
+              {label}
+            </label>
+          </div>
+          <p :if={menu?(@form)} class="mt-1 text-xs text-gray-500">
+            Menu tidak punya stok, barcode, atau titip jual. Foto disarankan untuk tampil di kasir.
+          </p>
+        </fieldset>
+
         <.input field={@form[:name]} type="text" label="Name" required />
 
+        <%= unless menu?(@form) do %>
         <.input field={@form[:barcode]} type="text" label="Barcode" />
         <button
           type="button"
@@ -52,10 +69,11 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
           </video>
           <p data-scan-status class="mt-1 text-xs text-gray-400">Point the camera at a barcode.</p>
         </div>
+        <% end %>
 
         <.input field={@form[:description]} type="textarea" label="Description" />
 
-        <div class="rounded-lg border border-gray-200 p-3 mt-4">
+        <div :if={not menu?(@form)} class="rounded-lg border border-gray-200 p-3 mt-4">
           <.input field={@form[:consignment]} type="checkbox" label="Konsinyasi (titip jual)" />
           <.input
             :if={consignment?(@form)}
@@ -87,14 +105,14 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
           />
           <%!-- Stock is per store: this is the stock of the store picked in the navbar. --%>
           <.input
-            :if={@scope.store}
+            :if={@scope.store && not menu?(@form)}
             field={@form[:stock]}
             type="number"
             label={"Stock di #{@scope.store.name}"}
             min="0"
             required
           />
-          <p :if={is_nil(@scope.store)} class="mt-2 text-sm text-amber-700">
+          <p :if={is_nil(@scope.store) and not menu?(@form)} class="mt-2 text-sm text-amber-700">
             Stok diatur per toko: pilih satu toko di menu atas untuk mengubahnya.
           </p>
         </div>
@@ -163,6 +181,10 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   @impl true
   def update(%{product: product} = assigns, socket) do
+    # A menu product's "stock" is only the cap on a sale line (999); if it is
+    # turned into goods here, its stock starts at 0, as Catalog sets it.
+    product = if product.kind == "menu", do: %{product | stock: 0}, else: product
+
     {:ok,
      socket
      |> assign(assigns)
@@ -291,6 +313,16 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   # Is the consignment checkbox currently on? Handles both the cast boolean value
   # and the raw "true"/"false" form param string.
+  # The kind chosen in the form ("goods" unless it says "menu").
+  defp kind(form) do
+    case form[:kind].value do
+      "menu" -> "menu"
+      _goods -> "goods"
+    end
+  end
+
+  defp menu?(form), do: kind(form) == "menu"
+
   defp consignment?(form) do
     case form[:consignment].value do
       true -> true

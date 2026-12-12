@@ -160,6 +160,7 @@ defmodule Zahlungs.Sales do
     |> Multi.run(:customer, fn _repo, _changes -> lock_credit_customer(payment) end)
     |> Multi.run(:shift, fn _repo, _changes -> Shifts.lock_current_shift(user) end)
     |> Multi.run(:store, fn _repo, %{shift: shift} -> {:ok, Stores.get_store!(shift.store_id)} end)
+    |> Multi.run(:menu, fn _repo, %{store: store} -> check_menu_items(items, store) end)
     |> Multi.run(:priced, fn _repo, %{store: store} -> {:ok, price_items(items, store)} end)
     |> Multi.run(:totals, fn _repo, %{priced: priced} -> totals_for(user, priced, payment) end)
     |> Multi.run(:due_date, fn _repo, %{store: store, totals: totals} ->
@@ -294,6 +295,26 @@ defmodule Zahlungs.Sales do
     "#{store.code}-INV#{ts}#{suffix}"
   end
 
+  # Menu items (no stock) sell only in a coffee store, at most
+  # Product.menu_max_quantity/0 to a line. The store is the locked shift's.
+  defp check_menu_items(items, store) do
+    menu = Enum.filter(items, &(&1.kind == "menu"))
+
+    cond do
+      menu == [] ->
+        {:ok, :none}
+
+      Stores.business_type(store) == "retail" ->
+        {:error, {:not_sold_here, hd(menu).name}}
+
+      Enum.any?(menu, &(&1.quantity > Product.menu_max_quantity())) ->
+        {:error, :quantity_too_large}
+
+      true ->
+        {:ok, :checked}
+    end
+  end
+
   defp insert_items_and_decrement_stock(multi, items) do
     Enum.reduce(items, multi, fn item, multi ->
       multi
@@ -311,14 +332,19 @@ defmodule Zahlungs.Sales do
           supplier_id: item.supplier_id,
           discount: item.discount,
           promotion_id: item.promotion_id,
-          promotion_name: item.promotion_name
+          promotion_name: item.promotion_name,
+          stocked: item.kind == "goods"
         })
       end)
       |> Multi.run({:stock, item.product_id}, fn repo, %{store: store} ->
-        decrement_stock(repo, store.id, item)
+        take_stock(repo, store.id, item)
       end)
     end)
   end
+
+  # Menu items take no stock.
+  defp take_stock(_repo, _store_id, %{kind: "menu"}), do: {:ok, 0}
+  defp take_stock(repo, store_id, item), do: decrement_stock(repo, store_id, item)
 
   # Guarded decrement of the store's stock: only succeeds while enough is left
   # (a store with no stock row for the product has none).
@@ -362,7 +388,8 @@ defmodule Zahlungs.Sales do
               line_total: Decimal.mult(product.price, qty),
               consignment: product.consignment,
               supplier_id: if(product.consignment, do: product.supplier_id),
-              category_id: product.category_id
+              category_id: product.category_id,
+              kind: product.kind
             }
           ]
 
@@ -486,7 +513,8 @@ defmodule Zahlungs.Sales do
   # store of whoever processes the return.
   defp restore_stock(multi, %Sale{store_id: store_id, items: items}) do
     Enum.reduce(items, multi, fn item, multi ->
-      if item.product_id do
+      # Only what the sale took out of stock goes back (the copy on the line).
+      if item.product_id && item.stocked do
         Multi.insert(
           multi,
           {:restore, item.id},

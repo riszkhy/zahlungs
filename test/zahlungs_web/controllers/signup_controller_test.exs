@@ -56,6 +56,30 @@ defmodule ZahlungsWeb.SignupControllerTest do
     end
   end
 
+  describe "the business type" do
+    test "the form offers Toko and Kedai kopi, Toko first and chosen", %{conn: conn} do
+      response = conn |> get("/signup") |> html_response(200)
+
+      radios = Regex.scan(~r/<input[^>]*name="signup\[business_type\]"[^>]*>/, response)
+      assert length(radios) == 2
+      [[retail], [coffee]] = radios
+      assert retail =~ ~s(value="retail") and retail =~ "checked"
+      assert coffee =~ ~s(value="coffee")
+      refute coffee =~ "checked"
+
+      assert response =~ "Kedai kopi"
+      assert response =~ "Menu racikan, bayar di kasir"
+      assert response =~ "Barang berstok, scan barcode"
+      assert response =~ "Berlaku untuk semua cabang. Bisa diubah per cabang nanti."
+    end
+
+    test "signing up as a coffee shop", %{conn: conn} do
+      params = signup_params(%{"business_type" => "coffee"})
+      conn |> sign_up(params) |> redirected_to()
+      assert organization_named(params["business_name"]).business_type == "coffee"
+    end
+  end
+
   describe "POST /signup" do
     test "registers the business as pending and does not log anyone in", %{conn: conn} do
       params = signup_params()
