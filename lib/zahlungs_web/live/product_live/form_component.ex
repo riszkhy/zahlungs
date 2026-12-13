@@ -124,7 +124,62 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
           prompt="— none —"
           options={@category_options}
         />
-        <.input field={@form[:image_url]} type="text" label="Image URL" />
+        <%!-- The photo: picked on the phone, shrunk by the PhotoResize hook,
+             handed to the "photo" upload; or a typed link. --%>
+        <div id="product-photo" phx-hook="PhotoResize" data-upload="photo" class="mt-4">
+          <span class="block text-sm font-semibold leading-6 text-zinc-800">Foto</span>
+          <div class="mt-1 flex items-start gap-3">
+            <div class="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50 text-zinc-400">
+              <.live_img_preview
+                :for={entry <- @uploads.photo.entries}
+                entry={entry}
+                class="h-full w-full object-cover"
+              />
+              <img
+                :if={@uploads.photo.entries == [] and shown_photo(@product, @remove_photo)}
+                src={shown_photo(@product, @remove_photo)}
+                alt=""
+                class="h-full w-full object-cover"
+              />
+              <span :if={@uploads.photo.entries == [] and is_nil(shown_photo(@product, @remove_photo))}>
+                —
+              </span>
+            </div>
+            <div class="min-w-0">
+              <div class="flex flex-wrap gap-2">
+                <label class="cursor-pointer rounded-lg border border-zinc-300 px-3 py-1 text-sm hover:bg-zinc-50">
+                  Pilih foto
+                  <input type="file" accept="image/*" data-photo-picker class="hidden" />
+                </label>
+                <button
+                  :if={@uploads.photo.entries != [] or shown_photo(@product, @remove_photo)}
+                  type="button"
+                  phx-click="remove_photo"
+                  phx-target={@myself}
+                  class="rounded-lg px-3 py-1 text-sm text-red-700 hover:bg-red-50"
+                >
+                  Hapus foto
+                </button>
+              </div>
+              <.live_file_input upload={@uploads.photo} class="hidden" />
+              <p class="mt-1 text-xs text-gray-500">JPG, PNG atau WebP. Dikecilkan otomatis.</p>
+              <.error :for={message <- photo_errors(@uploads.photo)}>{message}</.error>
+            </div>
+          </div>
+          <label class="mt-2 block text-xs text-gray-500">
+            atau pakai link gambar
+            <input
+              type="text"
+              name="product[image_link]"
+              value={typed_link(@product, @remove_photo)}
+              placeholder="https://..."
+              class="mt-1 block w-full rounded-lg border-zinc-300 text-sm"
+            />
+          </label>
+          <.error :for={message <- Enum.map(@form[:image_url].errors, &translate_error/1)}>
+            {message}
+          </.error>
+        </div>
         <.input field={@form[:active]} type="checkbox" label="Active" />
 
         <div class="mt-6">
@@ -191,10 +246,60 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
      |> assign(:category_options, Catalog.category_options())
      |> assign(:supplier_options, Catalog.supplier_options())
      |> assign_new(:scanning, fn -> false end)
+     |> assign_new(:remove_photo, fn -> false end)
+     |> allow_photo_upload()
      |> assign(:form, to_form(Catalog.change_product(product)))}
   end
 
+  # One photo, checked again by its bytes when saved (Catalog.Photos).
+  defp allow_photo_upload(socket) do
+    if socket.assigns[:uploads][:photo] do
+      socket
+    else
+      allow_upload(socket, :photo,
+        accept: ~w(.jpg .jpeg .png .webp),
+        max_entries: 1,
+        max_file_size: Zahlungs.Catalog.Photos.max_bytes()
+      )
+    end
+  end
+
+  @doc """
+  What happens to the product's photo on save: a picked photo wins, then
+  "Hapus foto", else nothing (a typed link, if any, rides in the attrs).
+  """
+  def photo_choice([bytes | _], _remove?), do: {:upload, bytes}
+  def photo_choice([], true), do: :remove
+  def photo_choice([], false), do: nil
+
+  # The photo the product shows now: none once "Hapus foto" was pressed.
+  defp shown_photo(_product, true), do: nil
+  defp shown_photo(%{image_url: url}, false), do: url
+
+  # A typed link goes back into the link field; an uploaded photo doesn't.
+  defp typed_link(%{image_url: "http" <> _ = url}, false), do: url
+  defp typed_link(_product, _remove?), do: ""
+
+  defp photo_errors(upload) do
+    errors = upload_errors(upload) ++ Enum.flat_map(upload.entries, &upload_errors(upload, &1))
+    errors |> Enum.map(&photo_error/1) |> Enum.uniq()
+  end
+
+  defp photo_error(:too_large), do: "Foto terlalu besar (maks. 1 MB)."
+  defp photo_error(:not_accepted), do: "Foto harus JPG, PNG atau WebP."
+  defp photo_error(:too_many_files), do: "Pilih satu foto saja."
+  defp photo_error(_other), do: "Foto tidak bisa diunggah. Coba lagi."
+
   @impl true
+  def handle_event("remove_photo", _params, socket) do
+    socket =
+      Enum.reduce(socket.assigns.uploads.photo.entries, socket, fn entry, socket ->
+        cancel_upload(socket, :photo, entry.ref)
+      end)
+
+    {:noreply, assign(socket, :remove_photo, true)}
+  end
+
   def handle_event("toggle_barcode_scan", _params, socket) do
     {:noreply, assign(socket, :scanning, not socket.assigns.scanning)}
   end
@@ -211,7 +316,22 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
   end
 
   def handle_event("save", %{"product" => params}, socket) do
-    save_product(socket, socket.assigns.action, strip_money(params))
+    photos =
+      consume_uploaded_entries(socket, :photo, fn %{path: path}, _entry ->
+        {:ok, File.read!(path)}
+      end)
+
+    photo = photo_choice(photos, socket.assigns.remove_photo)
+    save_product(socket, socket.assigns.action, params |> strip_money() |> link_param(), photo)
+  end
+
+  # The link field becomes image_url only when something was typed; an empty
+  # field leaves the photo as it is.
+  defp link_param(params) do
+    case params |> Map.get("image_link", "") |> String.trim() do
+      "" -> Map.delete(params, "image_link")
+      link -> params |> Map.delete("image_link") |> Map.put("image_url", link)
+    end
   end
 
   # The money inputs submit thousands-separated strings ("12.500"); strip the
@@ -281,8 +401,10 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   defp positive_number?(_), do: false
 
-  defp save_product(socket, :edit, params) do
-    case Catalog.update_product(socket.assigns.scope, socket.assigns.product, params) do
+  defp save_product(socket, :edit, params, photo) do
+    case Catalog.update_product(socket.assigns.scope, socket.assigns.product, params,
+           photo: photo
+         ) do
       {:ok, product} ->
         notify_parent({:saved, product})
 
@@ -296,8 +418,8 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
     end
   end
 
-  defp save_product(socket, :new, params) do
-    case Catalog.create_product(socket.assigns.scope, params) do
+  defp save_product(socket, :new, params, photo) do
+    case Catalog.create_product(socket.assigns.scope, params, photo: photo) do
       {:ok, product} ->
         notify_parent({:saved, product})
 

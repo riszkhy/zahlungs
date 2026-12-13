@@ -148,6 +148,78 @@ defmodule ZahlungsWeb.ProductLiveTest do
     end
   end
 
+  describe "photo" do
+    require Phoenix.LiveViewTest
+    alias Zahlungs.Catalog.Product
+    alias ZahlungsWeb.ProductLive.FormComponent
+
+    defp render_photo_form(product) do
+      Phoenix.LiveViewTest.render_component(FormComponent,
+        id: :new,
+        product: product,
+        action: :edit,
+        title: "Edit Product",
+        scope: store_scope(),
+        patch: "/products"
+      )
+    end
+
+    # The value of the link field (empty when it has none).
+    defp link_value(html) do
+      [input] = Regex.run(~r/<input[^>]*name="product\[image_link\]"[^>]*>/, html)
+
+      case Regex.run(~r/value="([^"]*)"/, input) do
+        [_, value] -> value
+        nil -> ""
+      end
+    end
+
+    test "photo_choice picks the upload, then Hapus foto, else nothing" do
+      assert FormComponent.photo_choice(["bytes"], false) == {:upload, "bytes"}
+      assert FormComponent.photo_choice(["bytes"], true) == {:upload, "bytes"}
+      assert FormComponent.photo_choice([], true) == :remove
+      assert FormComponent.photo_choice([], false) == nil
+    end
+
+    test "the form has a photo section with a picker and a link field" do
+      html = render_photo_form(%Product{})
+
+      assert html =~ "Foto"
+      assert html =~ "Pilih foto"
+      assert html =~ "JPG, PNG atau WebP. Dikecilkan otomatis."
+      assert html =~ "atau pakai link gambar"
+
+      [section] = Regex.run(~r/<div[^>]*phx-hook="PhotoResize".*?atau pakai link gambar/s, html)
+
+      [file_input] =
+        Regex.run(~r/<input[^>]*type="file"[^>]*data-phx-upload-ref[^>]*>/, section) ||
+          Regex.run(~r/<input[^>]*data-phx-upload-ref[^>]*type="file"[^>]*>/, section)
+
+      assert file_input =~ ".jpg"
+      assert file_input =~ ".webp"
+
+      refute html =~ ~s(name="product[image_url]")
+      assert link_value(html) == ""
+      refute html =~ "Hapus foto"
+    end
+
+    test "an uploaded photo is shown, can be removed, and leaves the link field empty" do
+      address = "/uploads/products/42/#{String.duplicate("c", 32)}.jpg"
+      html = render_photo_form(%Product{image_url: address})
+
+      assert html =~ ~s(src="#{address}")
+      assert html =~ "Hapus foto"
+      assert link_value(html) == ""
+    end
+
+    test "a product with a link shows it in the link field" do
+      html = render_photo_form(%Product{image_url: "https://contoh.id/es-kopi.jpg"})
+
+      assert link_value(html) == "https://contoh.id/es-kopi.jpg"
+      assert html =~ ~s(src="https://contoh.id/es-kopi.jpg")
+    end
+  end
+
   describe "product list" do
     setup do
       product = product_fixture()
