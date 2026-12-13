@@ -162,6 +162,9 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
                 </button>
               </div>
               <.live_file_input upload={@uploads.photo} class="hidden" />
+              <p :if={@pending_photo} class="mt-1 text-xs text-amber-700">
+                Foto yang dipilih belum tersimpan; akan disimpan bersama produk.
+              </p>
               <p class="mt-1 text-xs text-gray-500">JPG, PNG atau WebP. Dikecilkan otomatis.</p>
               <.error :for={message <- photo_errors(@uploads.photo)}>{message}</.error>
             </div>
@@ -247,6 +250,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
      |> assign(:supplier_options, Catalog.supplier_options())
      |> assign_new(:scanning, fn -> false end)
      |> assign_new(:remove_photo, fn -> false end)
+     |> assign_new(:pending_photo, fn -> nil end)
      |> allow_photo_upload()
      |> assign(:form, to_form(Catalog.change_product(product)))}
   end
@@ -297,7 +301,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
         cancel_upload(socket, :photo, entry.ref)
       end)
 
-    {:noreply, assign(socket, :remove_photo, true)}
+    {:noreply, assign(socket, remove_photo: true, pending_photo: nil)}
   end
 
   def handle_event("toggle_barcode_scan", _params, socket) do
@@ -321,9 +325,24 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
         {:ok, File.read!(path)}
       end)
 
-    photo = photo_choice(photos, socket.assigns.remove_photo)
-    save_product(socket, socket.assigns.action, params |> strip_money() |> link_param(), photo)
+    # A photo taken out of the upload by a save that failed waits in
+    # :pending_photo for the next save; a newly picked one replaces it.
+    photos =
+      if photos == [] and socket.assigns.pending_photo,
+        do: [socket.assigns.pending_photo],
+        else: photos
+
+    params = params |> strip_money() |> link_param()
+
+    # A link typed after "Hapus foto" is the product's new image, not nothing.
+    remove? = socket.assigns.remove_photo and not Map.has_key?(params, "image_url")
+    photo = photo_choice(photos, remove?)
+
+    save_product(socket, socket.assigns.action, params, photo)
   end
+
+  defp pending_bytes({:upload, bytes}), do: bytes
+  defp pending_bytes(_photo), do: nil
 
   # The link field becomes image_url only when something was typed; an empty
   # field leaves the photo as it is.
@@ -410,11 +429,12 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
         {:noreply,
          socket
+         |> assign(:pending_photo, nil)
          |> put_flash(:info, "Product updated successfully")
          |> push_patch(to: socket.assigns.patch)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, form: to_form(changeset))}
+        {:noreply, assign(socket, form: to_form(changeset), pending_photo: pending_bytes(photo))}
     end
   end
 
@@ -425,11 +445,12 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
         {:noreply,
          socket
+         |> assign(:pending_photo, nil)
          |> put_flash(:info, "Product created successfully")
          |> push_patch(to: socket.assigns.patch)}
 
       {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, form: to_form(changeset))}
+        {:noreply, assign(socket, form: to_form(changeset), pending_photo: pending_bytes(photo))}
     end
   end
 
