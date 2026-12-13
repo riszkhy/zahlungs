@@ -17,7 +17,7 @@ defmodule Zahlungs.Catalog do
   import Ecto.Query, warn: false
   alias Zahlungs.Repo
 
-  alias Zahlungs.Catalog.{Category, Product, ProductStock, Supplier}
+  alias Zahlungs.Catalog.{Category, Photos, Product, ProductStock, Supplier}
   alias Zahlungs.Scope
 
   ## Products
@@ -264,10 +264,10 @@ defmodule Zahlungs.Catalog do
   Creates a product. A `stock` attribute becomes the stock in the scope's
   store; the product starts at zero everywhere else.
   """
-  def create_product(%Scope{} = scope, attrs \\ %{}) do
+  def create_product(%Scope{} = scope, attrs \\ %{}, opts \\ []) do
     %Product{}
     |> Product.changeset(maybe_put_sku(attrs))
-    |> save_with_stock(scope, &Repo.insert/1)
+    |> save_with_photo(scope, &Repo.insert/1, opts[:photo], nil)
   end
 
   # Saves the product and, when the changeset sets `stock`, writes it for the
@@ -343,11 +343,52 @@ defmodule Zahlungs.Catalog do
   Updates a product. Changing `stock` sets the stock in the scope's store, so
   `product` must have been loaded with the same scope.
   """
-  def update_product(%Scope{} = scope, %Product{} = product, attrs) do
+  def update_product(%Scope{} = scope, %Product{} = product, attrs, opts \\ []) do
     product
     |> Product.changeset(attrs)
-    |> save_with_stock(scope, &Repo.update/1)
+    |> save_with_photo(scope, &Repo.update/1, opts[:photo], product.image_url)
   end
+
+  # The product's photo (`opts[:photo]`): `{:upload, bytes}` stores a new file
+  # and points image_url at it, `:remove` empties it, nil leaves it to the
+  # attrs (a typed link, or nothing). The new file is written before the save
+  # and removed again if the save fails; the old one goes only after the save,
+  # so a failure never leaves a file behind or loses the photo it had.
+  defp save_with_photo(changeset, scope, save, photo, old) do
+    org_id = Ecto.Changeset.get_field(changeset, :organization_id) || Repo.get_org_id()
+
+    with {:ok, changeset, new} <- apply_photo(changeset, photo, org_id) do
+      case save_with_stock(changeset, scope, save) do
+        {:ok, product} ->
+          if product.image_url != old, do: Photos.delete(old, product.organization_id)
+          {:ok, product}
+
+        {:error, _reason} = error ->
+          Photos.delete(new, org_id)
+          error
+      end
+    end
+  end
+
+  defp apply_photo(changeset, nil, _org_id), do: {:ok, changeset, nil}
+
+  defp apply_photo(changeset, :remove, _org_id),
+    do: {:ok, Ecto.Changeset.put_change(changeset, :image_url, nil), nil}
+
+  defp apply_photo(changeset, {:upload, bytes}, org_id) do
+    case Photos.store(org_id, bytes) do
+      {:ok, address} ->
+        {:ok, Ecto.Changeset.put_change(changeset, :image_url, address), address}
+
+      {:error, reason} ->
+        changeset
+        |> Ecto.Changeset.add_error(:image_url, photo_error(reason))
+        |> Ecto.Changeset.apply_action(if changeset.data.id, do: :update, else: :insert)
+    end
+  end
+
+  defp photo_error(:too_large), do: "Foto terlalu besar (maks. 1 MB)."
+  defp photo_error(:invalid_image), do: "Foto harus JPG, PNG atau WebP."
 
   @doc "Soft-deletes a product (sets `deleted_at`); the row is kept for history."
   def delete_product(%Product{} = product) do
