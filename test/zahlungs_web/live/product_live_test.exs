@@ -148,6 +148,146 @@ defmodule ZahlungsWeb.ProductLiveTest do
     end
   end
 
+  describe "photo" do
+    require Phoenix.LiveViewTest
+    alias Zahlungs.Catalog.Product
+    alias ZahlungsWeb.ProductLive.FormComponent
+
+    defp render_photo_form(product) do
+      Phoenix.LiveViewTest.render_component(FormComponent,
+        id: :new,
+        product: product,
+        action: :edit,
+        title: "Edit Product",
+        scope: store_scope(),
+        patch: "/products"
+      )
+    end
+
+    # The value of the link field (empty when it has none).
+    defp link_value(html) do
+      [input] = Regex.run(~r/<input[^>]*name="product\[image_link\]"[^>]*>/, html)
+
+      case Regex.run(~r/value="([^"]*)"/, input) do
+        [_, value] -> value
+        nil -> ""
+      end
+    end
+
+    # The form component on a bare socket, as the product page mounts it.
+    defp form_socket(product) do
+      {:ok, socket} =
+        FormComponent.update(
+          %{
+            id: product.id,
+            product: product,
+            action: :edit,
+            title: "Edit Product",
+            scope: store_scope(),
+            patch: "/products"
+          },
+          %Phoenix.LiveView.Socket{
+            assigns: %{
+              __changed__: %{},
+              flash: %{},
+              myself: %Phoenix.LiveComponent.CID{cid: 1}
+            }
+          }
+        )
+
+      socket
+    end
+
+    defp save(socket, params) do
+      {:noreply, socket} = FormComponent.handle_event("save", %{"product" => params}, socket)
+      socket
+    end
+
+    @jpeg <<0xFF, 0xD8, 0xFF, 0xE0>> <> "jpeg"
+
+    test "a link typed after Hapus foto is kept" do
+      {:ok, product} =
+        Catalog.create_product(store_scope(), %{name: "Kopi foto", price: 1000},
+          photo: {:upload, @jpeg}
+        )
+
+      {:noreply, socket} = FormComponent.handle_event("remove_photo", %{}, form_socket(product))
+      save(socket, %{"name" => product.name, "image_link" => "https://contoh.id/baru.jpg"})
+
+      assert Catalog.get_product!(store_scope(), product.id).image_url ==
+               "https://contoh.id/baru.jpg"
+    end
+
+    test "a photo picked before a failed save is saved with the next one" do
+      {:ok, product} = Catalog.create_product(store_scope(), %{name: "Kopi tanpa foto", price: 1})
+
+      # The picked photo was taken out of the upload by a save that failed.
+      socket = product |> form_socket() |> Phoenix.Component.assign(:pending_photo, @jpeg)
+
+      failed = save(socket, %{"name" => ""})
+      assert failed.assigns.pending_photo == @jpeg
+      assert html_of_form(failed) =~ "Foto yang dipilih belum tersimpan"
+      assert is_nil(Catalog.get_product!(store_scope(), product.id).image_url)
+
+      saved = save(failed, %{"name" => "Kopi dengan foto"})
+      image = Catalog.get_product!(store_scope(), product.id).image_url
+      assert image =~ "/uploads/products/"
+      assert is_nil(saved.assigns.pending_photo)
+    end
+
+    defp html_of_form(socket) do
+      socket.assigns
+      |> FormComponent.render()
+      |> Phoenix.HTML.Safe.to_iodata()
+      |> IO.iodata_to_binary()
+    end
+
+    test "photo_choice picks the upload, then Hapus foto, else nothing" do
+      assert FormComponent.photo_choice(["bytes"], false) == {:upload, "bytes"}
+      assert FormComponent.photo_choice(["bytes"], true) == {:upload, "bytes"}
+      assert FormComponent.photo_choice([], true) == :remove
+      assert FormComponent.photo_choice([], false) == nil
+    end
+
+    test "the form has a photo section with a picker and a link field" do
+      html = render_photo_form(%Product{})
+
+      assert html =~ "Foto"
+      assert html =~ "Pilih foto"
+      assert html =~ "JPG, PNG atau WebP. Dikecilkan otomatis."
+      assert html =~ "atau pakai link gambar"
+
+      [section] = Regex.run(~r/<div[^>]*phx-hook="PhotoResize".*?atau pakai link gambar/s, html)
+
+      [file_input] =
+        Regex.run(~r/<input[^>]*type="file"[^>]*data-phx-upload-ref[^>]*>/, section) ||
+          Regex.run(~r/<input[^>]*data-phx-upload-ref[^>]*type="file"[^>]*>/, section)
+
+      assert file_input =~ ".jpg"
+      assert file_input =~ ".webp"
+
+      refute html =~ ~s(name="product[image_url]")
+      assert link_value(html) == ""
+      refute html =~ "Hapus foto"
+    end
+
+    test "an uploaded photo is shown, can be removed, and leaves the link field empty" do
+      address = "/uploads/products/42/#{String.duplicate("c", 32)}.jpg"
+      html = render_photo_form(%Product{image_url: address})
+
+      assert html =~ ~s(src="#{address}")
+      assert html =~ "Hapus foto"
+      assert link_value(html) == ""
+    end
+
+    test "a product with a link shows it in the link field" do
+      html = render_photo_form(%Product{image_url: "https://contoh.id/es-kopi.jpg"})
+
+      assert link_value(html) == "https://contoh.id/es-kopi.jpg"
+      assert html =~ ~s(src="https://contoh.id/es-kopi.jpg")
+    end
+  end
+
   describe "product list" do
     setup do
       product = product_fixture()

@@ -64,6 +64,9 @@ config :zahlungs, Zahlungs.Services.Provider.Sbi,
 config :zahlungs, Zahlungs.Services.CatalogCache, ttl: 0
 
 # Import local, gitignored credentials (real DB username/password/host/etc) if present.
+# Tests never write photos into the dev uploads folder.
+config :zahlungs, :uploads_dir, Path.join(System.tmp_dir!(), "zahlungs_test_uploads")
+
 if File.exists?(Path.expand("local.secret.exs", __DIR__)) do
   import_config "local.secret.exs"
 end

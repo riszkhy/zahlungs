@@ -15,6 +15,10 @@ config :zahlungs,
 # times are shown. See Zahlungs.LocalTime.
 config :zahlungs, :utc_offset_hours, 7
 
+# Where uploaded product photos are kept (Zahlungs.Catalog.Photos). Dev keeps
+# them in uploads/ at the project root (gitignored); prod reads UPLOADS_DIR.
+config :zahlungs, :uploads_dir, Path.expand("../uploads", __DIR__)
+
 # Configures the endpoint
 config :zahlungs, ZahlungsWeb.Endpoint,
   url: [host: "localhost"],

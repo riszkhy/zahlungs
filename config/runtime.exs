@@ -42,6 +42,12 @@ if config_env() == :prod do
          |> String.split(",", trim: true)
          |> Enum.map(&String.trim/1)
 
+  # Product photos (Zahlungs.Catalog.Photos): a folder that outlives the
+  # release, e.g. a Docker volume. See docs/DEPLOYMENT.md.
+  if uploads_dir = System.get_env("UPLOADS_DIR") do
+    config :zahlungs, :uploads_dir, uploads_dir
+  end
+
   if utc_offset = System.get_env("UTC_OFFSET_HOURS") do
     config :zahlungs, :utc_offset_hours, String.to_integer(utc_offset)
   end

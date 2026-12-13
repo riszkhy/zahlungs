@@ -13,6 +13,121 @@ defmodule Zahlungs.CatalogTest do
     admin
   end
 
+  describe "photos" do
+    alias Zahlungs.Catalog.Photos
+
+    @jpeg <<0xFF, 0xD8, 0xFF, 0xE0>> <> "jpeg"
+    @png <<0x89, "PNG", 0x0D, 0x0A, 0x1A, 0x0A>> <> "png"
+
+    defp org_id, do: default_org().id
+
+    # The photo files in this test's organization folder.
+    defp org_files do
+      dir = Path.join([Photos.uploads_dir(), "products", Integer.to_string(org_id())])
+      if File.dir?(dir), do: File.ls!(dir) |> Enum.sort(), else: []
+    end
+
+    defp with_photo(attrs \\ %{}) do
+      {:ok, product} =
+        Catalog.create_product(
+          store_scope(),
+          Enum.into(attrs, %{name: "Foto #{System.unique_integer([:positive])}", price: 1000}),
+          photo: {:upload, @jpeg}
+        )
+
+      product
+    end
+
+    test "an uploaded photo becomes the product's image" do
+      product = with_photo()
+
+      assert String.starts_with?(product.image_url, "/uploads/products/#{org_id()}/")
+      assert File.read!(Photos.path(product.image_url)) == @jpeg
+    end
+
+    test "replacing it twice leaves only the latest file" do
+      product = with_photo()
+      {:ok, second} = Catalog.update_product(store_scope(), product, %{}, photo: {:upload, @png})
+      {:ok, third} = Catalog.update_product(store_scope(), second, %{}, photo: {:upload, @jpeg})
+
+      assert org_files() == [Path.basename(third.image_url)]
+    end
+
+    test "Hapus foto empties the image and removes the file" do
+      product = with_photo()
+      {:ok, updated} = Catalog.update_product(store_scope(), product, %{}, photo: :remove)
+
+      assert is_nil(updated.image_url)
+      refute File.exists?(Photos.path(product.image_url))
+    end
+
+    test "a typed link replaces an uploaded photo and removes its file" do
+      product = with_photo()
+
+      {:ok, updated} =
+        Catalog.update_product(store_scope(), product, %{"image_url" => "https://contoh.id/a.jpg"})
+
+      assert updated.image_url == "https://contoh.id/a.jpg"
+      refute File.exists?(Photos.path(product.image_url))
+    end
+
+    test "a typed link must be http or https" do
+      product = with_photo()
+      other = "/uploads/products/#{org_id() + 1}/#{String.duplicate("a", 32)}.jpg"
+
+      for link <- ["javascript:alert(1)", "/images/x.png", other] do
+        assert {:error, changeset} =
+                 Catalog.update_product(store_scope(), product, %{"image_url" => link})
+
+        assert errors_on(changeset).image_url == [
+                 "Link gambar harus diawali http:// atau https://"
+               ]
+      end
+
+      assert File.exists?(Photos.path(product.image_url))
+    end
+
+    test "bytes that aren't an image are refused and nothing is stored" do
+      assert {:error, changeset} =
+               Catalog.create_product(store_scope(), %{name: "Bukan foto", price: 1},
+                 photo: {:upload, "<svg onload=alert(1)/>"}
+               )
+
+      assert errors_on(changeset).image_url == ["Foto harus JPG, PNG atau WebP."]
+      assert org_files() == []
+    end
+
+    test "a too big file is refused" do
+      big = @jpeg <> :binary.copy("a", Photos.max_bytes())
+
+      assert {:error, changeset} =
+               Catalog.create_product(store_scope(), %{name: "Besar", price: 1},
+                 photo: {:upload, big}
+               )
+
+      assert errors_on(changeset).image_url == ["Foto terlalu besar (maks. 1 MB)."]
+      assert org_files() == []
+    end
+
+    test "a save that fails keeps the old photo and leaves no new file" do
+      product = with_photo()
+
+      assert {:error, _changeset} =
+               Catalog.update_product(store_scope(), product, %{name: ""}, photo: {:upload, @png})
+
+      assert org_files() == [Path.basename(product.image_url)]
+      assert Catalog.get_product!(store_scope(), product.id).image_url == product.image_url
+    end
+
+    test "no photo option and no link keeps the image" do
+      product = with_photo()
+      {:ok, updated} = Catalog.update_product(store_scope(), product, %{name: "Baru"})
+
+      assert updated.image_url == product.image_url
+      assert File.exists?(Photos.path(product.image_url))
+    end
+  end
+
   describe "product kind" do
     test "a menu product loses barcode and consignment" do
       supplier = supplier_fixture()

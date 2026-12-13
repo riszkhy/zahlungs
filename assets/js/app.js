@@ -228,6 +228,64 @@ Hooks.MoneyInput = {
 }
 
 // Store form: "use my current location" fills the latitude/longitude inputs.
+// Product photo: the picked image is drawn on a canvas, its longest side at
+// most 800 px (never enlarged), saved as JPEG quality 0.85 and handed to the
+// LiveView upload named in data-upload. If anything fails the original file
+// goes instead; the server checks size and type either way.
+const PHOTO_MAX_SIDE = 800
+
+const shrinkPhoto = file => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(file)
+  const img = new Image()
+
+  img.onload = () => {
+    URL.revokeObjectURL(url)
+    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(img.width, img.height))
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.round(img.width * scale)
+    canvas.height = Math.round(img.height * scale)
+    const ctx = canvas.getContext("2d")
+    // JPEG has no transparency: a white background instead of black.
+    ctx.fillStyle = "#fff"
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    canvas.toBlob(blob => {
+      if (!blob) return reject(new Error("toBlob failed"))
+      resolve(new File([blob], "photo.jpg", {type: "image/jpeg"}))
+    }, "image/jpeg", 0.85)
+  }
+
+  img.onerror = () => {
+    URL.revokeObjectURL(url)
+    reject(new Error("not an image"))
+  }
+
+  img.src = url
+})
+
+Hooks.PhotoResize = {
+  mounted() {
+    this.picker = this.el.querySelector("[data-photo-picker]")
+    if (!this.picker) return
+
+    this.onPick = () => {
+      const file = this.picker.files && this.picker.files[0]
+      if (!file) return
+
+      shrinkPhoto(file)
+        .catch(() => file)
+        .then(photo => this.upload(this.el.dataset.upload, [photo]))
+        .finally(() => { this.picker.value = "" })
+    }
+
+    this.picker.addEventListener("change", this.onPick)
+  },
+
+  destroyed() {
+    if (this.picker) this.picker.removeEventListener("change", this.onPick)
+  }
+}
+
 Hooks.StoreLocation = {
   mounted() {
     this.el.querySelector("[data-use-my-location]").addEventListener("click", () => {

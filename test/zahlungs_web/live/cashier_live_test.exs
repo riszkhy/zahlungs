@@ -338,7 +338,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
         product_fixture(%{
           kind: "menu",
           name: "#{label} Es kopi",
-          image_url: "/images/es-kopi.png"
+          image_url: "https://contoh.id/es-kopi.png"
         })
 
       plain_menu = product_fixture(%{kind: "menu", name: "#{label} Americano"})
@@ -399,7 +399,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
       [menu_tile] =
         Regex.run(~r/<button[^>]*>(?:(?!<\/button>).)*#{ctx.label} Es kopi.*?<\/button>/s, html)
 
-      assert menu_tile =~ ~s(src="/images/es-kopi.png")
+      assert menu_tile =~ ~s(src="https://contoh.id/es-kopi.png")
       refute menu_tile =~ "Stok"
 
       [plain_tile] =

@@ -57,6 +57,12 @@ defmodule Zahlungs.Catalog.Product do
     # Treat a blank barcode as NULL so it stays optional and doesn't clash with
     # the unique index (which allows multiple NULLs).
     |> update_change(:barcode, &blank_to_nil/1)
+    # A typed link is a web address; /uploads/... is only ever set by the
+    # server from an uploaded photo (Catalog), never typed.
+    |> update_change(:image_url, &blank_to_nil/1)
+    |> validate_format(:image_url, ~r"^https?://"i,
+      message: "Link gambar harus diawali http:// atau https://"
+    )
     |> validate_length(:sku, max: 80)
     |> validate_length(:barcode, max: 64)
     |> validate_length(:name, max: 160)

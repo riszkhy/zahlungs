@@ -26,6 +26,12 @@ defmodule ZahlungsWeb.Endpoint do
     gzip: false,
     only: ~w(assets fonts images favicon.ico robots.txt)
 
+  # Uploaded product photos (Zahlungs.Catalog.Photos), public like the files
+  # above: their names are random. Only the exact shape the server writes is
+  # served, from the folder configured at runtime; anything else under
+  # /uploads falls through to the router's 404.
+  plug :serve_photo
+
   # Code reloading can be explicitly enabled under the
   # :code_reloader configuration of your endpoint.
   if code_reloading? do
@@ -51,4 +57,23 @@ defmodule ZahlungsWeb.Endpoint do
   plug Plug.Head
   plug Plug.Session, @session_options
   plug ZahlungsWeb.Router
+
+  @photo_path ~r"^/uploads/products/\d+/[0-9a-f]{32}\.(?:jpg|jpeg|png|webp)$"
+
+  @doc false
+  def serve_photo(%Plug.Conn{request_path: path} = conn, _opts) do
+    if Regex.match?(@photo_path, path) do
+      opts =
+        Plug.Static.init(
+          at: "/uploads",
+          from: Zahlungs.Catalog.Photos.uploads_dir(),
+          gzip: false,
+          headers: %{"x-content-type-options" => "nosniff"}
+        )
+
+      Plug.Static.call(conn, opts)
+    else
+      conn
+    end
+  end
 end

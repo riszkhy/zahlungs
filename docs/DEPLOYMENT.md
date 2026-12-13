@@ -21,6 +21,7 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | `HTTPS_PORT`           |       | `4001`                                    | Aktifkan listener HTTPS di app sendiri (LAN tanpa proxy) — perlu cert + key |
 | `SSL_CERT_PATH`        |       | `/app/priv/cert/selfsigned.pem`           | Path absolut sertifikat (wajib bila `HTTPS_PORT` diset) |
 | `SSL_KEY_PATH`         |       | `/app/priv/cert/selfsigned_key.pem`       | Path absolut private key                                |
+| `UPLOADS_DIR`          |  ⚠️   | `/app/uploads` (Docker), `/srv/zahlungs/uploads` | Folder foto produk yang diunggah. Harus **di luar** folder rilis dan **dipertahankan** (volume Docker) serta ikut **backup** — lihat bagian "Foto produk" di bawah |
 | `SEED_ADMIN_EMAIL`     |       | `owner@tokosaya.id`                       | Dipakai `Release.seed` — tanpa ini admin TIDAK dibuat   |
 | `SEED_ADMIN_PASSWORD`  |       | (min 12 karakter)                         | Password admin awal                                     |
 | `SEED_ADMIN_NAME`      |       | `Administrator`                           | Nama tampilan admin                                     |
@@ -44,6 +45,8 @@ docker run -d --name zahlungs -p 4000:4000 \
   -e SECRET_KEY_BASE="$(mix phx.gen.secret)" \
   -e PHX_HOST="pos.tokosaya.id" \
   -e FORCE_SSL=true \
+  -e UPLOADS_DIR=/app/uploads \
+  -v /srv/zahlungs/uploads:/app/uploads \
   zahlungs
 
 # Seed admin pertama (sekali saja)
@@ -51,6 +54,16 @@ docker exec \
   -e SEED_ADMIN_EMAIL=owner@tokosaya.id \
   -e SEED_ADMIN_PASSWORD='GantiDenganYangKuat!' \
   zahlungs /app/bin/seed
+```
+
+**Foto produk.** Foto yang diunggah di form produk disimpan di `UPLOADS_DIR`.
+Tanpa volume (`-v`), foto **hilang** setiap kali kontainer diganti (deploy
+ulang). Kontainer berjalan sebagai user `nobody`, jadi folder di host harus
+bisa ditulis olehnya:
+
+```bash
+sudo mkdir -p /srv/zahlungs/uploads
+sudo chown 65534:65534 /srv/zahlungs/uploads   # nobody
 ```
 
 Perintah di dalam kontainer: `/app/bin/server` (start), `/app/bin/migrate`,
@@ -71,6 +84,10 @@ _build/prod/rel/zahlungs/bin/zahlungs eval "Release.seed"
 _build/prod/rel/zahlungs/bin/zahlungs eval "Release.rollback(Zahlungs.Repo, VERSI)"
 _build/prod/rel/zahlungs/bin/zahlungs remote   # IEx ke node berjalan
 ```
+
+Foto produk: set `UPLOADS_DIR` ke folder tetap di luar `_build/` (mis.
+`/srv/zahlungs/uploads`, bisa ditulis oleh user yang menjalankan aplikasi),
+supaya tidak terhapus saat build ulang, dan masukkan ke backup.
 
 Prasyarat build: Elixir 1.18 / OTP 27, Node.js + `npm install --prefix assets`
 (untuk alpinejs/daisyui/topbar yang dibundel esbuild/tailwind).
@@ -110,6 +127,7 @@ docker run -d --name zahlungs -p 4000:4000 -p 4001:4001 \
   -e SSL_CERT_PATH=/certs/selfsigned.pem \
   -e SSL_KEY_PATH=/certs/selfsigned_key.pem \
   -v /path/to/certs:/certs:ro \
+  -e UPLOADS_DIR=/app/uploads -v /srv/zahlungs/uploads:/app/uploads \
   zahlungs
 ```
 
@@ -128,6 +146,9 @@ sekali → kamera aktif. Jangan set `FORCE_SSL` untuk mode ini (itu untuk proxy)
 - [ ] Smoke test: login kasir → buka shift → transaksi → tutup shift → cek
       laporan
 - [ ] Backup DB terjadwal (mysqldump/managed backup) — data penjualan = uang
+- [ ] `UPLOADS_DIR` diset ke folder tetap (volume Docker / folder di luar
+      rilis), bisa ditulis aplikasi, dan **ikut backup terjadwal** bersama DB
+      (mis. `tar czf uploads-$(date +%F).tgz /srv/zahlungs/uploads`)
 - [ ] Mailer: belum ada adapter email sungguhan, jadi di production tidak ada
       email yang terkirim (reset password, konfirmasi, ganti email). Aplikasi
       tahu soal ini: saat boot muncul warning di log dan link "Forgot password?"
