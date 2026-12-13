@@ -358,16 +358,22 @@ defmodule Zahlungs.Catalog do
     org_id = Ecto.Changeset.get_field(changeset, :organization_id) || Repo.get_org_id()
 
     with {:ok, changeset, new} <- apply_photo(changeset, photo, org_id) do
-      case save_with_stock(changeset, scope, save) do
-        {:ok, product} ->
-          if product.image_url != old, do: Photos.delete(old, product.organization_id)
-          {:ok, product}
-
-        {:error, _reason} = error ->
-          Photos.delete(new, org_id)
-          error
-      end
+      changeset
+      |> save_with_stock(scope, save)
+      |> tidy_photos(old, new, org_id)
     end
+  end
+
+  # After the save: the old photo goes once replaced; a failed save takes the
+  # new file with it.
+  defp tidy_photos({:ok, product} = saved, old, _new, _org_id) do
+    if product.image_url != old, do: Photos.delete(old, product.organization_id)
+    saved
+  end
+
+  defp tidy_photos({:error, _reason} = error, _old, new, org_id) do
+    Photos.delete(new, org_id)
+    error
   end
 
   defp apply_photo(changeset, nil, _org_id), do: {:ok, changeset, nil}
