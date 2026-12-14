@@ -176,7 +176,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
               name="product[image_link]"
               value={typed_link(@product, @remove_photo)}
               placeholder="https://..."
-              class="mt-1 block w-full rounded-lg border-zinc-300 text-sm"
+              class="form-control mt-1"
             />
           </label>
           <.error :for={message <- Enum.map(@form[:image_url].errors, &translate_error/1)}>

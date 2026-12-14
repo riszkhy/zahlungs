@@ -128,12 +128,12 @@ defmodule ZahlungsWeb.StoreLive.Index do
       </:actions>
     </.header>
 
-    <form id="org-business-type" phx-submit="save_business_type" class="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-zinc-200 p-4">
+    <form id="org-business-type" phx-submit="save_business_type" class="my-6 flex flex-wrap items-center gap-3 rounded-lg border border-zinc-200 p-4">
       <div>
         <p class="text-sm font-semibold text-zinc-800">Jenis usaha bawaan</p>
         <p class="text-xs text-gray-500">Berlaku untuk cabang yang memilih "Ikut organisasi".</p>
       </div>
-      <select name="business_type" class="rounded-md border-zinc-300 text-sm">
+      <select name="business_type" aria-label="Jenis usaha bawaan" class="form-control max-w-[10rem]">
         <option :for={{label, value} <- Stores.business_types()} value={value} selected={@org_type == value}>
           {label}
         </option>

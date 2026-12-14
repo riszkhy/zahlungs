@@ -306,6 +306,26 @@ defmodule Zahlungs.SalesTest do
     end
   end
 
+  describe "sales_by_cashier/3" do
+    test "names the cashier, and falls back to the email" do
+      product = product_fixture(price: Decimal.new("1000"), stock: 10)
+      named = user_on_shift_fixture(%{name: "Contoh Kasir"})
+      unnamed = user_on_shift_fixture()
+      Zahlungs.Repo.update!(Ecto.Changeset.change(unnamed, name: nil))
+
+      for user <- [named, unnamed],
+          do:
+            {:ok, _} =
+              Sales.create_sale(user, [%{product_id: product.id, quantity: 1}], %{
+                amount_paid: "1000"
+              })
+
+      today = Zahlungs.LocalTime.today(default_store())
+      cashiers = Enum.map(Sales.sales_by_cashier(store_scope(), today, today), & &1.cashier)
+      assert Enum.sort(cashiers) == Enum.sort(["Contoh Kasir", unnamed.email])
+    end
+  end
+
   describe "return_sale/1" do
     test "restores stock and marks the sale returned" do
       user = user_on_shift_fixture()

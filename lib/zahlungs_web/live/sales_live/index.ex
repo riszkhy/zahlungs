@@ -225,7 +225,7 @@ defmodule ZahlungsWeb.SalesLive.Index do
               <td class="px-4 py-2 font-medium">{sale.code}</td>
               <td class="whitespace-nowrap px-4 py-2">{sale_time(sale)}</td>
               <td :if={is_nil(@current_scope.store)} class="px-4 py-2">{sale.store.name}</td>
-              <td class="px-4 py-2">{sale.user && sale.user.email}</td>
+              <td class="px-4 py-2">{cashier_name(sale.user)}</td>
               <td class="px-4 py-2">{length(sale.items)}</td>
               <td class="whitespace-nowrap px-4 py-2 text-right">{format_money(sale.total)}</td>
               <td class="px-4 py-2"><.status_badge status={sale.status} /></td>
@@ -349,6 +349,10 @@ defmodule ZahlungsWeb.SalesLive.Index do
   defp sale_time(sale) do
     Calendar.strftime(Zahlungs.LocalTime.to_local(sale.inserted_at, sale.store), "%d %b %Y %H:%M")
   end
+
+  defp cashier_name(nil), do: "—"
+  defp cashier_name(%{name: name}) when name not in [nil, ""], do: name
+  defp cashier_name(%{email: email}), do: email
 
   attr :status, :string, required: true
 

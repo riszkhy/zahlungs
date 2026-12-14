@@ -153,8 +153,8 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   # A shop lists goods in stock; a coffee shop its menu and its goods, the
-  # sold-out ones too (shown "Habis").
-  defp tile_filter("coffee"), do: []
+  # sold-out ones too (shown "Habis", after the rest).
+  defp tile_filter("coffee"), do: [sold_out_last: true]
   defp tile_filter(_retail), do: [kind: "goods", in_stock: true]
 
   # What this screen can't sell: goods with nothing left, a menu item in a shop.
@@ -238,7 +238,7 @@ defmodule ZahlungsWeb.CashierLive do
          socket
          |> assign(closing: false, movements: [])
          |> assign_shift(nil)
-         |> put_flash(:info, "Shift closed. Variance: #{format_money(closed.variance)}.")}
+         |> put_flash(:info, "Shift closed. Variance: #{format_price(closed.variance)}.")}
 
       {:error, :not_open} ->
         {:noreply,
@@ -517,7 +517,7 @@ defmodule ZahlungsWeb.CashierLive do
          socket
          |> assign(:last_payment, payment)
          |> load_receivable(customer)
-         |> put_flash(:info, "Pelunasan #{format_money(payment.amount)} diterima.")}
+         |> put_flash(:info, "Pelunasan #{format_price(payment.amount)} diterima.")}
 
       {:error, :no_open_shift} ->
         {:noreply, socket |> refresh_shift() |> put_flash(:error, error_message(:no_open_shift))}
@@ -746,7 +746,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp held_label(held, store) do
     time = held.inserted_at |> LocalTime.to_local(store) |> Calendar.strftime("%H:%M")
-    "#{held.units} item · #{format_money(held.total)} · #{time}"
+    "#{held.units} item · #{format_price(held.total)} · #{time}"
   end
 
   @doc "How long ago a cart was held, for the list: \"5 menit lalu\"."
@@ -905,7 +905,7 @@ defmodule ZahlungsWeb.CashierLive do
         error_message(:down_payment_too_high)
 
       Decimal.gt?(debt, assigns.credit_available) ->
-        "Melebihi limit piutang #{format_money(Decimal.max(assigns.credit_available, 0))}."
+        "Melebihi limit piutang #{format_price(Decimal.max(assigns.credit_available, 0))}."
 
       true ->
         nil
@@ -1105,7 +1105,7 @@ defmodule ZahlungsWeb.CashierLive do
         <div class="min-w-0">
           <p :if={@sale_scope.store} class="text-title-sm">{@sale_scope.store.name}</p>
           <p class="text-body-sm text-on-surface-variant">
-            Shift #{@shift.id} · opened {Calendar.strftime(Zahlungs.LocalTime.to_local(@shift.opened_at, @sale_scope.store), "%d %b %Y %H:%M")} · float {format_money(@shift.opening_cash)}
+            Shift #{@shift.id} · opened {Calendar.strftime(Zahlungs.LocalTime.to_local(@shift.opened_at, @sale_scope.store), "%d %b %Y %H:%M")} · float {format_price(@shift.opening_cash)}
           </p>
         </div>
         <div class="flex items-center gap-2">
@@ -1126,7 +1126,7 @@ defmodule ZahlungsWeb.CashierLive do
               <span :if={m.note not in [nil, ""]}>· {m.note}</span>
             </span>
             <span class={if m.direction == "in", do: "text-primary", else: "text-error"}>
-              {movement_sign(m.direction)}{format_money(m.amount)}
+              {movement_sign(m.direction)}{format_price(m.amount)}
             </span>
           </li>
         </ul>
@@ -1145,7 +1145,11 @@ defmodule ZahlungsWeb.CashierLive do
               id="cashier-search"
               name="q"
               value={@search}
-              placeholder="Scan barcode or search name / SKU"
+              placeholder={
+                if @business_type == "coffee",
+                  do: "Cari menu",
+                  else: "Scan barcode or search name / SKU"
+              }
               phx-debounce="200"
               autocomplete="off"
             >
@@ -1160,7 +1164,7 @@ defmodule ZahlungsWeb.CashierLive do
                 </button>
               </:trailing>
             </.md_search>
-            <p class="mt-1 px-4 text-body-sm text-on-surface-variant">
+            <p :if={@business_type != "coffee"} class="mt-1 px-4 text-body-sm text-on-surface-variant">
               Tip: a barcode scanner types the code and presses Enter to add the item.
             </p>
           </form>
@@ -1221,7 +1225,7 @@ defmodule ZahlungsWeb.CashierLive do
                 <p class="text-title-sm">{@receivable_customer.name}</p>
                 <p>
                   {if Decimal.negative?(@receivable_balance), do: "Lebih bayar", else: "Sisa utang"}
-                  <span class="font-medium">{format_money(Decimal.abs(@receivable_balance))}</span>
+                  <span class="font-medium">{format_price(Decimal.abs(@receivable_balance))}</span>
                 </p>
               </div>
               <ul :if={@receivable_notes != []} class="mt-2 space-y-1 text-body-sm">
@@ -1230,7 +1234,7 @@ defmodule ZahlungsWeb.CashierLive do
                     {note.sale.code} · jatuh tempo {note.sale.due_date && Calendar.strftime(note.sale.due_date, "%d/%m/%Y")}
                   </span>
                   <span class={note.overdue? && "font-medium text-error"}>
-                    {format_money(note.remaining)}{if note.overdue?, do: " · lewat"}
+                    {format_price(note.remaining)}{if note.overdue?, do: " · lewat"}
                   </span>
                 </li>
               </ul>
@@ -1316,11 +1320,11 @@ defmodule ZahlungsWeb.CashierLive do
               type="button"
               phx-click={JS.push("add", value: %{id: product.id})}
               disabled={not is_nil(unsellable(product, @business_type))}
-              class="md-state min-h-[88px] rounded-md3-md bg-surface-container-low p-3 text-left disabled:opacity-60"
+              class="md-state group flex min-h-[88px] flex-col justify-start rounded-md3-md bg-surface-container-low p-3 text-left disabled:!opacity-100"
             >
               <span
                 :if={@business_type == "coffee"}
-                class="mb-2 flex h-16 items-center justify-center overflow-hidden rounded-md3-sm bg-surface-container-high text-on-surface-variant"
+                class="mb-2 flex h-16 w-full items-center justify-center overflow-hidden rounded-md3-sm bg-surface-container-high text-on-surface-variant group-disabled:opacity-50"
               >
                 <img
                   :if={product.image_url}
@@ -1330,8 +1334,8 @@ defmodule ZahlungsWeb.CashierLive do
                 />
                 <.md_icon :if={is_nil(product.image_url)} name="coffee" />
               </span>
-              <span class="block text-title-sm line-clamp-2">{product.name}</span>
-              <span class="mt-1 block text-label-lg text-primary">{format_money(product.price)}</span>
+              <span class="block text-title-sm line-clamp-2 group-disabled:text-on-surface-variant">{product.name}</span>
+              <span class="mt-1 block text-label-lg text-primary group-disabled:text-on-surface-variant">{format_price(product.price)}</span>
               <span
                 :if={product.kind == "goods" and product.stock > 0}
                 class="mt-1 block text-body-sm text-on-surface-variant"
@@ -1368,9 +1372,9 @@ defmodule ZahlungsWeb.CashierLive do
               <tr :for={item <- @priced_cart} class="border-t border-outline-variant">
                 <td class="py-2">
                   <p class="text-body-lg">{item.name}</p>
-                  <p class="text-body-sm text-on-surface-variant">{format_money(item.unit_price)} each</p>
+                  <p class="text-body-sm text-on-surface-variant">{format_price(item.unit_price)} each</p>
                   <p :if={item.promotion_name} class="text-body-sm text-warning">
-                    {item.promotion_name} −{format_money(item.discount)}
+                    {item.promotion_name} −{format_price(item.discount)}
                   </p>
                 </td>
                 <td class="py-2">
@@ -1398,9 +1402,9 @@ defmodule ZahlungsWeb.CashierLive do
                 </td>
                 <td class="py-2 text-right">
                   <span :if={item.promotion_name} class="block text-body-sm text-on-surface-variant line-through">
-                    {format_money(Decimal.mult(item.unit_price, item.quantity))}
+                    {format_price(Decimal.mult(item.unit_price, item.quantity))}
                   </span>
-                  {format_money(item.line_total)}
+                  {format_price(item.line_total)}
                 </td>
                 <td class="py-2 text-right">
                   <.link
@@ -1475,7 +1479,7 @@ defmodule ZahlungsWeb.CashierLive do
                 data-quick-cash={amount}
                 phx-click={JS.push("quick_cash", value: %{amount: amount})}
               >
-                {format_money(amount)}
+                {format_price(amount)}
               </.md_chip>
             </div>
             <p :if={@payment_method not in ["cash", "credit"]} class="mt-2 text-body-md text-on-surface-variant">
@@ -1493,7 +1497,7 @@ defmodule ZahlungsWeb.CashierLive do
                   <div>
                     <p class="text-title-sm">{@credit_customer.name}</p>
                     <p class="text-body-sm">
-                      Utang {format_money(Decimal.sub(@credit_customer.credit_limit, @credit_available))} · Limit {format_money(@credit_customer.credit_limit)} · Sisa limit {format_money(Decimal.max(@credit_available, 0))}
+                      Utang {format_price(Decimal.sub(@credit_customer.credit_limit, @credit_available))} · Limit {format_price(@credit_customer.credit_limit)} · Sisa limit {format_price(Decimal.max(@credit_available, 0))}
                     </p>
                   </div>
                   <.md_button variant="text" type="button" phx-click="credit_clear">Ganti</.md_button>
@@ -1552,15 +1556,15 @@ defmodule ZahlungsWeb.CashierLive do
               <.receipt_row
                 :if={Decimal.gt?(@promo_saving, 0)}
                 label="Hemat promo"
-                value={"−" <> format_money(@promo_saving)}
+                value={"−" <> format_price(@promo_saving)}
               />
-              <.receipt_row label="Subtotal" value={format_money(@subtotal)} />
-              <.receipt_row label="Total" value={format_money(@total)} bold />
-              <.receipt_row :if={@payment_method == "cash"} label="Change" value={format_money(@change_due)} />
+              <.receipt_row label="Subtotal" value={format_price(@subtotal)} />
+              <.receipt_row label="Total" value={format_price(@total)} bold />
+              <.receipt_row :if={@payment_method == "cash"} label="Change" value={format_price(@change_due)} />
               <.receipt_row
                 :if={@payment_method == "credit"}
                 label="Jadi utang"
-                value={format_money(Decimal.max(Decimal.sub(@total, to_dec(@down_payment)), 0))}
+                value={format_price(Decimal.max(Decimal.sub(@total, to_dec(@down_payment)), 0))}
               />
             </dl>
 
@@ -1584,7 +1588,7 @@ defmodule ZahlungsWeb.CashierLive do
         <div class="cart-bar !min-h-[80px] !border-t-0 !bg-surface-container shadow-elev-2 lg:hidden md:landscape:hidden">
           <div class="min-w-0 flex-1">
             <p class="text-body-sm text-on-surface-variant">{cart_units(@cart)} item</p>
-            <p class="truncate text-title-lg">{format_money(@total)}</p>
+            <p class="truncate text-title-lg">{format_price(@total)}</p>
           </div>
           <.md_button type="button" phx-click="toggle_cart" disabled={@cart == []}>
             {if @cart_open, do: "Tutup", else: "Bayar"}
@@ -1602,12 +1606,12 @@ defmodule ZahlungsWeb.CashierLive do
           <tr :for={item <- @priced_cart} class="border-t border-outline-variant">
             <td class="py-2">
               <p class="font-medium">{item.name}</p>
-              <p class="text-body-sm text-on-surface-variant">{item.quantity} × {format_money(item.unit_price)}</p>
+              <p class="text-body-sm text-on-surface-variant">{item.quantity} × {format_price(item.unit_price)}</p>
               <p :if={item.promotion_name} class="text-body-sm text-warning">
-                {item.promotion_name} −{format_money(item.discount)}
+                {item.promotion_name} −{format_price(item.discount)}
               </p>
             </td>
-            <td class="py-2 text-right">{format_money(item.line_total)}</td>
+            <td class="py-2 text-right">{format_price(item.line_total)}</td>
           </tr>
         </table>
       </div>
@@ -1616,21 +1620,21 @@ defmodule ZahlungsWeb.CashierLive do
         <.receipt_row
           :if={Decimal.gt?(@promo_saving, 0)}
           label="Hemat promo"
-          value={"−" <> format_money(@promo_saving)}
+          value={"−" <> format_price(@promo_saving)}
         />
-        <.receipt_row label="Subtotal" value={format_money(@subtotal)} />
-        <.receipt_row :if={Decimal.gt?(to_dec(@discount), 0)} label="Diskon" value={"−" <> format_money(to_dec(@discount))} />
-        <.receipt_row :if={Decimal.gt?(to_dec(@tax), 0)} label="Pajak" value={format_money(to_dec(@tax))} />
-        <.receipt_row label="Total" value={format_money(@total)} bold />
+        <.receipt_row label="Subtotal" value={format_price(@subtotal)} />
+        <.receipt_row :if={Decimal.gt?(to_dec(@discount), 0)} label="Diskon" value={"−" <> format_price(to_dec(@discount))} />
+        <.receipt_row :if={Decimal.gt?(to_dec(@tax), 0)} label="Pajak" value={format_price(to_dec(@tax))} />
+        <.receipt_row label="Total" value={format_price(@total)} bold />
         <.receipt_row label="Cara bayar" value={payment_method_label(@payment_method)} />
-        <.receipt_row :if={@payment_method == "cash"} label="Uang diterima" value={format_money(to_dec(@amount_paid))} />
-        <.receipt_row :if={@payment_method == "cash"} label="Kembalian" value={format_money(@change_due)} />
+        <.receipt_row :if={@payment_method == "cash"} label="Uang diterima" value={format_price(to_dec(@amount_paid))} />
+        <.receipt_row :if={@payment_method == "cash"} label="Kembalian" value={format_price(@change_due)} />
         <%= if @payment_method == "credit" and @credit_customer do %>
           <.receipt_row label="Pelanggan" value={@credit_customer.name} />
-          <.receipt_row label="Uang muka" value={format_money(to_dec(@down_payment))} />
+          <.receipt_row label="Uang muka" value={format_price(to_dec(@down_payment))} />
           <.receipt_row
             label="Jadi utang"
-            value={format_money(Decimal.max(Decimal.sub(@total, to_dec(@down_payment)), 0))}
+            value={format_price(Decimal.max(Decimal.sub(@total, to_dec(@down_payment)), 0))}
             bold
           />
           <.receipt_row label="Jatuh tempo" value={@due_date} />
@@ -1687,36 +1691,36 @@ defmodule ZahlungsWeb.CashierLive do
 
       <.md_card class="mt-4 !bg-surface-container-highest">
         <dl class="space-y-1 text-body-md">
-          <div class="flex justify-between"><dt>Opening cash</dt><dd>{format_money(@summary.opening_cash)}</dd></div>
+          <div class="flex justify-between"><dt>Opening cash</dt><dd>{format_price(@summary.opening_cash)}</dd></div>
           <div class="flex justify-between"><dt>Transactions</dt><dd>{@summary.transactions}</dd></div>
-          <div class="flex justify-between"><dt>Cash sales</dt><dd>{format_money(@summary.cash_total)}</dd></div>
+          <div class="flex justify-between"><dt>Cash sales</dt><dd>{format_price(@summary.cash_total)}</dd></div>
           <div :if={@summary.service_count > 0} class="flex justify-between">
             <dt>Layanan tunai</dt>
-            <dd>{format_money(@summary.service_cash_total)}</dd>
+            <dd>{format_price(@summary.service_cash_total)}</dd>
           </div>
           <div class="flex justify-between text-on-surface-variant">
-            <dt>Non-cash sales (QRIS/kartu/transfer)</dt><dd>{format_money(@summary.noncash_total)}</dd>
+            <dt>Non-cash sales (QRIS/kartu/transfer)</dt><dd>{format_price(@summary.noncash_total)}</dd>
           </div>
           <div :if={Decimal.gt?(@summary.credit_total, 0)} class="flex justify-between">
-            <dt>Penjualan piutang (uang muka tunai {format_money(@summary.credit_down_payment)})</dt>
-            <dd>{format_money(@summary.credit_total)}</dd>
+            <dt>Penjualan piutang (uang muka tunai {format_price(@summary.credit_down_payment)})</dt>
+            <dd>{format_price(@summary.credit_total)}</dd>
           </div>
           <div
             :if={Decimal.gt?(Decimal.add(@summary.payments_cash, @summary.payments_noncash), 0)}
             class="flex justify-between"
           >
-            <dt>Pelunasan piutang (non-tunai {format_money(@summary.payments_noncash)})</dt>
-            <dd>tunai {format_money(@summary.payments_cash)}</dd>
+            <dt>Pelunasan piutang (non-tunai {format_price(@summary.payments_noncash)})</dt>
+            <dd>tunai {format_price(@summary.payments_cash)}</dd>
           </div>
           <div :if={not Decimal.equal?(@summary.cash_in, Decimal.new(0))} class="flex justify-between text-primary">
-            <dt>Cash in (setoran/tambah modal)</dt><dd>+{format_money(@summary.cash_in)}</dd>
+            <dt>Cash in (setoran/tambah modal)</dt><dd>+{format_price(@summary.cash_in)}</dd>
           </div>
           <div :if={not Decimal.equal?(@summary.cash_out, Decimal.new(0))} class="flex justify-between text-error">
-            <dt>Cash out (pengeluaran/bayar konsinyasi)</dt><dd>−{format_money(@summary.cash_out)}</dd>
+            <dt>Cash out (pengeluaran/bayar konsinyasi)</dt><dd>−{format_price(@summary.cash_out)}</dd>
           </div>
           <div class="flex justify-between border-t border-outline-variant pt-1 font-medium">
             <dt>Expected cash</dt>
-            <dd>{format_money(@summary.expected_cash)}</dd>
+            <dd>{format_price(@summary.expected_cash)}</dd>
           </div>
         </dl>
       </.md_card>
@@ -1735,7 +1739,7 @@ defmodule ZahlungsWeb.CashierLive do
         <div class="flex justify-between text-body-md font-medium">
           <span>Variance</span>
           <span class={variance_class(@counted_cash, @summary)}>
-            {format_money(preview_variance(@counted_cash, @summary))}
+            {format_price(preview_variance(@counted_cash, @summary))}
           </span>
         </div>
 

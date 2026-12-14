@@ -142,7 +142,7 @@ defmodule ZahlungsWeb.ShiftLive.Index do
       <h3 class="text-lg font-semibold">Shift #{@shift.id}</h3>
       <p class="text-sm text-gray-600">{cashier_name(@shift.user)}</p>
       <p class="text-xs text-gray-400">
-        {@shift.user && @shift.user.email} · opened {fmt(@shift.opened_at, @shift.store)} · closed {fmt(@shift.closed_at, @shift.store)}
+        {cashier_name(@shift.user)} · opened {fmt(@shift.opened_at, @shift.store)} · closed {fmt(@shift.closed_at, @shift.store)}
       </p>
 
       <dl class="mt-4 space-y-1 text-sm border-t border-gray-200 pt-3">
