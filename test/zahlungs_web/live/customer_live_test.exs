@@ -82,6 +82,33 @@ defmodule ZahlungsWeb.CustomerLiveTest do
              )
     end
 
+    test "a limit typed with thousands dots is stored in full, and shown that way" do
+      admin = admin()
+      customer = customer_fixture()
+
+      edit = fn ->
+        mount_live(CustomerLive.Index, admin,
+          action: :edit,
+          params: %{"id" => to_string(customer.id)}
+        )
+      end
+
+      save = fn limit ->
+        params = %{"name" => customer.name, "credit_limit" => limit}
+        event(edit.(), "save", %{"customer" => params})
+      end
+
+      save.("1.500.000")
+      assert Decimal.equal?(Customers.get_customer!(customer.id).credit_limit, 1_500_000)
+
+      [field] = Regex.run(~r{<input[^>]*name="customer\[credit_limit\]"[^>]*>}, html(edit.()))
+      assert field =~ ~s(value="1.500.000")
+      assert field =~ ~s(phx-hook="MoneyInput")
+
+      assert is_nil(live_redirect(save.("-5.000")))
+      assert Decimal.equal?(Customers.get_customer!(customer.id).credit_limit, 1_500_000)
+    end
+
     test "an invalid customer stays on the form with its error" do
       socket =
         CustomerLive.Index
@@ -142,6 +169,28 @@ defmodule ZahlungsWeb.CustomerLiveTest do
 
       assert flash(socket, :info) =~ "dikembalikan"
       assert Decimal.equal?(Customers.balance(ctx.customer), Decimal.new("0"))
+    end
+
+    test "a refund typed with thousands dots is paid out in full", ctx do
+      admin = admin()
+      shift_fixture(admin)
+      {:ok, _} = Sales.return_sale(ctx.sale, admin)
+      socket = show(admin, ctx.customer)
+
+      # Offered without cents: the MoneyInput hook keeps digits only, so
+      # "20000.00" would become 2.000.000.
+      [field] = Regex.run(~r/<input[^>]*name="amount"[^>]*>/, html(socket))
+      assert field =~ ~s(value="20.000")
+      assert field =~ ~s(type="text")
+      assert field =~ ~s(phx-hook="MoneyInput")
+
+      refused = event(socket, "refund_overpayment", %{"amount" => "20.001"})
+      assert flash(refused, :error) =~ "Melebihi"
+
+      socket = event(socket, "refund_overpayment", %{"amount" => "15.000"})
+      assert flash(socket, :info) =~ "dikembalikan"
+      assert Decimal.equal?(Customers.balance(ctx.customer), Decimal.new("-5000"))
+      assert html(socket) =~ ~s(value="5.000")
     end
   end
 

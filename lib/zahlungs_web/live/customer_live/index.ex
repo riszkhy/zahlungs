@@ -8,6 +8,7 @@ defmodule ZahlungsWeb.CustomerLive.Index do
 
   alias Zahlungs.Customers
   alias Zahlungs.Customers.Customer
+  alias ZahlungsWeb.AmountInput
 
   @impl true
   def mount(_params, _session, socket) do
@@ -48,6 +49,7 @@ defmodule ZahlungsWeb.CustomerLive.Index do
   end
 
   def handle_event("save", %{"customer" => params}, socket) do
+    params = AmountInput.typed_params(params, ["credit_limit"])
     user = socket.assigns.current_user
 
     result =
@@ -140,10 +142,11 @@ defmodule ZahlungsWeb.CustomerLive.Index do
         <.input field={@form[:note]} type="text" label="Catatan" />
         <.input
           field={@form[:credit_limit]}
-          type="number"
+          type="text"
+          value={AmountInput.show_whole(@form[:credit_limit].value)}
           label="Limit piutang (0 = tidak boleh berutang)"
-          min="0"
-          step="1"
+          phx-hook="MoneyInput"
+          inputmode="numeric"
         />
         <.input field={@form[:active]} type="checkbox" label="Aktif (boleh berutang)" />
 
