@@ -1083,7 +1083,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
           |> event("close_change", %{"counted_cash" => counted, "note" => ""})
 
         rendered = html(socket)
-        assert rendered =~ ~r/text-green-600">\s*Rp 50\.000,00/
+        assert rendered =~ ~r/text-green-600">\s*Rp 50\.000\s*</
         tag = input(rendered, "counted_cash")
         assert tag =~ ~s(type="text")
         assert tag =~ ~s(phx-hook="MoneyInput")
