@@ -62,6 +62,7 @@ Aturan akses berlapis (router):
     ├── /admin/logins           Riwayat login + lokasi (filter toko & user)
     ├── /admin/suppliers        Manajemen supplier/consignor (+ /new, /:id/edit)
     ├── /admin/customers        Pelanggan piutang: utang, limit (+ /new, /:id/edit)
+    ├── /admin/payment-methods  Metode pembayaran yang dipakai organisasi (Tunai selalu aktif)
     ├── /admin/promotions       Promo potongan produk/kategori: %, Rp per barang, tanggal, cabang
     │                           (+ /new, /:id/edit); batas diskon manual kasir (%)
     │     └── /admin/customers/:id   Kartu piutang: batalkan pelunasan, kembalikan kelebihan
@@ -131,8 +132,9 @@ Urutan link disesuaikan peran:
    menampilkan **Hemat promo**. Satu promo per barang (potongan terbesar);
    barang titipan tidak kena promo. Diskon manual kasir dibatasi admin
    (pesan "Diskon maksimal N% dari subtotal.").
-6. **Pembayaran** — discount/tax, metode (Tunai dan Piutang aktif;
-   QRIS/Kartu/Transfer disabled), amount paid (format ribuan), kembalian.
+6. **Pembayaran** — discount/tax, metode (hanya yang diaktifkan admin di
+   **/admin/payment-methods**; tidak tampil bila hanya Tunai), amount paid
+   (format ribuan), kembalian.
    **Piutang**: cari atau tambah pelanggan (pelanggan baru limit 0, limit
    diatur admin), tampil utang, limit dan sisa limit; isi uang muka tunai
    (boleh 0, harus kurang dari total) dan jatuh tempo (bawaan +30 hari).
@@ -149,8 +151,8 @@ Urutan link disesuaikan peran:
    keranjang di layar ikut ditunda. Tidak mengubah stok, kas, maupun laporan.
 10. **Piutang (pelunasan)** — tombol di atas pencarian: cari pelanggan → sisa
     utang dan nota belum lunas (jatuh tempo, lewat jatuh tempo merah) →
-    jumlah (bawaan: sisa utang, boleh sebagian), cara bayar (Tunai/QRIS/Kartu/
-    Transfer), catatan → **Terima pelunasan** → tautan struk pelunasan.
+    jumlah (bawaan: sisa utang, boleh sebagian), cara bayar (metode
+    yang aktif, tanpa Piutang), catatan → **Terima pelunasan** → tautan struk pelunasan.
     Pelunasan melunasi nota terlama dulu; tunai masuk laci shift ini, toko
     mana pun asal utangnya.
 
