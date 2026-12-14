@@ -379,12 +379,6 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     )
   end
 
-  defp payment_method_label(method),
-    do:
-      Enum.find_value(Organizations.all_payment_methods(), method, fn {value, label} ->
-        value == method && label
-      end)
-
   defp payment_label("qris"), do: "QRIS"
   defp payment_label("card"), do: "kartu"
   defp payment_label("transfer"), do: "transfer"

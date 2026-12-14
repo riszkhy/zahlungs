@@ -1080,15 +1080,6 @@ defmodule ZahlungsWeb.CashierLive do
   defp repayment_options(methods),
     do: for({value, label} <- methods, value != "credit", do: {label, value})
 
-  defp payment_method_label(method) do
-    Organizations.all_payment_methods()
-    |> List.keyfind(method, 0)
-    |> case do
-      {_value, label} -> label
-      nil -> method
-    end
-  end
-
   @impl true
   def render(assigns) do
     ~H"""
