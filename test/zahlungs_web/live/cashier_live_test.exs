@@ -617,6 +617,90 @@ defmodule ZahlungsWeb.CashierLiveTest do
     end
   end
 
+  describe "payment methods" do
+    import Zahlungs.CustomersFixtures
+
+    setup do
+      %{
+        user: user_on_shift_fixture(),
+        product: product_fixture(price: Decimal.new("1000"), stock: 9)
+      }
+    end
+
+    # The cart's payment choices, as {value, disabled?}.
+    defp choices(socket) do
+      for [tag] <- Regex.scan(~r/<input[^>]*type="radio"[^>]*>/, html(socket)),
+          [_, value] <- [Regex.run(~r/value="(\w+)"/, tag)],
+          tag =~ "payment_method",
+          do: {value, tag =~ ~r/\sdisabled/}
+    end
+
+    test "cash only: nothing to choose, and no Piutang", ctx do
+      take_only([])
+      socket = CashierLive |> mount_live(ctx.user)
+      socket = event(socket, "scan", %{"q" => ctx.product.sku})
+
+      assert choices(socket) == []
+      refute html(socket) =~ "toggle_receivable"
+
+      sold = socket |> event("set_amount_paid", %{"value" => "1000"}) |> checkout()
+      assert sold.assigns.last_sale.payment_method == "cash"
+    end
+
+    test "a customer may still owe: the Piutang panel stays, with cash to repay", ctx do
+      customer_fixture()
+      take_only([])
+      assert CashierLive |> mount_live(ctx.user) |> html() =~ "toggle_receivable"
+    end
+
+    test "every method that is on can be picked; a QRIS sale goes through", ctx do
+      socket = CashierLive |> mount_live(ctx.user) |> event("scan", %{"q" => ctx.product.sku})
+
+      assert choices(socket) ==
+               for(m <- ~w(cash qris card transfer credit), do: {m, false})
+
+      review =
+        socket |> event("set_payment_method", %{"method" => "qris"}) |> event("review_checkout")
+
+      assert review.assigns.confirming_sale
+      sale = event(review, "confirm_checkout").assigns.last_sale
+      assert {sale.payment_method, Decimal.to_integer(sale.amount_paid)} == {"qris", 1000}
+    end
+
+    test "a method that is off can't be picked", ctx do
+      take_only(["card"])
+      socket = mount_live(CashierLive, ctx.user)
+
+      for method <- ["qris", "credit", "gopay"],
+          do:
+            assert(
+              event(socket, "set_payment_method", %{"method" => method}).assigns.payment_method ==
+                "cash"
+            )
+
+      assert event(socket, "set_payment_method", %{"method" => "card"}).assigns.payment_method ==
+               "card"
+    end
+
+    test "turned off while the cashier was using it: refused, the cart stays", ctx do
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "qris"})
+        |> event("review_checkout")
+
+      take_only(["card"])
+      socket = event(socket, "confirm_checkout")
+
+      assert flash(socket, :error) == "Metode pembayaran ini tidak aktif. Pilih yang lain."
+      assert is_nil(socket.assigns.last_sale)
+      assert [%{quantity: 1}] = socket.assigns.cart
+      assert socket.assigns.payment_method == "cash"
+      assert choices(socket) == [{"cash", false}, {"card", false}]
+    end
+  end
+
   describe "md3" do
     setup do
       user = user_on_shift_fixture()
@@ -636,12 +720,6 @@ defmodule ZahlungsWeb.CashierLiveTest do
 
       html = socket |> event("set_payment_method", %{"method" => "qris"}) |> html()
       assert html =~ ~r/<input[^>]*value="qris"[^>]*checked/
-    end
-
-    test "a method not allowed for a sale can't be picked", %{socket: socket} do
-      html = html(socket)
-      refute html =~ ~r/type="radio"[^>]*disabled[^>]*phx-click/
-      refute html =~ ~r/type="radio"[^>]*phx-click[^>]*disabled/
     end
 
     test "the amount paid keeps its id and hook", %{socket: socket} do

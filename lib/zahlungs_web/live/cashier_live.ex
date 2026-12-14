@@ -5,7 +5,17 @@ defmodule ZahlungsWeb.CashierLive do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Catalog, Customers, HeldCarts, LocalTime, Promotions, Sales, Shifts}
+  alias Zahlungs.{
+    Catalog,
+    Customers,
+    HeldCarts,
+    LocalTime,
+    Organizations,
+    Promotions,
+    Sales,
+    Shifts
+  }
+
   alias ZahlungsWeb.AmountInput
 
   @impl true
@@ -16,6 +26,7 @@ defmodule ZahlungsWeb.CashierLive do
      |> assign(:confirming_sale, false)
      |> assign(credit_query: "", credit_results: [])
      |> assign(:discount_limit, discount_limit(socket.assigns.current_user))
+     |> load_methods()
      |> assign(
        receivable_open: false,
        receivable_query: "",
@@ -43,6 +54,19 @@ defmodule ZahlungsWeb.CashierLive do
      |> load_held_count()
      |> subscribe_held()
      |> reset_cart()}
+  end
+
+  # The payment methods the organization takes, as {value, label}. Piutang's
+  # panel also stays for an organization with customers: what they owe is
+  # still repaid once credit is off.
+  defp load_methods(socket) do
+    on = Organizations.payment_methods(socket.assigns.current_user.organization_id)
+
+    assign(socket,
+      methods:
+        Enum.filter(Organizations.all_payment_methods(), fn {method, _} -> method in on end),
+      receivables?: "credit" in on or Customers.any?()
+    )
   end
 
   # Held carts come and go on the other tablets of the shift's store.
@@ -436,9 +460,10 @@ defmodule ZahlungsWeb.CashierLive do
     {:noreply, socket |> assign(:amount_paid, value) |> assign_totals()}
   end
 
-  def handle_event("set_payment_method", %{"method" => method}, socket)
-      when method in ~w(cash qris card transfer credit) do
-    {:noreply, socket |> assign(:payment_method, method) |> assign_totals()}
+  def handle_event("set_payment_method", %{"method" => method}, socket) do
+    if List.keymember?(socket.assigns.methods, method, 0),
+      do: {:noreply, socket |> assign(:payment_method, method) |> assign_totals()},
+      else: {:noreply, socket}
   end
 
   # Piutang: the customer who owes the rest of this sale.
@@ -525,6 +550,10 @@ defmodule ZahlungsWeb.CashierLive do
       {:error, %Ecto.Changeset{}} ->
         {:noreply, put_flash(socket, :error, "Isi jumlah dan cara bayar yang benar.")}
 
+      {:error, :payment_method_off} ->
+        {:noreply,
+         socket |> load_methods() |> put_flash(:error, error_message(:payment_method_off))}
+
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
     end
@@ -591,6 +620,15 @@ defmodule ZahlungsWeb.CashierLive do
       # The shift was closed elsewhere (e.g. another tab): show the real state.
       {:error, :no_open_shift} ->
         {:noreply, socket |> refresh_shift() |> put_flash(:error, error_message(:no_open_shift))}
+
+      # An admin turned the method off meanwhile: back to cash, the cart stays.
+      {:error, :payment_method_off} ->
+        {:noreply,
+         socket
+         |> load_methods()
+         |> assign(:payment_method, "cash")
+         |> assign_totals()
+         |> put_flash(:error, error_message(:payment_method_off))}
 
       # A promotion or a price changed since the screen was priced: show the
       # new total before taking the money.
@@ -977,6 +1015,10 @@ defmodule ZahlungsWeb.CashierLive do
   defp error_message(:insufficient_payment), do: "Amount paid is less than the total."
   defp error_message(:invalid_discount), do: "Diskon harus antara 0 dan subtotal."
   defp error_message(:invalid_tax), do: "Pajak tidak boleh negatif."
+
+  defp error_message(:payment_method_off),
+    do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
+
   defp error_message(:no_open_shift), do: "Shift belum dibuka atau sudah ditutup."
   defp error_message({:insufficient_stock, name}), do: "Insufficient stock for #{name}."
   defp error_message({:not_sold_here, name}), do: "#{name} hanya dijual di kedai."
@@ -1034,25 +1076,12 @@ defmodule ZahlungsWeb.CashierLive do
   defp movement_sign("in"), do: "+"
   defp movement_sign(_), do: "−"
 
-  defp payment_method_options do
-    [
-      {"cash", "Tunai"},
-      {"qris", "QRIS"},
-      {"card", "Kartu"},
-      {"transfer", "Transfer"},
-      {"credit", "Piutang"}
-    ]
-  end
-
-  # Sales take cash or credit only (QRIS/Kartu/Transfer are switched off at the
-  # cashier); repayments may come in any of the four.
-  defp sale_method?(method), do: method in ~w(cash credit)
-
-  defp repayment_method_options,
-    do: Enum.reject(payment_method_options(), &(elem(&1, 0) == "credit"))
+  # A debt is repaid with any method that is on, except by more credit.
+  defp repayment_options(methods),
+    do: for({value, label} <- methods, value != "credit", do: {label, value})
 
   defp payment_method_label(method) do
-    payment_method_options()
+    Organizations.all_payment_methods()
     |> List.keyfind(method, 0)
     |> case do
       {_value, label} -> label
@@ -1184,7 +1213,7 @@ defmodule ZahlungsWeb.CashierLive do
 
           <div class="mt-3 flex flex-wrap gap-2">
             <%!-- Piutang: a customer repays (part of) what they owe, into this shift. --%>
-            <.md_chip phx-click="toggle_receivable" selected={@receivable_open}>
+            <.md_chip :if={@receivables?} phx-click="toggle_receivable" selected={@receivable_open}>
               <:icon :if={not @receivable_open}><.md_icon name="person" class="-ml-1 h-[18px] w-[18px]" /></:icon>
               Piutang
             </.md_chip>
@@ -1254,7 +1283,7 @@ defmodule ZahlungsWeb.CashierLive do
                   type="select"
                   name="payment_method"
                   label="Cara bayar"
-                  options={Enum.map(repayment_method_options(), fn {value, label} -> {label, value} end)}
+                  options={repayment_options(@methods)}
                 />
                 <div class="col-span-2">
                   <.md_text_field name="note" maxlength="255" placeholder="Catatan (opsional)" />
@@ -1441,13 +1470,12 @@ defmodule ZahlungsWeb.CashierLive do
               <p :if={@amount_error && @cart != []} class="text-body-md text-error">{@amount_error}</p>
             </form>
 
-            <div class="mt-3">
+            <div :if={length(@methods) > 1} class="mt-3">
               <span class="text-body-sm text-on-surface-variant">Payment method</span>
               <.md_segmented
                 name="payment_method"
                 value={@payment_method}
-                options={payment_method_options()}
-                disabled_options={for {value, _} <- payment_method_options(), not sale_method?(value), do: value}
+                options={@methods}
                 event="set_payment_method"
                 value_key={:method}
                 class="mt-1"

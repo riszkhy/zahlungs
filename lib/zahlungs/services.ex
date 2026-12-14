@@ -360,16 +360,19 @@ defmodule Zahlungs.Services do
     Repo.put_org_id(user.organization_id)
     methods = Organizations.paid_methods(user.organization_id)
 
-    with :ok <- Organizations.check_payment_method(attrs["payment_method"], methods) do
-      fn ->
-        case insert_transaction(user, product_id, attrs) do
-          {:ok, transaction} -> transaction
-          {:error, reason} -> Repo.rollback(reason)
-        end
+    with :ok <- Organizations.check_payment_method(attrs["payment_method"], methods),
+         do: do_record(user, product_id, attrs)
+  end
+
+  defp do_record(user, product_id, attrs) do
+    fn ->
+      case insert_transaction(user, product_id, attrs) do
+        {:ok, transaction} -> transaction
+        {:error, reason} -> Repo.rollback(reason)
       end
-      |> Repo.transaction()
-      |> dispatch_api()
     end
+    |> Repo.transaction()
+    |> dispatch_api()
   end
 
   # An api service goes to the provider only once it is committed.
