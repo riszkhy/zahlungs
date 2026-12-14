@@ -324,6 +324,18 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", info => topbar.show())
 window.addEventListener("phx:page-loading-stop", info => topbar.hide())
 
+// A live navigation swaps the page but not the top bar: mark its link again
+// (the server does it on a full load, Layouts.primary_nav/1).
+window.addEventListener("phx:page-loading-stop", () => {
+  const here = window.location.pathname
+
+  document.querySelectorAll("#primary-nav a").forEach(link => {
+    const path = link.pathname
+    if (here === path || here.startsWith(path + "/")) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
+  })
+})
+
 // Copy button (JS.dispatch("zahlungs:copy") on an element with data-copy):
 // puts the value on the clipboard and shows a check mark for a moment.
 // navigator.clipboard needs a secure context (HTTPS or localhost); on plain

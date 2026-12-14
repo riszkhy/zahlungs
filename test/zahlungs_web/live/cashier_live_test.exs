@@ -416,6 +416,30 @@ defmodule ZahlungsWeb.CashierLiveTest do
       assert goods_tile =~ "Stok 24"
     end
 
+    test "sold-out goods come last and say Habis at full contrast", ctx do
+      socket = coffee_socket(ctx)
+      assert List.last(result_ids(socket)) == ctx.sold_out.id
+
+      [tile] =
+        Regex.run(
+          ~r/<button[^>]*>(?:(?!<\/button>).)*#{ctx.label} Teh botol.*?<\/button>/s,
+          html(socket)
+        )
+
+      # Only the photo is dimmed, never the words.
+      [button] = Regex.run(~r/<button[^>]*>/, tile)
+      # .md-state dims a disabled button as a whole; the tile opts out.
+      assert button =~ "disabled:!opacity-100"
+      assert tile =~ "Habis"
+    end
+
+    test "the coffee search asks for a menu, not for a barcode", ctx do
+      html = html(coffee_socket(ctx))
+      assert html =~ ~s(placeholder="Cari menu")
+      refute html =~ "Scan barcode or search"
+      refute html =~ "a barcode scanner types the code"
+    end
+
     test "a sold-out goods tile adds nothing", ctx do
       socket = ctx |> coffee_socket() |> event("add", %{"id" => ctx.sold_out.id})
       assert socket.assigns.cart == []
@@ -798,10 +822,10 @@ defmodule ZahlungsWeb.CashierLiveTest do
       [_, popup] = String.split(html(socket), ~s(id="confirm-sale-content"), parts: 2)
       assert popup =~ "Konfirmasi penjualan"
       assert popup =~ product.name
-      assert popup =~ "Rp 1.500,00"
+      assert popup =~ "Rp 1.500<"
       assert popup =~ "Tunai"
-      assert popup =~ "Rp 2.000,00"
-      assert popup =~ "Rp 500,00"
+      assert popup =~ "Rp 2.000<"
+      assert popup =~ "Rp 500<"
       assert popup =~ ~r/cancel_checkout.*Ya, selesaikan/s
 
       socket = event(socket, "confirm_checkout")
@@ -1012,7 +1036,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
 
       rendered = socket |> event("toggle_close") |> html()
 
-      assert rendered =~ ~r{Layanan tunai</dt>\s*<dd>Rp 12\.000,00}
+      assert rendered =~ ~r{Layanan tunai</dt>\s*<dd>Rp 12\.000<}
     end
 
     test "closing waits for services still processing", %{socket: socket, user: user} do
@@ -1120,7 +1144,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
         |> event("receivable_search", %{"q" => ctx.customer.name})
         |> event("receivable_pick", %{"id" => ctx.customer.id})
 
-      assert html(socket) =~ "Rp 40.000,00"
+      assert html(socket) =~ "Rp 40.000"
 
       socket =
         event(socket, "receive_payment", %{
@@ -1129,7 +1153,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
           "note" => ""
         })
 
-      assert flash(socket, :info) == "Pelunasan Rp 10.000,00 diterima."
+      assert flash(socket, :info) == "Pelunasan Rp 10.000 diterima."
       assert Decimal.equal?(Customers.balance(ctx.customer), Decimal.new("30000"))
       assert socket.assigns.last_payment
       assert html(socket) =~ "/customer_payments/#{socket.assigns.last_payment.id}/receipt"

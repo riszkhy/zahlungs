@@ -203,6 +203,21 @@ defmodule Zahlungs.CatalogTest do
       assert stock_of(goods, other) == 0
     end
 
+    test "sold-out goods can be listed last, before the limit cuts the list" do
+      label = "Urut #{System.unique_integer([:positive])}"
+      sold_out = product_fixture(%{name: "#{label} A", stock: 0})
+      goods = product_fixture(%{name: "#{label} B", stock: 2})
+      menu = product_fixture(%{name: "#{label} C", kind: "menu"})
+
+      list = fn opts ->
+        Enum.map(Catalog.list_products(store_scope(), [search: label] ++ opts), & &1.id)
+      end
+
+      assert list.([]) == [sold_out.id, goods.id, menu.id]
+      assert list.(sold_out_last: true) == [goods.id, menu.id, sold_out.id]
+      assert list.(sold_out_last: true, limit: 2) == [goods.id, menu.id]
+    end
+
     test "saving a menu product writes no stock row" do
       menu = product_fixture(%{kind: "menu", stock: 7})
       assert is_nil(Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: menu.id))

@@ -58,14 +58,28 @@ defmodule ZahlungsWeb.Layouts do
   Admin and account links are in `menu_drawer/1`.
   """
   attr :current_user, :map, required: true
+  attr :path, :string, default: nil, doc: "the page's path, to mark its link as the current one"
 
   def primary_nav(assigns) do
     ~H"""
     <nav id="primary-nav" class="hidden items-center gap-1 md:flex" aria-label="Utama">
-      <.link :for={{label, path} <- primary_links(@current_user)} href={path} class="nav-tap">{label}</.link>
+      <.link
+        :for={{label, path} <- primary_links(@current_user)}
+        href={path}
+        class="nav-tap"
+        aria-current={current?(path, @path) && "page"}
+      >
+        {label}
+      </.link>
     </nav>
     """
   end
+
+  # A link is current on its own page and the pages below it (/services/history
+  # is still Layanan). app.js does the same after a live navigation, which
+  # doesn't render this layout again.
+  defp current?(_link, nil), do: false
+  defp current?(link, path), do: path == link or String.starts_with?(path, link <> "/")
 
   # The platform operator has no point of sale, only the platform pages.
   defp primary_links(%{role: "superadmin"}), do: platform_links()

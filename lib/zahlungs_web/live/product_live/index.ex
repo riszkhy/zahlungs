@@ -274,7 +274,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
       <:col :let={product} label="Name">{product.name}</:col>
       <:col :let={product} label="Category">{product.category && product.category.name}</:col>
       <:col :let={product} label="Price">{format_money(product.price)}</:col>
-      <:col :let={product} label="Stock">{stock_text(product)}</:col>
+      <:col :let={product} label="Stock">{if product.kind == "menu", do: stock_text(product), else: product.stock}</:col>
       <:col :let={product} label="Status"><.active_status product={product} /></:col>
       <:action :let={product}>
         <.link patch={~p"/products/#{product}/edit"}>Edit</.link>

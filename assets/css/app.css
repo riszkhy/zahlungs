@@ -302,6 +302,10 @@
   @apply text-on-surface;
 }
 
+.nav-tap[aria-current="page"] {
+  @apply bg-secondary-container text-on-secondary-container;
+}
+
 .drawer-link {
   @apply flex w-full items-center rounded px-3 text-base text-gray-800;
   min-height: 44px;

@@ -26,6 +26,14 @@ defmodule ZahlungsWeb.PageControllerTest do
       refute response =~ "Phoenix Framework"
     end
 
+    test "promises only the payment methods the cashier can pick", %{conn: conn} do
+      text = conn |> get("/") |> html_response(200) |> String.replace(~r/\s+/, " ")
+
+      assert text =~ "Pembayaran tunai dan piutang (kasbon) dicatat per transaksi."
+      refute text =~ "Pembayaran tunai, QRIS, kartu, dan transfer"
+      assert text =~ "belum bisa dipilih di kasir"
+    end
+
     test "gives the contact details to reach us", %{conn: conn} do
       response = conn |> get("/") |> html_response(200)
 

@@ -831,15 +831,18 @@ defmodule Zahlungs.Sales do
     )
   end
 
-  @doc "Per-cashier breakdown (completed sales) for the date range: cashier, transactions, revenue."
+  @doc """
+  Per-cashier breakdown (completed sales) for the date range: cashier (the
+  name, or the email of one without a name), transactions, revenue.
+  """
   def sales_by_cashier(%Scope{} = scope, %Date{} = date_from, %Date{} = date_to) do
     Repo.all(
       from s in completed_sales(scope, date_from, date_to),
         left_join: u in assoc(s, :user),
-        group_by: [s.user_id, u.email],
+        group_by: [s.user_id, u.name, u.email],
         order_by: [desc: sum(s.total)],
         select: %{
-          cashier: u.email,
+          cashier: coalesce(fragment("NULLIF(?, '')", u.name), u.email),
           transactions: count(s.id),
           revenue: coalesce(sum(s.total), 0)
         }

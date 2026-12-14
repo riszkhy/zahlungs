@@ -135,6 +135,19 @@ defmodule ZahlungsWeb.ProductLiveTest do
       assert goods.id in ids(event(socket, "filter", %{both | "kind" => "goods"}))
     end
 
+    test "the Stock column holds the number only" do
+      goods = product_fixture(%{stock: 37})
+
+      found =
+        ProductLive.Index
+        |> mount_live(admin_fixture())
+        |> event("filter", %{"search" => goods.sku})
+
+      [table] = Regex.run(~r/<table.*?<\/table>/s, html(found))
+      assert table =~ "37"
+      refute table =~ "Stock 37"
+    end
+
     test "in all stores a menu row still shows a dash" do
       menu = product_fixture(%{kind: "menu"})
 

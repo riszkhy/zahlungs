@@ -33,6 +33,7 @@ defmodule Zahlungs.Catalog do
     * `:in_stock` - when `true`, only products with stock > 0
     * `:ids` - only these product ids
     * `:order_by` - column to order by (defaults to `:name`)
+    * `:sold_out_last` - when `true`, goods with nothing left come after the rest
     * `:limit` / `:offset` - pagination
 
   Results preload the associated category.
@@ -40,6 +41,7 @@ defmodule Zahlungs.Catalog do
   def list_products(%Scope{} = scope, opts \\ []) do
     scope
     |> base_query(opts)
+    |> sold_out_last(opts[:sold_out_last])
     |> order_by(^(opts[:order_by] || :name))
     |> maybe_limit(opts[:limit])
     |> maybe_offset(opts[:offset])
@@ -47,6 +49,19 @@ defmodule Zahlungs.Catalog do
     |> preload(:category)
     |> Repo.all()
   end
+
+  defp sold_out_last(query, true) do
+    order_by(query, [p, stock: st],
+      asc:
+        fragment(
+          "CASE WHEN ? = 'goods' AND COALESCE(?, 0) <= 0 THEN 1 ELSE 0 END",
+          p.kind,
+          st.stock
+        )
+    )
+  end
+
+  defp sold_out_last(query, _), do: query
 
   defp base_query(scope, opts) do
     scope
