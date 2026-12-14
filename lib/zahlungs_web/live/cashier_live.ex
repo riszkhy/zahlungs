@@ -530,13 +530,15 @@ defmodule ZahlungsWeb.CashierLive do
     end
   end
 
+  # The cart form sends only discount and tax; the amount paid is a field of its
+  # own ("set_amount_paid"), so what was typed there stays.
   def handle_event("payment", params, socket) do
     {:noreply,
      socket
      |> assign(
        discount: AmountInput.typed(params["discount"]),
        tax: AmountInput.typed(params["tax"]),
-       amount_paid: params["amount_paid"] || ""
+       amount_paid: params["amount_paid"] || socket.assigns.amount_paid
      )
      |> assign_totals()}
   end
