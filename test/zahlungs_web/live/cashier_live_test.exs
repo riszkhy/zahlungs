@@ -778,6 +778,24 @@ defmodule ZahlungsWeb.CashierLiveTest do
       end
     end
 
+    test "the amount paid stays when the discount or tax changes after it", %{socket: socket} do
+      socket =
+        socket
+        |> event("set_amount_paid", %{"value" => "5000"})
+        |> event("payment", %{"discount" => "500", "tax" => ""})
+        |> event("payment", %{"discount" => "500", "tax" => "200"})
+
+      # The form sends only discount and tax; the paid amount is its own field.
+      assert socket.assigns.amount_paid == "5000"
+
+      assert Decimal.equal?(
+               socket.assigns.change_due,
+               Decimal.sub(5000, socket.assigns.total)
+             )
+
+      assert socket.assigns.can_checkout
+    end
+
     test "a negative or oversized discount, or a negative tax, blocks checkout with a reason",
          %{socket: socket} do
       socket = event(socket, "set_amount_paid", %{"value" => "100000"})
