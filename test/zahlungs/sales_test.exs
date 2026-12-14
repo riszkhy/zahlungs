@@ -306,6 +306,50 @@ defmodule Zahlungs.SalesTest do
     end
   end
 
+  describe "payment methods the organization doesn't take" do
+    setup do
+      %{
+        user: user_on_shift_fixture(),
+        product: product_fixture(price: Decimal.new("1000"), stock: 10)
+      }
+    end
+
+    defp sell(ctx, payment),
+      do: Sales.create_sale(ctx.user, [%{product_id: ctx.product.id, quantity: 2}], payment)
+
+    test "are refused, and nothing is sold", ctx do
+      take_only(["card"])
+      count = length(Sales.list_sales(store_scope()))
+
+      for method <- ["qris", "transfer", "credit", "gopay"] do
+        assert sell(ctx, %{payment_method: method}) == {:error, :payment_method_off}
+        assert sell(ctx, %{"payment_method" => method}) == {:error, :payment_method_off}
+      end
+
+      assert stock_of(ctx.product) == 10
+      assert length(Sales.list_sales(store_scope())) == count
+    end
+
+    test "the ones it takes are recorded; no method means cash", ctx do
+      take_only(["card"])
+
+      assert {:ok, %{payment_method: "card"} = sale} = sell(ctx, %{payment_method: "card"})
+      assert Decimal.equal?(sale.amount_paid, Decimal.new("2000"))
+      assert {:ok, %{payment_method: "cash"}} = sell(ctx, %{amount_paid: "2000"})
+    end
+
+    test "a sale made before can still be returned, without the drawer", ctx do
+      {:ok, sale} = sell(ctx, %{payment_method: "qris"})
+      shift = Zahlungs.Shifts.current_shift(ctx.user)
+      before = Zahlungs.Shifts.expected_cash(shift)
+      take_only([])
+
+      assert {:ok, %{status: "returned"}} = Sales.return_sale(sale, ctx.user)
+      assert Decimal.equal?(Zahlungs.Shifts.expected_cash(shift), before)
+      assert stock_of(ctx.product) == 10
+    end
+  end
+
   describe "sales_by_cashier/3" do
     test "names the cashier, and falls back to the email" do
       product = product_fixture(price: Decimal.new("1000"), stock: 10)

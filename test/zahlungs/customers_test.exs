@@ -46,6 +46,22 @@ defmodule Zahlungs.CustomersTest do
     sale
   end
 
+  test "any?/0 is about this organization's customers" do
+    default_org()
+
+    in_org(organization_fixture(), fn ->
+      Zahlungs.Repo.insert!(%Zahlungs.Customers.Customer{
+        name: "Lain",
+        organization_id: Zahlungs.Repo.get_org_id()
+      })
+    end)
+
+    refute Customers.any?()
+
+    customer_fixture()
+    assert Customers.any?()
+  end
+
   describe "customers" do
     test "a cashier's new customer gets no credit" do
       assert {:ok, customer} =
@@ -254,6 +270,16 @@ defmodule Zahlungs.CustomersTest do
       })
     end
 
+    test "a debt is still repaid once Piutang and QRIS are off", ctx do
+      credit!(ctx.user, ctx.customer, "50000")
+      take_only([])
+
+      assert pay(ctx.user, ctx.customer, "10000", "qris") == {:error, :payment_method_off}
+      assert pay(ctx.user, ctx.customer, "10000", "credit") == {:error, :payment_method_off}
+      assert {:ok, _} = pay(ctx.user, ctx.customer, "10000")
+      assert Decimal.equal?(Customers.balance(ctx.customer.id), Decimal.new("40000"))
+    end
+
     defp admin_on_shift do
       admin = admin()
       shift_fixture(admin)
@@ -280,7 +306,7 @@ defmodule Zahlungs.CustomersTest do
       assert Customers.receive_payment(ctx.user, -1, %{"amount" => "1"}) ==
                {:error, :not_found}
 
-      assert {:error, %Ecto.Changeset{}} = pay(ctx.user, ctx.customer, "1000", "bitcoin")
+      assert pay(ctx.user, ctx.customer, "1000", "bitcoin") == {:error, :payment_method_off}
     end
 
     test "cash counts in the receiving shift's drawer, non-cash doesn't", ctx do

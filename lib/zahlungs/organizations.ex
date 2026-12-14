@@ -178,6 +178,21 @@ defmodule Zahlungs.Organizations do
   defp takes?(organization, method), do: Map.fetch!(organization, @method_fields[method])
 
   @doc """
+  The methods that settle an amount in full: for services and repayments,
+  which are never themselves on credit.
+  """
+  def paid_methods(organization_id), do: payment_methods(organization_id) -- ["credit"]
+
+  @doc """
+  `:ok` when `method` is one of `methods`, else `{:error, :payment_method_off}`,
+  for a name that isn't a method too. No method (nil or blank) is cash.
+  """
+  def check_payment_method(method, _methods) when method in [nil, "", "cash"], do: :ok
+
+  def check_payment_method(method, methods),
+    do: if(method in methods, do: :ok, else: {:error, :payment_method_off})
+
+  @doc """
   Sets the payment methods the organization takes: those in the list are on,
   the rest off. Cash stays on whatever the list says, and a name that isn't a
   method is ignored. Admin only, by the role in the database. Records made

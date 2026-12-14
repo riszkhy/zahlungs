@@ -9,7 +9,7 @@ defmodule Zahlungs.Sales do
 
   import Ecto.Query, warn: false
   alias Ecto.Multi
-  alias Zahlungs.LocalTime
+  alias Zahlungs.{LocalTime, Organizations}
   alias Zahlungs.Repo
 
   alias Zahlungs.Accounts.User
@@ -29,7 +29,8 @@ defmodule Zahlungs.Sales do
   Returns `{:ok, sale}` (preloaded with items + products) or one of:
   `{:error, :empty_cart}`, `{:error, :invalid_discount}` (negative or above
   the subtotal), `{:error, :invalid_tax}` (negative),
-  `{:error, :insufficient_payment}`, `{:error, :no_open_shift}`, `{:error, {:insufficient_stock, product_name}}`.
+  `{:error, :insufficient_payment}`, `{:error, :payment_method_off}` (not one the
+  organization takes), `{:error, :no_open_shift}`, `{:error, {:insufficient_stock, product_name}}`.
 
   The sale is recorded on the cashier's open shift, which is looked up and
   locked here (never taken from the caller), so a sale can't land on a closed
@@ -48,10 +49,19 @@ defmodule Zahlungs.Sales do
     # The cashier decides whose catalog and stock this is.
     Repo.put_org_id(user.organization_id)
 
-    case build_items(cart) do
-      [] -> {:error, :empty_cart}
-      items -> do_create_sale(user, items, payment)
+    # Asked before the transaction: a credit sale must lock its customer ahead
+    # of any plain read inside it.
+    with :ok <- check_method(user, payment) do
+      case build_items(cart) do
+        [] -> {:error, :empty_cart}
+        items -> do_create_sale(user, items, payment)
+      end
     end
+  end
+
+  defp check_method(user, payment) do
+    (payment[:payment_method] || payment["payment_method"])
+    |> Organizations.check_payment_method(Organizations.payment_methods(user.organization_id))
   end
 
   # Works out the money side of a sale and rejects amounts that make no sense:

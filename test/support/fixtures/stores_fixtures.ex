@@ -45,6 +45,15 @@ defmodule Zahlungs.StoresFixtures do
       end)
   end
 
+  @doc "Leaves the test's own organization with cash and these payment methods only."
+  def take_only(methods) do
+    default_org()
+    user = Zahlungs.AccountsFixtures.user_fixture()
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user, "admin")
+    {:ok, org} = Zahlungs.Organizations.set_payment_methods(admin, methods)
+    org
+  end
+
   @doc "Runs `fun` with `org` as the current organization, then restores the previous one."
   def in_org(org, fun) do
     previous = Zahlungs.Repo.get_org_id()

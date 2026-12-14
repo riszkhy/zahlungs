@@ -29,7 +29,7 @@ defmodule Zahlungs.Services do
   alias Zahlungs.Repo
 
   alias Zahlungs.Accounts.User
-  alias Zahlungs.{Accounts, Deposits, LocalTime, Scope, Shifts, Stores}
+  alias Zahlungs.{Accounts, Deposits, LocalTime, Organizations, Scope, Shifts, Stores}
   alias Zahlungs.Shifts.Shift
   alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, Commissions, Dispatcher, Inquiry}
   alias Zahlungs.Services.Product
@@ -350,7 +350,7 @@ defmodule Zahlungs.Services do
   `"payment_method"` (default `"cash"`), `"amount_paid"` (cash only) and
   `"expected_price"`: the price the cashier quoted, when the screen knows it.
 
-  Returns `{:ok, transaction}` or `{:error, reason}`: `:no_open_shift`,
+  Returns `{:ok, transaction}` or `{:error, reason}`: `:payment_method_off`, `:no_open_shift`,
   `:no_deposit_account`, `:product_unavailable`, `:bill_required`,
   `:insufficient_payment`, `:price_changed` (the product's price is no longer the
   quoted one), or a changeset (the customer number).
@@ -358,15 +358,18 @@ defmodule Zahlungs.Services do
   def record(%User{} = user, product_id, attrs) do
     # The cashier decides whose products and stores these are.
     Repo.put_org_id(user.organization_id)
+    methods = Organizations.paid_methods(user.organization_id)
 
-    fn ->
-      case insert_transaction(user, product_id, attrs) do
-        {:ok, transaction} -> transaction
-        {:error, reason} -> Repo.rollback(reason)
+    with :ok <- Organizations.check_payment_method(attrs["payment_method"], methods) do
+      fn ->
+        case insert_transaction(user, product_id, attrs) do
+          {:ok, transaction} -> transaction
+          {:error, reason} -> Repo.rollback(reason)
+        end
       end
+      |> Repo.transaction()
+      |> dispatch_api()
     end
-    |> Repo.transaction()
-    |> dispatch_api()
   end
 
   # An api service goes to the provider only once it is committed.

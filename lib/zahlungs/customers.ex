@@ -15,7 +15,7 @@ defmodule Zahlungs.Customers do
 
   alias Zahlungs.Accounts.User
   alias Zahlungs.Customers.{Customer, Payment}
-  alias Zahlungs.{LocalTime, Repo, Shifts, Stores}
+  alias Zahlungs.{LocalTime, Organizations, Repo, Shifts, Stores}
   alias Zahlungs.Sales.Sale
   alias Zahlungs.Shifts.CashMovement
 
@@ -79,6 +79,9 @@ defmodule Zahlungs.Customers do
     do: Customer.admin_changeset(customer, attrs)
 
   defp customer_changeset(customer, _user, attrs), do: Customer.changeset(customer, attrs)
+
+  @doc "Does the organization have any customer (one who may still owe)?"
+  def any?, do: Repo.exists?(Customer)
 
   @doc """
   What a customer owes: the debt of their credit sales still completed
@@ -186,7 +189,13 @@ defmodule Zahlungs.Customers do
   """
   def receive_payment(%User{} = user, customer_id, attrs) do
     Repo.put_org_id(user.organization_id)
+    methods = Organizations.paid_methods(user.organization_id)
 
+    with :ok <- Organizations.check_payment_method(attrs["payment_method"], methods),
+         do: do_receive_payment(user, customer_id, attrs)
+  end
+
+  defp do_receive_payment(user, customer_id, attrs) do
     Repo.transaction(fn ->
       with {:ok, customer} <- lock_customer(customer_id),
            {:ok, shift} <- Shifts.lock_current_shift(user) do
