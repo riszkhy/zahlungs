@@ -19,7 +19,15 @@ defmodule Zahlungs.StoresFixtures do
 
     Zahlungs.Repo.insert!(
       struct(
-        %Zahlungs.Organizations.Organization{name: "Org #{n}", status: "active"},
+        %Zahlungs.Organizations.Organization{
+          name: "Org #{n}",
+          status: "active",
+          # Every payment method, as organizations from before the setting have.
+          accepts_qris: true,
+          accepts_card: true,
+          accepts_transfer: true,
+          accepts_credit: true
+        },
         Map.new(attrs)
       )
     )
