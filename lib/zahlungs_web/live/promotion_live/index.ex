@@ -9,6 +9,7 @@ defmodule ZahlungsWeb.PromotionLive.Index do
 
   alias Zahlungs.{Catalog, Promotions, Stores}
   alias Zahlungs.Promotions.Promotion
+  alias ZahlungsWeb.AmountInput
 
   @impl true
   def mount(_params, _session, socket) do
@@ -94,6 +95,7 @@ defmodule ZahlungsWeb.PromotionLive.Index do
 
     params =
       params
+      |> Map.put("value", AmountInput.typed(params["value"], params["kind"]))
       |> Map.put("product_ids", Enum.map(socket.assigns.picked, & &1.id))
       |> Map.put_new("category_ids", [])
       |> Map.put_new("store_ids", [])
@@ -263,7 +265,13 @@ defmodule ZahlungsWeb.PromotionLive.Index do
         <.input field={@form[:name]} type="text" label="Nama promo" required />
         <div class="grid grid-cols-2 gap-3">
           <.input field={@form[:kind]} type="select" label="Jenis" options={[{"Persen (%)", "percent"}, {"Rupiah per barang", "amount"}]} />
-          <.input field={@form[:value]} type="number" label="Nilai" min="0" step="any" />
+          <.input
+            field={@form[:value]}
+            type="text"
+            inputmode="decimal"
+            value={AmountInput.show(@form[:value].value, to_string(@form[:kind].value))}
+            label="Nilai"
+          />
           <.input field={@form[:starts_on]} type="date" label="Mulai" />
           <.input field={@form[:ends_on]} type="date" label="Selesai" />
         </div>

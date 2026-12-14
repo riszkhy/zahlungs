@@ -6,6 +6,7 @@ defmodule ZahlungsWeb.CashierLive do
   use ZahlungsWeb, :live_view
 
   alias Zahlungs.{Catalog, Customers, HeldCarts, LocalTime, Promotions, Sales, Shifts}
+  alias ZahlungsWeb.AmountInput
 
   @impl true
   def mount(_params, _session, socket) do
@@ -164,6 +165,10 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp unsellable(_product, _type), do: nil
 
+  # Closing is final: a count left blank is refused, not taken as an empty drawer.
+  defp close_shift(_shift, "", _note), do: {:error, :blank_count}
+  defp close_shift(shift, counted, note), do: Shifts.close_shift(shift, counted, note)
+
   # How many carts are held in the open shift's store (Tunda).
   defp load_held_count(socket) do
     assign(socket, :held_count, HeldCarts.count(socket.assigns.current_user))
@@ -220,11 +225,14 @@ defmodule ZahlungsWeb.CashierLive do
 
   def handle_event("close_change", params, socket) do
     {:noreply,
-     assign(socket, counted_cash: params["counted_cash"] || "", close_note: params["note"] || "")}
+     assign(socket,
+       counted_cash: AmountInput.typed(params["counted_cash"]),
+       close_note: params["note"] || ""
+     )}
   end
 
   def handle_event("close_shift", %{"counted_cash" => counted, "note" => note}, socket) do
-    case Shifts.close_shift(socket.assigns.shift, counted, note) do
+    case close_shift(socket.assigns.shift, AmountInput.typed(counted), note) do
       {:ok, closed} ->
         {:noreply,
          socket
@@ -526,8 +534,8 @@ defmodule ZahlungsWeb.CashierLive do
     {:noreply,
      socket
      |> assign(
-       discount: params["discount"] || "",
-       tax: params["tax"] || "",
+       discount: AmountInput.typed(params["discount"]),
+       tax: AmountInput.typed(params["tax"]),
        amount_paid: params["amount_paid"] || ""
      )
      |> assign_totals()}
@@ -1405,10 +1413,26 @@ defmodule ZahlungsWeb.CashierLive do
               </tr>
             </table>
 
+            <%!-- No phx-update="ignore" here: the server empties these for the next customer and
+            refills them from a held cart. --%>
             <form phx-change="payment" class="mt-4 space-y-2">
               <div class="grid grid-cols-2 gap-3">
-                <.md_text_field type="number" name="discount" value={@discount} min="0" step="0.01" label="Discount" />
-                <.md_text_field type="number" name="tax" value={@tax} min="0" step="0.01" label="Tax" />
+                <.md_text_field
+                  id="discount-input"
+                  name="discount"
+                  value={AmountInput.show(@discount)}
+                  label="Discount"
+                  phx-hook="MoneyInput"
+                  inputmode="numeric"
+                />
+                <.md_text_field
+                  id="tax-input"
+                  name="tax"
+                  value={AmountInput.show(@tax)}
+                  label="Tax"
+                  phx-hook="MoneyInput"
+                  inputmode="numeric"
+                />
               </div>
               <p :if={@amount_error && @cart != []} class="text-body-md text-error">{@amount_error}</p>
             </form>
@@ -1699,12 +1723,12 @@ defmodule ZahlungsWeb.CashierLive do
 
       <form phx-change="close_change" phx-submit="close_shift" class="mt-4 space-y-3">
         <.md_text_field
-          type="number"
+          id="counted-cash-input"
           name="counted_cash"
-          value={@counted_cash}
+          value={AmountInput.show(@counted_cash)}
           label="Counted cash (hitung fisik)"
-          min="0"
-          step="1"
+          phx-hook="MoneyInput"
+          inputmode="numeric"
           required
         />
 

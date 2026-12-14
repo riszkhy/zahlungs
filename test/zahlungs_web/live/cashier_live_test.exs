@@ -15,6 +15,9 @@ defmodule ZahlungsWeb.CashierLiveTest do
   alias Zahlungs.{Catalog, Sales, Shifts}
   alias ZahlungsWeb.CashierLive
 
+  # The tag of the input with this name.
+  defp input(html, name), do: ~r/<input[^>]*name="#{name}"[^>]*>/ |> Regex.run(html) |> hd()
+
   # Completing a sale is two steps: the popup, then its confirmation. What
   # can't be sold stops at the first, with its message still there to read.
   defp checkout(socket) do
@@ -184,6 +187,31 @@ defmodule ZahlungsWeb.CashierLiveTest do
       assert socket.assigns.discount == "1500"
       refute socket.assigns.can_checkout
       assert socket.assigns.amount_error
+    end
+
+    test "a resumed discount and tax keep their size when the form is sent again", ctx do
+      {:ok, _} = Catalog.update_product(store_scope(), ctx.product, %{price: "500000"})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("add", %{"id" => ctx.product.id})
+        |> event("payment", %{"discount" => "150.000", "tax" => "1.500,50"})
+        |> event("hold", %{"note" => ""})
+
+      assert {socket.assigns.discount, socket.assigns.tax} == {"", ""}
+
+      socket = event(socket, "resume_held", %{"id" => held_id(ctx.user)})
+      rendered = html(socket)
+      assert input(rendered, "discount") =~ ~s(value="150.000")
+      assert input(rendered, "tax") =~ ~s(value="1.500,50")
+
+      # The browser sends back what the fields show.
+      resent = event(socket, "payment", %{"discount" => "150.000", "tax" => "1.500,50"})
+
+      for s <- [socket, resent] do
+        assert Decimal.equal?(s.assigns.total, Decimal.new("351500.50"))
+      end
     end
 
     test "Hapus removes a held cart", ctx do
@@ -663,7 +691,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
     test "exact amount rounds a fractional total up to whole rupiah", %{socket: socket} do
       socket =
         socket
-        |> event("payment", %{"discount" => "0.5", "tax" => ""})
+        |> event("payment", %{"discount" => "0,5", "tax" => ""})
         |> event("quick_cash", %{"amount" => "exact"})
 
       assert socket.assigns.amount_paid == "2000"
@@ -710,6 +738,20 @@ defmodule ZahlungsWeb.CashierLiveTest do
 
       assert Decimal.equal?(socket.assigns.total, Decimal.new("1700"))
       assert is_nil(socket.assigns.amount_error)
+    end
+
+    test "discount and tax are text fields the MoneyInput hook formats", %{socket: socket} do
+      rendered =
+        socket |> event("payment", %{"discount" => "1500", "tax" => "1.000"}) |> html()
+
+      for {name, value} <- [{"discount", "1.500"}, {"tax", "1.000"}] do
+        tag = input(rendered, name)
+        assert tag =~ ~s(type="text")
+        assert tag =~ ~s(phx-hook="MoneyInput")
+        assert tag =~ ~s(value="#{value}")
+        # The server empties and refills these, so they can't be ignored.
+        refute tag =~ "phx-update"
+      end
     end
 
     test "a negative or oversized discount, or a negative tax, blocks checkout with a reason",
@@ -781,6 +823,28 @@ defmodule ZahlungsWeb.CashierLiveTest do
 
       socket = event(socket, "new_sale")
       assert is_nil(socket.assigns.last_sale)
+    end
+
+    test "a discount and tax typed with or without thousands dots are stored in full",
+         %{user: user} do
+      product = product_fixture(price: Decimal.new("500000"), stock: 10)
+
+      for {discount, tax} <- [{"150.000", "50.000"}, {"150000", "50000"}] do
+        socket =
+          CashierLive
+          |> mount_live(user)
+          |> event("scan", %{"q" => product.sku})
+          |> event("payment", %{"discount" => discount, "tax" => tax})
+          |> event("set_amount_paid", %{"value" => "500000"})
+
+        assert Decimal.equal?(socket.assigns.total, Decimal.new("400000"))
+        assert Decimal.equal?(socket.assigns.change_due, Decimal.new("100000"))
+
+        sale = Sales.get_sale!(store_scope(), checkout(socket).assigns.last_sale.id)
+        assert Decimal.equal?(sale.discount, Decimal.new("150000"))
+        assert Decimal.equal?(sale.tax, Decimal.new("50000"))
+        assert Decimal.equal?(sale.total, Decimal.new("400000"))
+      end
     end
 
     test "asks first: nothing is sold until it is confirmed", %{
@@ -981,6 +1045,50 @@ defmodule ZahlungsWeb.CashierLiveTest do
       assert closed.status == "closed"
       assert Decimal.equal?(closed.variance, Decimal.new("-500"))
       assert html(socket) =~ "Open shift"
+    end
+
+    test "counted cash typed with or without thousands dots is stored in full" do
+      for counted <- ["150.000", "150000"] do
+        user = user_fixture()
+        shift = shift_fixture(user, "100000")
+
+        socket =
+          CashierLive
+          |> mount_live(user)
+          |> event("toggle_close")
+          |> event("close_change", %{"counted_cash" => counted, "note" => ""})
+
+        rendered = html(socket)
+        assert rendered =~ ~r/text-green-600">\s*Rp 50\.000,00/
+        tag = input(rendered, "counted_cash")
+        assert tag =~ ~s(type="text")
+        assert tag =~ ~s(phx-hook="MoneyInput")
+        assert tag =~ ~s(value="150.000")
+
+        event(socket, "close_shift", %{"counted_cash" => counted, "note" => ""})
+
+        closed = Shifts.get_shift!(store_scope(), shift.id)
+        assert Decimal.equal?(closed.counted_cash, Decimal.new("150000"))
+        assert Decimal.equal?(closed.variance, Decimal.new("50000"))
+      end
+    end
+
+    test "blank or negative counted cash doesn't close the shift", %{socket: socket, user: user} do
+      socket = event(socket, "toggle_close")
+
+      for counted <- ["", " ", "-", "-5.000", " -5000"] do
+        refused = event(socket, "close_shift", %{"counted_cash" => counted, "note" => ""})
+        assert flash(refused, :error) == "Could not close the shift."
+        assert Shifts.current_shift(user)
+      end
+    end
+
+    test "an empty drawer is counted as 0", %{socket: socket, shift: shift} do
+      event(socket, "close_shift", %{"counted_cash" => "0", "note" => ""})
+
+      closed = Shifts.get_shift!(store_scope(), shift.id)
+      assert Decimal.equal?(closed.counted_cash, Decimal.new("0"))
+      assert Decimal.equal?(closed.variance, Decimal.new("-100000"))
     end
 
     test "closing a shift that was already closed elsewhere refreshes the screen",

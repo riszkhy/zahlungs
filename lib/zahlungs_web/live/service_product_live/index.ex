@@ -9,6 +9,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
   alias Zahlungs.Services
   alias Zahlungs.Services.Brand
   alias Zahlungs.Services.Product
+  alias ZahlungsWeb.AmountInput
 
   # The bill the preview of a tagihan product is shown for.
   @sample_bill Decimal.new(100_000)
@@ -56,10 +57,12 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
   end
 
   def handle_event("validate", %{"product" => params}, socket) do
-    {:noreply, change(socket, params, :validate)}
+    {:noreply, change(socket, typed(params), :validate)}
   end
 
   def handle_event("save", %{"product" => params}, socket) do
+    params = typed(params)
+
     result =
       case socket.assigns.product do
         %Product{id: nil} -> Services.create_product(params)
@@ -143,6 +146,19 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
     {:noreply,
      socket |> put_flash(:info, "Produk layanan #{product.name} dihapus.") |> load_products()}
+  end
+
+  # The amounts as typed ("10.150") → plain numbers; the margin by its kind.
+  defp typed(params) do
+    params = AmountInput.typed_params(params, ["cost", "api_extra_fee"])
+
+    case params do
+      %{"margin_value" => value} ->
+        %{params | "margin_value" => AmountInput.typed(value, params["margin_type"])}
+
+      _ ->
+        params
+    end
   end
 
   defp change(socket, params, action \\ nil) do
@@ -395,25 +411,25 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         </div>
         <.input
           field={@form[:cost]}
-          type="number"
-          step="1"
-          min="0"
+          type="text"
+          inputmode="decimal"
+          value={AmountInput.show(@form[:cost].value)}
           label={if bill_form?(@form), do: "Biaya penyedia (Rp, di atas tagihan)", else: "Modal (Rp, yang dipotong penyedia)"}
         />
         <.input field={@form[:margin_type]} type="select" label="Jenis margin" options={[{"Rupiah", "amount"}, {"Persen", "percent"}]} />
         <.input
           field={@form[:margin_value]}
-          type="number"
-          step="0.01"
-          min="0"
+          type="text"
+          inputmode="decimal"
+          value={AmountInput.show(@form[:margin_value].value, to_string(@form[:margin_type].value))}
           label={if bill_form?(@form), do: "Biaya admin ke pelanggan", else: "Margin"}
         />
         <.input
           :if={bill_form?(@form)}
           field={@form[:api_extra_fee]}
-          type="number"
-          step="1"
-          min="0"
+          type="text"
+          inputmode="decimal"
+          value={AmountInput.show(@form[:api_extra_fee].value)}
           label="Biaya tambahan toko (akun API), per bulan di atas total penyedia"
         />
         <div :if={bill_form?(@form)}>

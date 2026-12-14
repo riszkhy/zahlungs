@@ -8,6 +8,7 @@ defmodule ZahlungsWeb.CustomerLive.Show do
   use ZahlungsWeb, :live_view
 
   alias Zahlungs.{Customers, LocalTime}
+  alias ZahlungsWeb.AmountInput
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -32,7 +33,7 @@ defmodule ZahlungsWeb.CustomerLive.Show do
     case Customers.refund_overpayment(
            socket.assigns.current_user,
            socket.assigns.customer.id,
-           amount
+           AmountInput.parse(amount)
          ) do
       {:ok, _movement} ->
         {:noreply, socket |> put_flash(:info, "Kelebihan bayar dikembalikan.") |> load()}
@@ -106,11 +107,13 @@ defmodule ZahlungsWeb.CustomerLive.Show do
         <label class="text-sm">
           Kembalikan kelebihan (tunai dari laci Anda)
           <input
-            type="number"
+            type="text"
+            id="refund-amount-input"
             name="amount"
-            min="1"
-            step="1"
-            value={Decimal.to_string(Decimal.abs(@balance), :normal)}
+            value={AmountInput.show_whole(Decimal.abs(@balance))}
+            phx-hook="MoneyInput"
+            inputmode="numeric"
+            required
             class="form-control"
           />
         </label>

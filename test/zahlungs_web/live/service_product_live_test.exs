@@ -419,6 +419,45 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
       assert html(percent) =~ "Rp 11.673,00"
     end
 
+    test "amounts typed with thousands dots are read in full", %{socket: socket} do
+      typed = %{@pulsa | "cost" => "10.150", "margin_value" => "1.850"}
+      rendered = socket |> validate(typed) |> html()
+
+      assert rendered =~ "Rp 12.000,00"
+      assert rendered =~ ~s(value="10.150")
+      assert rendered =~ ~s(value="1.850")
+
+      name = "Tagihan #{System.unique_integer([:positive])}"
+
+      bill =
+        Map.merge(typed, %{"name" => name, "category" => "tagihan", "api_extra_fee" => "2.500"})
+
+      event(socket, "save", %{"product" => bill})
+
+      saved = Enum.find(Services.list_products(), &(&1.name == name))
+      assert Decimal.equal?(saved.cost, 10_150)
+      assert Decimal.equal?(saved.margin_value, 1850)
+      assert Decimal.equal?(saved.api_extra_fee, 2500)
+    end
+
+    test "a percent margin keeps its decimals, with a dot or a comma", %{socket: socket} do
+      for margin <- ["2.5", "2,5"] do
+        name = "Pulsa #{System.unique_integer([:positive])}"
+        params = %{@pulsa | "name" => name, "margin_type" => "percent", "margin_value" => margin}
+        event(socket, "save", %{"product" => params})
+
+        saved = Enum.find(Services.list_products(), &(&1.name == name))
+        assert Decimal.equal?(saved.margin_value, Decimal.new("2.5"))
+      end
+    end
+
+    test "a negative amount is refused, not turned positive", %{socket: socket} do
+      socket = event(socket, "save", %{"product" => %{@pulsa | "cost" => "-10.150"}})
+
+      assert html(socket) =~ "tidak boleh negatif"
+      assert is_nil(live_redirect(socket))
+    end
+
     test "saves a new product", %{socket: socket} do
       name = "Pulsa #{System.unique_integer([:positive])}"
       socket = event(socket, "save", %{"product" => %{@pulsa | "name" => name}})

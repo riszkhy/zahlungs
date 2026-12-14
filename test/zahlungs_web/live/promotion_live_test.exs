@@ -64,6 +64,48 @@ defmodule ZahlungsWeb.PromotionLiveTest do
     assert html(socket) =~ name
   end
 
+  test "a rupiah value takes thousands dots, a percent keeps its decimals" do
+    product = product_fixture()
+    admin = admin()
+    today = LocalTime.today(default_store())
+
+    for {kind, typed, stored, shown} <- [
+          {"amount", "1.500", "1500", "1.500"},
+          {"percent", "2.5", "2.5", "2,5"},
+          {"percent", "2,5", "2.5", "2,5"}
+        ] do
+      name = "Promo #{System.unique_integer([:positive])}"
+
+      PromotionLive.Index
+      |> mount_live(admin, action: :new)
+      |> event("product_search", %{"q" => product.sku})
+      |> event("add_product", %{"id" => product.id})
+      |> event("save", %{
+        "promotion" => %{
+          "name" => name,
+          "kind" => kind,
+          "value" => typed,
+          "starts_on" => Date.to_iso8601(today),
+          "ends_on" => Date.to_iso8601(today),
+          "all_stores" => "true"
+        }
+      })
+
+      assert %{promotion: promotion} =
+               Enum.find(Promotions.list_promotions(), &(&1.promotion.name == name))
+
+      assert Decimal.equal?(promotion.value, Decimal.new(stored))
+
+      edit =
+        PromotionLive.Index
+        |> mount_live(admin, action: :edit, params: %{"id" => to_string(promotion.id)})
+        |> html()
+
+      [field] = Regex.run(~r{<input[^>]*name="promotion\[value\]"[^>]*>}, edit)
+      assert field =~ ~s(value="#{shown}")
+    end
+  end
+
   test "a promotion without a target stays on the form" do
     socket =
       PromotionLive.Index
