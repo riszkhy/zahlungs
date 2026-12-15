@@ -24,6 +24,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     "months" => "1",
     "bill_amount" => "",
     "payment_method" => "cash",
+    "transfer_account_id" => "",
     "amount_paid" => ""
   }
 
@@ -41,7 +42,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
      |> assign(sellable: account != nil, api: account != nil and Deposits.api?(account))
      |> assign(category: "pulsa", brand: nil, selected: nil, form: @blank_form, panel_open: false)
      |> assign(preview: nil, inquiry: nil, brand_prefixes: Services.brand_prefixes())
-     |> assign(:confirming, false)
+     |> assign(confirming: false, confirm_account: nil)
      |> load_methods()
      |> load_products()
      |> load_transactions()}
@@ -127,8 +128,12 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     socket = socket |> assign(:form, clean(params, socket.assigns.form)) |> preview()
 
     case review_problem(socket.assigns) do
-      nil -> {:noreply, assign(socket, :confirming, true)}
-      message -> {:noreply, put_flash(socket, :error, message)}
+      nil ->
+        {:noreply,
+         assign(socket, confirming: true, confirm_account: transfer_account(socket.assigns))}
+
+      message ->
+        {:noreply, put_flash(socket, :error, message)}
     end
   end
 
@@ -164,6 +169,15 @@ defmodule ZahlungsWeb.ServiceLive.Index do
              socket
              |> assign(form: form, inquiry: nil, preview: nil)
              |> put_flash(:error, error_message(:inquiry_expired))}
+
+          # An admin turned the account off meanwhile: choose again.
+          {:error, reason} when reason in [:transfer_account_off, :transfer_account_required] ->
+            {:noreply,
+             socket
+             |> load_methods()
+             |> assign(:form, %{form | "transfer_account_id" => ""})
+             |> preview()
+             |> put_flash(:error, error_message(reason))}
 
           # An admin turned the method off meanwhile: back to cash.
           {:error, :payment_method_off} ->
@@ -237,7 +251,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   defp review_problem(%{selected: nil}), do: "Pilih produk dulu."
   defp review_problem(%{preview: nil}), do: error_message(:bill_required)
 
-  defp review_problem(%{form: form, preview: preview}) do
+  defp review_problem(%{form: form, preview: preview} = assigns) do
     cond do
       not Regex.match?(~r/^\d{6,20}$/, digits(form["customer_ref"])) ->
         "Nomor tujuan harus 6–20 angka."
@@ -245,13 +259,21 @@ defmodule ZahlungsWeb.ServiceLive.Index do
       form["payment_method"] == "cash" and is_nil(preview.change) ->
         error_message(:insufficient_payment)
 
+      form["payment_method"] == "transfer" and is_nil(transfer_account(assigns)) ->
+        error_message(:transfer_account_required)
+
       true ->
         nil
     end
   end
 
   defp record_attrs(form, socket) do
-    form = quoted(form, socket)
+    account = transfer_account(socket.assigns)
+
+    form =
+      form
+      |> quoted(socket)
+      |> Map.put("transfer_account_id", if(account, do: "#{account.id}", else: ""))
 
     case socket.assigns.inquiry do
       nil -> form
@@ -372,11 +394,23 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   defp load_methods(socket) do
     on = Organizations.paid_methods(socket.assigns.current_user.organization_id)
 
-    assign(
-      socket,
-      :methods,
-      Enum.filter(Organizations.all_payment_methods(), fn {method, _} -> method in on end)
+    assign(socket,
+      methods:
+        Enum.filter(Organizations.all_payment_methods(), fn {method, _} -> method in on end),
+      transfer_accounts: Zahlungs.TransferAccounts.list(active_only: true)
     )
+  end
+
+  # The account a transfer goes to: the one picked in the form, or the lone
+  # active one.
+  defp transfer_account(%{form: form, transfer_accounts: accounts}) do
+    picked = form["transfer_account_id"]
+
+    Enum.find(accounts, &("#{&1.id}" == picked)) ||
+      case accounts do
+        [account] -> account
+        _ -> nil
+      end
   end
 
   defp payment_label("qris"), do: "QRIS"
@@ -524,6 +558,11 @@ defmodule ZahlungsWeb.ServiceLive.Index do
 
   defp error_message(:payment_method_off),
     do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
+
+  defp error_message(:transfer_account_required), do: "Pilih rekening tujuan transfer."
+
+  defp error_message(:transfer_account_off),
+    do: "Rekening tujuan ini tidak aktif. Pilih yang lain."
 
   defp error_message(:no_open_shift), do: "Buka shift dulu di Cashier."
 
@@ -925,6 +964,21 @@ defmodule ZahlungsWeb.ServiceLive.Index do
               />
             </div>
 
+            <div :if={@form["payment_method"] == "transfer"} id="service-transfer-account">
+              <p :if={length(@transfer_accounts) == 1} class="text-body-md">
+                Ke {Zahlungs.TransferAccounts.label(hd(@transfer_accounts))}
+              </p>
+              <.md_text_field
+                :if={length(@transfer_accounts) > 1}
+                type="select"
+                name="service[transfer_account_id]"
+                value={@form["transfer_account_id"]}
+                label="Rekening tujuan"
+                prompt="Pilih rekening"
+                options={for a <- @transfer_accounts, do: {Zahlungs.TransferAccounts.label(a), a.id}}
+              />
+            </div>
+
             <.md_text_field
               :if={@form["payment_method"] == "cash"}
               name="service[amount_paid]"
@@ -1120,6 +1174,18 @@ defmodule ZahlungsWeb.ServiceLive.Index do
         <div class="flex justify-between gap-4">
           <dt class="text-on-surface-variant">Cara bayar</dt>
           <dd>{payment_method_label(@form["payment_method"])}</dd>
+        </div>
+        <div
+          :if={@form["payment_method"] == "transfer" && @confirm_account}
+          id="confirm-transfer"
+          class="rounded-md3-md bg-surface-container px-3 py-2"
+        >
+          <p class="text-body-sm text-on-surface-variant">Transfer ke {@confirm_account.bank_name}</p>
+          <p class="flex items-center gap-1 text-title-lg tabular-nums">
+            {@confirm_account.account_number}
+            <.md_copy_button value={@confirm_account.account_number} />
+          </p>
+          <p class="text-body-sm">a.n. {@confirm_account.account_holder}</p>
         </div>
         <div :if={@form["payment_method"] == "cash"} class="flex justify-between gap-4">
           <dt class="text-on-surface-variant">Uang diterima</dt>
