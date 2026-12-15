@@ -1,6 +1,8 @@
 defmodule ZahlungsWeb.TableLiveTest do
   @moduledoc "The tables of a coffee store (`/admin/stores/:id/tables`) and their print page."
-  use ZahlungsWeb.ConnCase, async: true
+  # Not async: writing tables takes gap locks on dining_tables that the
+  # sandbox holds until the test ends, which stalls a parallel table test.
+  use ZahlungsWeb.ConnCase, async: false
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.StoresFixtures
