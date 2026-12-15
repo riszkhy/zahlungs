@@ -107,6 +107,10 @@ defmodule Zahlungs.StoresFixtures do
     store
   end
 
+  @doc "A coffee-shop store in the current organization."
+  def coffee_store_fixture(attrs \\ %{}),
+    do: store_fixture(Map.merge(%{business_type: "coffee"}, Map.new(attrs)))
+
   @doc "The calling test's own store, created the first time it is asked for."
   def default_store do
     Process.get(:default_test_store) ||
