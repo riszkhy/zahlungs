@@ -30,6 +30,7 @@ defmodule Zahlungs.Services do
 
   alias Zahlungs.Accounts.User
   alias Zahlungs.{Accounts, Deposits, LocalTime, Organizations, Scope, Shifts, Stores}
+  alias Zahlungs.TransferAccounts
   alias Zahlungs.Shifts.Shift
   alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, Commissions, Dispatcher, Inquiry}
   alias Zahlungs.Services.Product
@@ -347,13 +348,15 @@ defmodule Zahlungs.Services do
   transaction.
 
   `attrs` (string keys): `"customer_ref"`, `"bill_amount"` (tagihan PLN only),
-  `"payment_method"` (default `"cash"`), `"amount_paid"` (cash only) and
+  `"payment_method"` (default `"cash"`), `"transfer_account_id"` (transfer only),
+  `"amount_paid"` (cash only) and
   `"expected_price"`: the price the cashier quoted, when the screen knows it.
 
   Returns `{:ok, transaction}` or `{:error, reason}`: `:payment_method_off`, `:no_open_shift`,
   `:no_deposit_account`, `:product_unavailable`, `:bill_required`,
   `:insufficient_payment`, `:price_changed` (the product's price is no longer the
-  quoted one), or a changeset (the customer number).
+  quoted one), `:transfer_account_required`, `:transfer_account_off`, or a
+  changeset (the customer number).
   """
   def record(%User{} = user, product_id, attrs) do
     # The cashier decides whose products and stores these are.
@@ -395,6 +398,8 @@ defmodule Zahlungs.Services do
          {:ok, %{price: price, cost: cost}} <- priced(product, bill),
          :ok <- check_quoted_price(attrs["expected_price"], price),
          {:ok, payment} <- settle(attrs, price),
+         {:ok, transfer} <-
+           TransferAccounts.lock_for(payment.method, attrs["transfer_account_id"]),
          :ok <- use_inquiry(bill.inquiry) do
       code = generate_code(store)
       commission = Commissions.rate_for(user, product.category)
@@ -429,6 +434,7 @@ defmodule Zahlungs.Services do
         customer_ref: bill.customer_ref || attrs["customer_ref"] || "",
         payment_method: payment.method
       })
+      |> Ecto.Changeset.change(transfer)
       |> Repo.insert()
     end
   end

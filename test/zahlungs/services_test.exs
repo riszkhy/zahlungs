@@ -225,6 +225,34 @@ defmodule Zahlungs.ServicesTest do
       assert Decimal.equal?(tx.change_due, d("0"))
     end
 
+    test "a service paid by transfer copies its account", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      paid = %{"customer_ref" => "081234567890", "payment_method" => "transfer"}
+
+      assert Services.record(ctx.cashier, ctx.product.id, paid) ==
+               {:error, :transfer_account_required}
+
+      assert {:ok, tx} =
+               Services.record(
+                 ctx.cashier,
+                 ctx.product.id,
+                 Map.put(paid, "transfer_account_id", "#{account.id}")
+               )
+
+      assert tx.transfer_account_id == account.id
+      assert tx.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      transfer_account_fixture()
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
+
+      assert Services.record(
+               ctx.cashier,
+               ctx.product.id,
+               Map.put(paid, "transfer_account_id", "#{account.id}")
+             ) == {:error, :transfer_account_off}
+    end
+
     test "a payment method the organization doesn't take is refused", ctx do
       paid = &%{"customer_ref" => "081234567890", "payment_method" => &1}
 

@@ -309,14 +309,46 @@ defmodule Zahlungs.CustomersTest do
       assert pay(ctx.user, ctx.customer, "1000", "bitcoin") == {:error, :payment_method_off}
     end
 
-    test "cash counts in the receiving shift's drawer, non-cash doesn't", ctx do
+    test "a repayment by transfer copies its account", ctx do
+      credit!(ctx.user, ctx.customer, "50000")
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      assert pay(ctx.user, ctx.customer, "1000", "transfer") ==
+               {:error, :transfer_account_required}
+
+      assert {:ok, payment} =
+               Customers.receive_payment(ctx.user, ctx.customer.id, %{
+                 "amount" => "1000",
+                 "payment_method" => "transfer",
+                 "transfer_account_id" => "#{account.id}"
+               })
+
+      assert payment.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
       transfer_account_fixture()
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
+
+      assert Customers.receive_payment(ctx.user, ctx.customer.id, %{
+               "amount" => "1000",
+               "payment_method" => "transfer",
+               "transfer_account_id" => account.id
+             }) == {:error, :transfer_account_off}
+    end
+
+    test "cash counts in the receiving shift's drawer, non-cash doesn't", ctx do
       credit!(ctx.user, ctx.customer, "50000")
       other = user_on_shift_fixture(%{store_id: store_fixture().id})
       their_shift = Shifts.current_shift(other)
 
       {:ok, payment} = pay(other, ctx.customer, "20000")
-      {:ok, _} = pay(other, ctx.customer, "5000", "transfer")
+
+      {:ok, _} =
+        Customers.receive_payment(other, ctx.customer.id, %{
+          "amount" => "5000",
+          "payment_method" => "transfer",
+          "transfer_account_id" => transfer_account_fixture().id
+        })
 
       assert payment.store_id == their_shift.store_id
       assert Decimal.equal?(Shifts.expected_cash(their_shift), d("20000"))

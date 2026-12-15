@@ -15,7 +15,7 @@ defmodule Zahlungs.Customers do
 
   alias Zahlungs.Accounts.User
   alias Zahlungs.Customers.{Customer, Payment}
-  alias Zahlungs.{LocalTime, Organizations, Repo, Shifts, Stores}
+  alias Zahlungs.{LocalTime, Organizations, Repo, Shifts, Stores, TransferAccounts}
   alias Zahlungs.Sales.Sale
   alias Zahlungs.Shifts.CashMovement
 
@@ -185,7 +185,8 @@ defmodule Zahlungs.Customers do
   @doc """
   Receives a repayment (`"amount"`, `"payment_method"`, `"note"`) on the
   user's open shift, in that shift's store. The customer is locked and the
-  amount may not exceed what they owe.
+  amount may not exceed what they owe. A transfer needs `"transfer_account_id"`
+  (`{:error, :transfer_account_required | :transfer_account_off}`).
   """
   def receive_payment(%User{} = user, customer_id, attrs) do
     Repo.put_org_id(user.organization_id)
@@ -198,7 +199,9 @@ defmodule Zahlungs.Customers do
   defp do_receive_payment(user, customer_id, attrs) do
     Repo.transaction(fn ->
       with {:ok, customer} <- lock_customer(customer_id),
-           {:ok, shift} <- Shifts.lock_current_shift(user) do
+           {:ok, shift} <- Shifts.lock_current_shift(user),
+           {:ok, transfer} <-
+             TransferAccounts.lock_for(attrs["payment_method"], attrs["transfer_account_id"]) do
         %Payment{
           customer_id: customer.id,
           store_id: shift.store_id,
@@ -206,6 +209,7 @@ defmodule Zahlungs.Customers do
           user_id: user.id
         }
         |> Payment.changeset(attrs)
+        |> Ecto.Changeset.change(transfer)
         |> within_balance(customer)
         |> Repo.insert()
         |> ok_or_rollback()

@@ -49,6 +49,44 @@ defmodule Zahlungs.TransferAccounts do
   @doc ~S'The text a transfer keeps: `"Bank Contoh 1234567890 a.n. Toko Contoh"`.'
   def label(%Account{} = a), do: "#{a.bank_name} #{a.account_number} a.n. #{a.account_holder}"
 
+  @doc """
+  For a transfer, locks the chosen account (`FOR UPDATE`, inside the caller's
+  transaction) and gives the two columns the transaction copies:
+  `{:ok, %{transfer_account_id: id, transfer_to: label}}`. No account (nil or
+  blank) is `{:error, :transfer_account_required}`; an inactive one, another
+  organization's or an unknown id is `{:error, :transfer_account_off}`. Any
+  other method copies nothing.
+  """
+  def lock_for("transfer", id) do
+    with {:ok, id} <- account_id(id),
+         %Account{active: true} = account <-
+           Repo.one(from(a in Account, where: a.id == ^id, lock: "FOR UPDATE")) do
+      {:ok, %{transfer_account_id: account.id, transfer_to: label(account)}}
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :transfer_account_off}
+    end
+  end
+
+  def lock_for(_method, _id), do: {:ok, %{transfer_account_id: nil, transfer_to: nil}}
+
+  defp account_id(id) when is_integer(id), do: {:ok, id}
+
+  defp account_id(id) when is_binary(id) do
+    case String.trim(id) do
+      "" ->
+        {:error, :transfer_account_required}
+
+      text ->
+        case Integer.parse(text) do
+          {id, ""} -> {:ok, id}
+          _ -> {:error, :transfer_account_off}
+        end
+    end
+  end
+
+  defp account_id(_id), do: {:error, :transfer_account_required}
+
   defp as_admin(user, fun) do
     Repo.put_org_id(user.organization_id)
 

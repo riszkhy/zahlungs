@@ -9,7 +9,7 @@ defmodule Zahlungs.Sales do
 
   import Ecto.Query, warn: false
   alias Ecto.Multi
-  alias Zahlungs.{LocalTime, Organizations}
+  alias Zahlungs.{LocalTime, Organizations, TransferAccounts}
   alias Zahlungs.Repo
 
   alias Zahlungs.Accounts.User
@@ -30,7 +30,10 @@ defmodule Zahlungs.Sales do
   `{:error, :empty_cart}`, `{:error, :invalid_discount}` (negative or above
   the subtotal), `{:error, :invalid_tax}` (negative),
   `{:error, :insufficient_payment}`, `{:error, :payment_method_off}` (not one the
-  organization takes), `{:error, :no_open_shift}`, `{:error, {:insufficient_stock, product_name}}`.
+  organization takes), `{:error, :no_open_shift}`, `{:error, {:insufficient_stock, product_name}}`,
+  `{:error, :transfer_account_required | :transfer_account_off}` (a transfer
+  needs `transfer_account_id`, an active account of the organization, whose
+  `Zahlungs.TransferAccounts.label/1` the sale keeps as `transfer_to`).
 
   The sale is recorded on the cashier's open shift, which is looked up and
   locked here (never taken from the caller), so a sale can't land on a closed
@@ -169,6 +172,12 @@ defmodule Zahlungs.Sales do
     Multi.new()
     |> Multi.run(:customer, fn _repo, _changes -> lock_credit_customer(payment) end)
     |> Multi.run(:shift, fn _repo, _changes -> Shifts.lock_current_shift(user) end)
+    |> Multi.run(:transfer, fn _repo, _changes ->
+      TransferAccounts.lock_for(
+        payment[:payment_method] || payment["payment_method"],
+        payment[:transfer_account_id] || payment["transfer_account_id"]
+      )
+    end)
     |> Multi.run(:store, fn _repo, %{shift: shift} -> {:ok, Stores.get_store!(shift.store_id)} end)
     |> Multi.run(:menu, fn _repo, %{store: store} -> check_menu_items(items, store) end)
     |> Multi.run(:priced, fn _repo, %{store: store} -> {:ok, price_items(items, store)} end)
@@ -179,9 +188,9 @@ defmodule Zahlungs.Sales do
     |> Multi.run(:credit_limit, fn _repo, %{customer: customer, totals: totals} ->
       check_credit_limit(customer, totals)
     end)
-    |> Multi.insert(:sale, fn %{shift: shift, store: store, totals: totals} ->
-      Sale.changeset(
-        %Sale{},
+    |> Multi.insert(:sale, fn %{shift: shift, store: store, totals: totals, transfer: transfer} ->
+      %Sale{}
+      |> Sale.changeset(
         Map.merge(totals, %{
           user_id: user.id,
           status: "completed",
@@ -190,6 +199,7 @@ defmodule Zahlungs.Sales do
           code: generate_code(store)
         })
       )
+      |> Ecto.Changeset.change(transfer)
     end)
     |> insert_items_and_decrement_stock(items)
     |> Repo.transaction()

@@ -330,6 +330,77 @@ defmodule Zahlungs.SalesTest do
       assert length(Sales.list_sales(store_scope())) == count
     end
 
+    test "a transfer sale copies its account", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      assert {:ok, sale} =
+               sell(ctx, %{payment_method: "transfer", transfer_account_id: account.id})
+
+      assert sale.transfer_account_id == account.id
+      assert sale.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
+    end
+
+    test "a transfer without an account is refused", ctx do
+      transfer_account_fixture()
+      count = length(Sales.list_sales(store_scope()))
+
+      assert sell(ctx, %{payment_method: "transfer"}) == {:error, :transfer_account_required}
+
+      assert sell(ctx, %{"payment_method" => "transfer", "transfer_account_id" => ""}) ==
+               {:error, :transfer_account_required}
+
+      assert stock_of(ctx.product) == 10
+      assert length(Sales.list_sales(store_scope())) == count
+    end
+
+    test "an inactive account, or another organization's, is refused", ctx do
+      transfer_account_fixture()
+      off = transfer_account_fixture()
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, off, false)
+
+      theirs =
+        in_org(organization_fixture(), fn ->
+          {:ok, other_admin} =
+            Zahlungs.Accounts.set_user_role(user_fixture(store_id: store_fixture().id), "admin")
+
+          {:ok, account} =
+            Zahlungs.TransferAccounts.create(other_admin, %{
+              bank_name: "Bank Lain",
+              account_number: "9876543210",
+              account_holder: "Toko Contoh"
+            })
+
+          account
+        end)
+
+      for account <- [off, theirs] do
+        assert sell(ctx, %{
+                 "payment_method" => "transfer",
+                 "transfer_account_id" => "#{account.id}"
+               }) ==
+                 {:error, :transfer_account_off}
+      end
+    end
+
+    test "a cash sale ignores an account sent along", ctx do
+      account = transfer_account_fixture()
+
+      assert {:ok, sale} = sell(ctx, %{amount_paid: "2000", transfer_account_id: account.id})
+      assert {sale.transfer_account_id, sale.transfer_to} == {nil, nil}
+    end
+
+    test "changing the account later leaves the sale as it was", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      {:ok, sale} = sell(ctx, %{payment_method: "transfer", transfer_account_id: account.id})
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{bank_name: "Bank Lain"})
+
+      assert Zahlungs.Repo.get!(Zahlungs.Sales.Sale, sale.id).transfer_to ==
+               "Bank Contoh 1234567890 a.n. Toko Contoh"
+    end
+
     test "the ones it takes are recorded; no method means cash", ctx do
       take_only(["card"])
 
