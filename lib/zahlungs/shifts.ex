@@ -79,7 +79,12 @@ defmodule Zahlungs.Shifts do
         })
         |> Repo.update()
         |> unwrap_or_rollback()
+        |> tap(fn _closed -> Zahlungs.TableOrders.after_shift_closed(shift) end)
       end)
+    end)
+    |> tap(fn
+      {:ok, closed} -> Zahlungs.TableOrders.changed(closed.store_id)
+      _ -> :ok
     end)
   end
 

@@ -138,4 +138,108 @@ defmodule Zahlungs.TableOrdersTest do
       assert Decimal.equal?(kopi.price, Decimal.new("16200"))
     end
   end
+
+  describe "taking, paying, rejecting" do
+    defp order!(ctx, name \\ "Budi") do
+      {:ok, order} = TableOrders.place(ctx.two.token, name, %{"#{ctx.menu.id}" => 2})
+      order
+    end
+
+    defp colleague(ctx), do: user_on_shift_fixture(%{store_id: ctx.store.id})
+
+    defp pay(user, order, product) do
+      Zahlungs.Sales.create_sale(user, [%{product_id: product.id, quantity: 2}], %{
+        amount_paid: "100000",
+        table_order_id: order.id
+      })
+    end
+
+    defp status(order), do: Zahlungs.Repo.get!(Zahlungs.TableOrders.Order, order.id).status
+
+    test "list_open: new ones of the shift's store and those this cashier took", ctx do
+      first = order!(ctx)
+      second = order!(ctx, "Sari")
+      other = colleague(ctx)
+      {:ok, _} = TableOrders.take(other, second.id)
+
+      assert Enum.map(TableOrders.list_open(ctx.cashier), & &1.id) == [first.id]
+      assert ctx.cashier |> TableOrders.list_open() |> hd() |> Map.get(:items) |> length() == 1
+      assert Enum.map(TableOrders.list_open(other), & &1.id) == [first.id, second.id]
+      assert TableOrders.list_open(user_fixture()) == []
+    end
+
+    test "only one cashier gets an order", ctx do
+      order = order!(ctx)
+      TableOrders.subscribe(ctx.store.id)
+
+      assert {:ok, %{status: "taken", items: [_]}} = TableOrders.take(ctx.cashier, order.id)
+      assert_receive {:table_orders_changed, _}
+      assert TableOrders.take(colleague(ctx), order.id) == {:error, :not_available}
+      assert {:ok, _} = TableOrders.take(ctx.cashier, "#{order.id}")
+      assert TableOrders.take(user_fixture(), order.id) == {:error, :no_open_shift}
+    end
+
+    test "release puts it back; reject only a new one", ctx do
+      order = order!(ctx)
+      {:ok, _} = TableOrders.take(ctx.cashier, order.id)
+      assert TableOrders.reject(ctx.cashier, order.id) == {:error, :not_available}
+
+      assert TableOrders.release(ctx.cashier, order.id) == :ok
+      assert status(order) == "new"
+
+      assert TableOrders.reject(ctx.cashier, order.id) == :ok
+      assert status(order) == "rejected"
+      assert TableOrders.list_open(ctx.cashier) == []
+    end
+
+    test "paying copies the table and the name and marks the order paid", ctx do
+      order = order!(ctx)
+      {:ok, _} = TableOrders.take(ctx.cashier, order.id)
+
+      assert {:ok, sale} = pay(ctx.cashier, order, ctx.menu)
+      assert sale.table_number == 2
+      assert sale.order_name == "Budi"
+
+      paid = Zahlungs.Repo.get!(Zahlungs.TableOrders.Order, order.id)
+      assert paid.status == "paid"
+      assert paid.sale_id == sale.id
+    end
+
+    test "an order not taken by this cashier, or paid already, is refused", ctx do
+      order = order!(ctx)
+      count = fn -> length(Zahlungs.Sales.list_sales(store_scope(ctx.store))) end
+      before = count.()
+
+      assert pay(ctx.cashier, order, ctx.menu) == {:error, :table_order_unavailable}
+
+      {:ok, _} = TableOrders.take(ctx.cashier, order.id)
+      assert pay(colleague(ctx), order, ctx.menu) == {:error, :table_order_unavailable}
+      assert {:ok, _} = pay(ctx.cashier, order, ctx.menu)
+      assert pay(ctx.cashier, order, ctx.menu) == {:error, :table_order_unavailable}
+      assert count.() == before + 1
+    end
+  end
+
+  describe "closing the till" do
+    test "closing one of two shifts frees its taken orders and keeps the new ones", ctx do
+      kept = order!(ctx)
+      taken = order!(ctx, "Sari")
+      {:ok, _} = TableOrders.take(ctx.cashier, taken.id)
+      _other = colleague(ctx)
+
+      {:ok, _} = Zahlungs.Shifts.close_shift(Zahlungs.Shifts.current_shift(ctx.cashier), "0")
+
+      assert status(kept) == "new"
+      assert status(taken) == "new"
+    end
+
+    test "closing the last shift cancels what was not paid", ctx do
+      order = order!(ctx)
+      {:ok, _} = Zahlungs.Shifts.close_shift(Zahlungs.Shifts.current_shift(ctx.cashier), "0")
+
+      closed = Zahlungs.Repo.get!(Zahlungs.TableOrders.Order, order.id)
+      assert closed.status == "cancelled"
+      assert closed.cancel_reason == "kasir tutup"
+    end
+  end
 end

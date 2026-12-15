@@ -9,7 +9,7 @@ defmodule Zahlungs.TableOrders do
   import Ecto.Query
 
   alias Zahlungs.Catalog.Product
-  alias Zahlungs.{Catalog, LocalTime, Promotions, Repo, Scope, Tables}
+  alias Zahlungs.{Catalog, LocalTime, Promotions, Repo, Scope, Shifts, Tables}
   alias Zahlungs.Shifts.Shift
   alias Zahlungs.TableOrders.{Item, Order}
 
@@ -182,4 +182,168 @@ defmodule Zahlungs.TableOrders do
         else: {:error, :not_on_menu}
     end
   end
+
+  ## At the till
+
+  @doc """
+  The orders a cashier sees: `new` ones of their open shift's store and those
+  they took themselves, oldest first, with items. None without an open shift.
+  """
+  def list_open(user) do
+    case Shifts.current_shift(user) do
+      nil ->
+        []
+
+      shift ->
+        Repo.all(
+          from o in Order,
+            where:
+              o.store_id == ^shift.store_id and
+                (o.status == "new" or (o.status == "taken" and o.taken_by_id == ^user.id)),
+            order_by: [asc: o.inserted_at, asc: o.id],
+            preload: [items: ^from(i in Item, order_by: i.id)]
+        )
+    end
+  end
+
+  @doc """
+  Takes an order into the cashier's cart: a `new` one of their store (or one
+  they took already) becomes `taken` by them and their shift. Locked, so two
+  cashiers can't both take it.
+  """
+  def take(user, id) do
+    with %Shift{} = shift <- Shifts.current_shift(user) || {:error, :no_open_shift} do
+      Repo.transaction(fn ->
+        case lock_order(id, shift.store_id) do
+          %Order{status: "new"} = order ->
+            mark_taken(order, user, shift)
+
+          %Order{status: "taken", taken_by_id: by} = order when by == user.id ->
+            mark_taken(order, user, shift)
+
+          _ ->
+            Repo.rollback(:not_available)
+        end
+      end)
+      |> tap(&broadcast_ok/1)
+    end
+  end
+
+  defp mark_taken(order, user, shift) do
+    order
+    |> Ecto.Changeset.change(status: "taken", taken_by_id: user.id, taken_shift_id: shift.id)
+    |> Repo.update!()
+    |> Repo.preload(items: from(i in Item, order_by: i.id))
+  end
+
+  @doc "Puts an order the cashier took back in the queue."
+  def release(user, id) do
+    with {:ok, id} <- order_id(id),
+         %Order{store_id: store_id} <-
+           Repo.get_by(Order, id: id, status: "taken", taken_by_id: user.id) do
+      Repo.update_all(
+        from(o in Order,
+          where: o.id == ^id and o.status == "taken" and o.taken_by_id == ^user.id
+        ),
+        set: [status: "new", taken_by_id: nil, taken_shift_id: nil, updated_at: now()]
+      )
+
+      broadcast(store_id)
+    end
+
+    :ok
+  end
+
+  @doc "Refuses a `new` order of the cashier's store (a joke, the wrong table)."
+  def reject(user, id) do
+    with %Shift{} = shift <- Shifts.current_shift(user) || {:error, :not_available},
+         {:ok, id} <- order_id(id) do
+      case Repo.update_all(
+             from(o in Order,
+               where: o.id == ^id and o.store_id == ^shift.store_id and o.status == "new"
+             ),
+             set: [status: "rejected", updated_at: now()]
+           ) do
+        {1, _} ->
+          broadcast(shift.store_id)
+          :ok
+
+        _ ->
+          {:error, :not_available}
+      end
+    else
+      _ -> {:error, :not_available}
+    end
+  end
+
+  @doc """
+  Inside a sale's transaction: the order being paid, locked, which must be
+  `taken` by this cashier. No id: `{:ok, nil}`.
+  """
+  def lock_for_sale(_user, id) when id in [nil, ""], do: {:ok, nil}
+
+  def lock_for_sale(user, id) do
+    with {:ok, id} <- order_id(id),
+         %Order{status: "taken", taken_by_id: by} = order when by == user.id <-
+           Repo.one(from o in Order, where: o.id == ^id, lock: "FOR UPDATE") do
+      {:ok, order}
+    else
+      _ -> {:error, :table_order_unavailable}
+    end
+  end
+
+  @doc "Inside the sale's transaction: the order is paid by `sale`."
+  def mark_paid(nil, _sale), do: {:ok, nil}
+
+  def mark_paid(%Order{} = order, sale) do
+    order |> Ecto.Changeset.change(status: "paid", sale_id: sale.id) |> Repo.update()
+  end
+
+  @doc """
+  Inside `Shifts.close_shift/3`, after the shift is closed: its taken orders go
+  back to the queue; with no shift left open in the store, the queue is
+  cancelled ("kasir tutup").
+  """
+  def after_shift_closed(%Shift{} = shift) do
+    Repo.update_all(
+      from(o in Order, where: o.taken_shift_id == ^shift.id and o.status == "taken"),
+      set: [status: "new", taken_by_id: nil, taken_shift_id: nil, updated_at: now()]
+    )
+
+    unless open?(shift.store_id) do
+      Repo.update_all(
+        from(o in Order, where: o.store_id == ^shift.store_id and o.status == "new"),
+        set: [status: "cancelled", cancel_reason: "kasir tutup", updated_at: now()]
+      )
+    end
+
+    :ok
+  end
+
+  @doc "Tells the store's screens its table orders changed."
+  def changed(store_id), do: broadcast(store_id)
+
+  defp broadcast_ok({:ok, %Order{store_id: store_id}}), do: broadcast(store_id)
+  defp broadcast_ok(_result), do: :ok
+
+  defp lock_order(id, store_id) do
+    case order_id(id) do
+      {:ok, id} ->
+        Repo.one(
+          from o in Order, where: o.id == ^id and o.store_id == ^store_id, lock: "FOR UPDATE"
+        )
+
+      _ ->
+        nil
+    end
+  end
+
+  defp order_id(id) do
+    case product_id(id) do
+      nil -> {:error, :not_available}
+      id -> {:ok, id}
+    end
+  end
+
+  defp now, do: NaiveDateTime.utc_now(:second)
 end
