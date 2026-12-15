@@ -1,6 +1,8 @@
 defmodule ZahlungsWeb.TableOrderControllerTest do
   @moduledoc "The public order page of a table (`/m/:token`), no login."
-  use ZahlungsWeb.ConnCase, async: true
+  # Not async: writing tables takes gap locks on dining_tables that the
+  # sandbox holds until the test ends, which stalls a parallel table test.
+  use ZahlungsWeb.ConnCase, async: false
 
   import Ecto.Query
   import Zahlungs.AccountsFixtures

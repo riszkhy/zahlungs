@@ -1,5 +1,7 @@
 defmodule Zahlungs.TableOrdersTest do
-  use Zahlungs.DataCase, async: true
+  # Not async: writing tables takes gap locks on dining_tables that the
+  # sandbox holds until the test ends, which stalls a parallel table test.
+  use Zahlungs.DataCase, async: false
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.CatalogFixtures
