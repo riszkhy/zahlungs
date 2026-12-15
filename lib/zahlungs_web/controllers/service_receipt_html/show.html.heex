@@ -73,6 +73,7 @@
     </div>
     <div class="row b"><span>Total</span><span>{format_price(@transaction.price)}</span></div>
     <div class="row"><span>Dibayar</span><span>{format_price(@transaction.amount_paid)}</span></div>
+    <div :if={@transaction.transfer_to} class="row"><span>Ke</span><span>{@transaction.transfer_to}</span></div>
     <div class="row"><span>Kembalian</span><span>{format_price(@transaction.change_due)}</span></div>
 
     <p class="status">{status_label(@transaction.status)}</p>

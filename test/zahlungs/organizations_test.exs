@@ -220,7 +220,18 @@ defmodule Zahlungs.OrganizationsTest do
       other = organization_fixture()
       {:ok, _} = Organizations.set_payment_methods(admin_fixture(), [])
 
-      assert Organizations.payment_methods(other.id) == ~w(cash qris card transfer credit)
+      assert Organizations.payment_methods(other.id) == ~w(cash qris card credit)
+    end
+
+    test "transfer counts only with an active account" do
+      org_id = default_org().id
+      refute "transfer" in Organizations.payment_methods(org_id)
+
+      account = transfer_account_fixture()
+      assert "transfer" in Organizations.payment_methods(org_id)
+
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin_fixture(), account, false)
+      refute "transfer" in Organizations.payment_methods(org_id)
     end
   end
 

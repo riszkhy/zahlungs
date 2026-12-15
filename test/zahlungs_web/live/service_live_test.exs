@@ -343,6 +343,8 @@ defmodule ZahlungsWeb.ServiceLiveTest do
     end
 
     test "only the payment methods that are on, and never Piutang", ctx do
+      transfer_account_fixture()
+
       values = fn socket ->
         for [tag] <-
               Regex.scan(~r/<input[^>]*name="service\[payment_method\]"[^>]*>/, html(socket)),
@@ -364,6 +366,108 @@ defmodule ZahlungsWeb.ServiceLiveTest do
       # Cash is all there is: nothing to choose, only the form's value.
       refute select.(&html/1) =~
                ~r/type="radio"[^>]*name="service\[payment_method\]"|name="service\[payment_method\]"[^>]*type="radio"/
+    end
+
+    test "a service paid by transfer shows and records the account", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      form = %{"customer_ref" => "081234567890", "payment_method" => "transfer"}
+
+      reviewed =
+        ServiceLive.Index
+        |> mount_live(ctx.cashier)
+        |> event("set_category", %{"category" => "pulsa"})
+        |> event("select", %{"id" => ctx.product.id})
+        |> event("change", %{"service" => form})
+        |> event("review", %{"service" => form})
+
+      assert reviewed.assigns.confirming
+      assert html(reviewed) =~ ~s(data-copy="1234567890")
+      assert html(reviewed) =~ "Toko Contoh"
+
+      socket = event(reviewed, "confirm_record")
+      assert flash(socket, :info) =~ "Dicatat"
+      assert [tx] = Services.list_shift_transactions(ctx.shift)
+      assert tx.transfer_account_id == account.id
+      assert tx.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
+    end
+
+    test "with two transfer accounts one must be picked", ctx do
+      transfer_account_fixture()
+      other = transfer_account_fixture(%{bank_name: "Bank Lain", account_number: "9876543210"})
+      form = %{"customer_ref" => "081234567890", "payment_method" => "transfer"}
+
+      socket =
+        ServiceLive.Index
+        |> mount_live(ctx.cashier)
+        |> event("set_category", %{"category" => "pulsa"})
+        |> event("select", %{"id" => ctx.product.id})
+
+      socket = event(socket, "change", %{"service" => form})
+      assert html(socket) =~ ~s(name="service[transfer_account_id]")
+
+      refused = event(socket, "review", %{"service" => form})
+      refute refused.assigns.confirming
+      assert flash(refused, :error) == "Pilih rekening tujuan transfer."
+
+      socket =
+        record(socket, %{"service" => Map.put(form, "transfer_account_id", "#{other.id}")})
+
+      assert [tx] = Services.list_shift_transactions(ctx.shift)
+      assert tx.transfer_account_id == other.id
+      assert flash(socket, :info) =~ "Dicatat"
+    end
+
+    test "an account corrected after the screen loaded: the popup shows the new number, and a change after it is refused",
+         ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      form = %{"customer_ref" => "081234567890", "payment_method" => "transfer"}
+
+      socket =
+        ServiceLive.Index
+        |> mount_live(ctx.cashier)
+        |> event("set_category", %{"category" => "pulsa"})
+        |> event("select", %{"id" => ctx.product.id})
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{account_number: "1234567899"})
+
+      reviewed = event(socket, "review", %{"service" => form})
+      assert html(reviewed) =~ ~s(data-copy="1234567899")
+
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{account_number: "1234567898"})
+      refused = event(reviewed, "confirm_record")
+
+      assert flash(refused, :error) ==
+               "Rekening tujuan baru saja diubah. Periksa lagi sebelum bayar."
+
+      assert Services.list_shift_transactions(ctx.shift) == []
+    end
+
+    test "a transfer account turned off meanwhile is refused and the form stays", ctx do
+      account = transfer_account_fixture()
+      transfer_account_fixture(%{bank_name: "Bank Lain", account_number: "9876543210"})
+
+      form = %{
+        "customer_ref" => "081234567890",
+        "payment_method" => "transfer",
+        "transfer_account_id" => "#{account.id}"
+      }
+
+      reviewed =
+        ServiceLive.Index
+        |> mount_live(ctx.cashier)
+        |> event("set_category", %{"category" => "pulsa"})
+        |> event("select", %{"id" => ctx.product.id})
+        |> event("review", %{"service" => form})
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
+      socket = event(reviewed, "confirm_record")
+
+      assert flash(socket, :error) == "Rekening tujuan ini tidak aktif. Pilih yang lain."
+      assert socket.assigns.form["customer_ref"] == "081234567890"
+      assert socket.assigns.form["transfer_account_id"] == ""
+      assert Services.list_shift_transactions(ctx.shift) == []
     end
 
     test "a method turned off meanwhile is refused and the form stays", ctx do

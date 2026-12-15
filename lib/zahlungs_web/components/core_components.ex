@@ -638,6 +638,10 @@ defmodule ZahlungsWeb.CoreComponents do
       <div class="flex justify-between"><dt>Tax</dt><dd>{format_money(@sale.tax)}</dd></div>
       <div class="flex justify-between font-semibold"><dt>Total</dt><dd>{format_money(@sale.total)}</dd></div>
       <div class="flex justify-between"><dt>Cara bayar</dt><dd>{payment_method_label(@sale.payment_method)}</dd></div>
+      <div :if={@sale.transfer_to} class="flex justify-between gap-4">
+        <dt>Ke</dt>
+        <dd class="text-right">{@sale.transfer_to}</dd>
+      </div>
       <%= if @sale.payment_method == "credit" do %>
         <div :if={match?(%{name: _}, @sale.customer)} class="flex justify-between">
           <dt>Pelanggan</dt><dd>{@sale.customer.name}</dd>

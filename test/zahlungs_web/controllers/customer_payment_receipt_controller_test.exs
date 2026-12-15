@@ -100,4 +100,30 @@ defmodule ZahlungsWeb.CustomerPaymentReceiptControllerTest do
     assert response =~ ~r/Utang sebelum<\/span><span>Rp 50\.000,00/
     assert response =~ ~r/Sisa utang<\/span><span>Rp 30\.000,00/
   end
+
+  test "a repayment by transfer names the account", ctx do
+    account = transfer_account_fixture(%{account_number: "1234567890"})
+
+    {:ok, payment} =
+      Customers.receive_payment(ctx.user, ctx.customer.id, %{
+        "amount" => "1000",
+        "payment_method" => "transfer",
+        "transfer_account_id" => account.id
+      })
+
+    response =
+      ctx.conn
+      |> log_in_user(ctx.user)
+      |> get("/customer_payments/#{payment.id}/receipt")
+      |> html_response(200)
+
+    assert response =~ ~r/<span>Ke<\/span><span>Bank Contoh 1234567890 a\.n\. Toko Contoh<\/span>/
+
+    refute html_response(
+             ctx.conn
+             |> log_in_user(ctx.user)
+             |> get("/customer_payments/#{ctx.payment.id}/receipt"),
+             200
+           ) =~ "<span>Ke</span>"
+  end
 end

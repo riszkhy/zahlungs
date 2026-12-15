@@ -138,4 +138,31 @@ defmodule ZahlungsWeb.ShiftLiveTest do
       assert rendered =~ ~r{Layanan tunai</dt>\s*<dd>Rp 12\.000,00}
     end
   end
+
+  describe "transfer per account" do
+    test "the shift detail lists transfers per account, and nothing without any" do
+      cashier = user_on_shift_fixture()
+      shift = Shifts.current_shift(cashier)
+      product = product_fixture(price: Decimal.new("10000"), stock: 10)
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      show = fn ->
+        ShiftLive.Index
+        |> mount_live(cashier, action: :show, params: %{"id" => "#{shift.id}"})
+        |> html()
+      end
+
+      refute show.() =~ "Transfer per rekening"
+
+      {:ok, _} =
+        Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+          payment_method: "transfer",
+          transfer_account_id: account.id
+        })
+
+      rendered = show.()
+      assert rendered =~ "Transfer per rekening"
+      assert rendered =~ ~r/Bank Contoh 1234567890 a\.n\. Toko Contoh<\/dt>\s*<dd>Rp 10\.000,00/
+    end
+  end
 end

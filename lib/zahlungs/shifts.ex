@@ -310,6 +310,43 @@ defmodule Zahlungs.Shifts do
 
   # The sales that count toward a shift's figures: completed ones, plus those
   # returned or voided only after the shift had been closed.
+  @doc """
+  What the shift took by transfer, per account (the copied `transfer_to`),
+  ordered by it: sales that count toward the shift, successful services and
+  repayments not cancelled. `[{transfer_to, Decimal}]`.
+  """
+  def transfer_totals(%Shift{id: shift_id}) do
+    sales =
+      Repo.all(
+        from s in counted_sales(shift_id),
+          where: not is_nil(s.transfer_to),
+          group_by: s.transfer_to,
+          select: {s.transfer_to, sum(s.total)}
+      )
+
+    services =
+      Repo.all(
+        from t in Zahlungs.Services.Transaction,
+          where: t.shift_id == ^shift_id and t.status == "success" and not is_nil(t.transfer_to),
+          group_by: t.transfer_to,
+          select: {t.transfer_to, sum(t.price)}
+      )
+
+    payments =
+      Repo.all(
+        from p in Zahlungs.Customers.Payment,
+          where: p.shift_id == ^shift_id and is_nil(p.cancelled_at) and not is_nil(p.transfer_to),
+          group_by: p.transfer_to,
+          select: {p.transfer_to, sum(p.amount)}
+      )
+
+    (sales ++ services ++ payments)
+    |> Enum.reduce(%{}, fn {to, amount}, acc ->
+      Map.update(acc, to, amount, &Decimal.add(&1, amount))
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+  end
+
   defp counted_sales(shift_id) do
     from s in Sale,
       where:
