@@ -59,6 +59,7 @@ Aturan akses berlapis (router):
     │                           reset password)
     ├── /admin/stores           Manajemen toko/cabang (ubah, aktif/nonaktif)
     ├── /admin/stores/register  Daftar cabang: wizard 2 langkah (data toko, kasir pertama opsional)
+    ├── /admin/stores/:id/tables Meja kedai kopi: jumlah meja, QR per meja, Ganti QR, Cetak (/print)
     ├── /admin/logins           Riwayat login + lokasi (filter toko & user)
     ├── /admin/suppliers        Manajemen supplier/consignor (+ /new, /:id/edit)
     ├── /admin/customers        Pelanggan piutang: utang, limit (+ /new, /:id/edit)
@@ -288,6 +289,11 @@ Kelola user (admin):
 
 ## SaaS (banyak pemilik)
 
+- **/m/:token** (publik, tanpa login): pelanggan kedai kopi memindai QR meja,
+  mengisi nama dan jumlah menu, lalu Kirim pesanan; bayar di kasir. "Kedai sedang
+  tutup" tanpa shift terbuka, "QR ini tidak berlaku" untuk kode yang salah atau
+  meja nonaktif. Di **/cashier** (kedai kopi): chip **Pesanan meja (N)**, Ambil /
+  Tolak, keranjang berlabel "Meja N · Nama", Kembalikan ke antrean.
 - **/signup** (tamu): daftar bisnis baru -> organisasi berstatus menunggu,
   "Toko Utama", dan akun pemilik. **/signup/pending**: konfirmasi.
 - **/platform/organizations** (hanya `superadmin`): daftar organisasi + pemilik,
