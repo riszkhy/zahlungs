@@ -287,4 +287,19 @@ defmodule ZahlungsWeb.ServiceReceiptControllerTest do
   test "redirects guests to the log in page", %{conn: conn} do
     assert conn |> get("/services/1/receipt") |> redirected_to() == "/users/log_in"
   end
+
+  test "a service paid by transfer names the account", %{conn: conn, cashier: cashier} do
+    account = transfer_account_fixture(%{account_number: "1234567890"})
+
+    tx =
+      service_fixture(cashier, service_product_fixture(), %{
+        "payment_method" => "transfer",
+        "transfer_account_id" => "#{account.id}"
+      })
+
+    response =
+      conn |> log_in_user(cashier) |> get("/services/#{tx.id}/receipt") |> html_response(200)
+
+    assert response =~ ~r/<span>Ke<\/span><span>Bank Contoh 1234567890 a\.n\. Toko Contoh<\/span>/
+  end
 end

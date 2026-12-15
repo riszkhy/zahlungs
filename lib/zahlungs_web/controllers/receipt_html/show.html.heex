@@ -67,6 +67,7 @@
       </div>
     <% else %>
       <div class="row"><span>Cara bayar</span><span>{payment_method_label(@sale.payment_method)}</span></div>
+      <div :if={@sale.transfer_to} class="row"><span>Ke</span><span>{@sale.transfer_to}</span></div>
       <div class="row"><span>Paid</span><span>{format_money(@sale.amount_paid)}</span></div>
       <div class="row"><span>Change</span><span>{format_money(@sale.change_due)}</span></div>
     <% end %>

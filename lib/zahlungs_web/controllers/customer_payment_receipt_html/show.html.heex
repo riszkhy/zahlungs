@@ -33,6 +33,7 @@
     </div>
     <div class="row b"><span>Dibayar</span><span>{format_money(@payment.amount)}</span></div>
     <div class="row"><span>Cara bayar</span><span>{method_label(@payment.payment_method)}</span></div>
+    <div :if={@payment.transfer_to} class="row"><span>Ke</span><span>{@payment.transfer_to}</span></div>
     <div :if={@entry && not @entry.cancelled?} class="row b">
       <span>Sisa utang</span><span>{format_money(@entry.balance)}</span>
     </div>

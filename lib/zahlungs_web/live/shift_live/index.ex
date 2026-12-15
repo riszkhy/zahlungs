@@ -18,7 +18,15 @@ defmodule ZahlungsWeb.ShiftLive.Index do
   end
 
   defp apply_action(socket, :index, _params) do
-    socket |> assign(page_title: "Shifts", shift: nil, sales: [], summary: nil, movements: [])
+    socket
+    |> assign(
+      page_title: "Shifts",
+      shift: nil,
+      sales: [],
+      summary: nil,
+      movements: [],
+      transfer_totals: []
+    )
   end
 
   defp apply_action(socket, :show, %{"id" => id}) do
@@ -31,6 +39,7 @@ defmodule ZahlungsWeb.ShiftLive.Index do
       |> assign(:shift, shift)
       |> assign(:sales, Shifts.shift_sales(shift))
       |> assign(:summary, Shifts.shift_summary(shift))
+      |> assign(:transfer_totals, Shifts.transfer_totals(shift))
       |> assign(:movements, Shifts.list_cash_movements(shift))
     else
       socket
@@ -166,6 +175,13 @@ defmodule ZahlungsWeb.ShiftLive.Index do
         >
           <dt>Pelunasan piutang (non-tunai {format_money(@summary.payments_noncash)})</dt>
           <dd>tunai {format_money(@summary.payments_cash)}</dd>
+        </div>
+        <div :if={@transfer_totals != []} id="transfer-totals" class="border-t border-gray-200 pt-2">
+          <p class="font-medium">Transfer per rekening</p>
+          <div :for={{to, amount} <- @transfer_totals} class="flex justify-between gap-4 text-gray-600">
+            <dt>{to}</dt>
+            <dd>{format_money(amount)}</dd>
+          </div>
         </div>
         <div :if={not Decimal.equal?(@summary.cash_in, Decimal.new(0))} class="flex justify-between text-green-700">
           <dt>Cash in</dt><dd>+{format_money(@summary.cash_in)}</dd>

@@ -476,4 +476,23 @@ defmodule ZahlungsWeb.SalesLiveTest do
       assert popup =~ "rounded-md3-xl"
     end
   end
+
+  test "a transfer sale's detail names the account" do
+    cashier = user_on_shift_fixture()
+    product = product_fixture(price: Decimal.new("5000"), stock: 10)
+    account = transfer_account_fixture(%{account_number: "1234567890"})
+
+    {:ok, sale} =
+      Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+        payment_method: "transfer",
+        transfer_account_id: account.id
+      })
+
+    rendered =
+      SalesLive.Index
+      |> mount_live(cashier, action: :show, params: %{"id" => "#{sale.id}"})
+      |> html()
+
+    assert rendered =~ ~r/<dt>Ke<\/dt>\s*<dd[^>]*>Bank Contoh 1234567890 a\.n\. Toko Contoh<\/dd>/
+  end
 end

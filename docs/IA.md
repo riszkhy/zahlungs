@@ -62,7 +62,7 @@ Aturan akses berlapis (router):
     ├── /admin/logins           Riwayat login + lokasi (filter toko & user)
     ├── /admin/suppliers        Manajemen supplier/consignor (+ /new, /:id/edit)
     ├── /admin/customers        Pelanggan piutang: utang, limit (+ /new, /:id/edit)
-    ├── /admin/payment-methods  Metode pembayaran yang dipakai organisasi (Tunai selalu aktif)
+    ├── /admin/payment-methods  Metode pembayaran yang dipakai organisasi (Tunai selalu aktif) dan rekening tujuan transfer
     ├── /admin/promotions       Promo potongan produk/kategori: %, Rp per barang, tanggal, cabang
     │                           (+ /new, /:id/edit); batas diskon manual kasir (%)
     │     └── /admin/customers/:id   Kartu piutang: batalkan pelunasan, kembalikan kelebihan
