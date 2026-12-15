@@ -170,13 +170,21 @@ defmodule Zahlungs.Organizations do
   active transfer account (`Zahlungs.TransferAccounts`).
   """
   def payment_methods(organization_id) do
-    organization = Repo.get!(Organization, organization_id)
-
-    methods = for {method, _label} <- @payment_methods, takes?(organization, method), do: method
+    methods = chosen_payment_methods(organization_id)
 
     if "transfer" in methods and not Zahlungs.TransferAccounts.any_active?(organization_id),
       do: methods -- ["transfer"],
       else: methods
+  end
+
+  @doc """
+  The methods the admin has ticked, cash first, whether or not they can be
+  used yet (Transfer without an active account): what the settings page shows.
+  """
+  def chosen_payment_methods(organization_id) do
+    organization = Repo.get!(Organization, organization_id)
+
+    for {method, _label} <- @payment_methods, takes?(organization, method), do: method
   end
 
   defp takes?(_organization, "cash"), do: true
