@@ -683,6 +683,70 @@ defmodule ZahlungsWeb.CashierLiveTest do
                "card"
     end
 
+    test "one transfer account is picked by itself and shown in the popup", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      review =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "transfer"})
+        |> event("review_checkout")
+
+      assert review.assigns.confirming_sale
+      popup = html(review)
+      assert popup =~ "1234567890"
+      assert popup =~ "Toko Contoh"
+      assert popup =~ ~s(data-copy="1234567890")
+
+      sale = event(review, "confirm_checkout").assigns.last_sale
+      assert sale.transfer_account_id == account.id
+      assert sale.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
+    end
+
+    test "with two transfer accounts the cashier must pick one", ctx do
+      transfer_account_fixture()
+      other = transfer_account_fixture(%{bank_name: "Bank Lain", account_number: "9876543210"})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "transfer"})
+
+      refute socket.assigns.can_checkout
+      assert html(socket) =~ "Bank Lain"
+      assert html(socket) =~ "Bank Contoh"
+
+      socket = event(socket, "set_transfer_account", %{"id" => other.id})
+      assert socket.assigns.can_checkout
+
+      sale = socket |> checkout() |> then(& &1.assigns.last_sale)
+      assert sale.transfer_account_id == other.id
+    end
+
+    test "a transfer account turned off meanwhile: refused, the cart stays", ctx do
+      account = transfer_account_fixture()
+      transfer_account_fixture(%{bank_name: "Bank Lain", account_number: "9876543210"})
+
+      review =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "transfer"})
+        |> event("set_transfer_account", %{"id" => "#{account.id}"})
+        |> event("review_checkout")
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
+      socket = event(review, "confirm_checkout")
+
+      assert flash(socket, :error) == "Rekening tujuan ini tidak aktif. Pilih yang lain."
+      assert is_nil(socket.assigns.last_sale)
+      assert [%{quantity: 1}] = socket.assigns.cart
+      assert Enum.map(socket.assigns.transfer_accounts, & &1.bank_name) == ["Bank Lain"]
+    end
+
     test "turned off while the cashier was using it: refused, the cart stays", ctx do
       socket =
         CashierLive
@@ -1367,6 +1431,37 @@ defmodule ZahlungsWeb.CashierLiveTest do
         event(socket, "receive_payment", %{"amount" => "99999", "payment_method" => "cash"})
 
       assert flash(socket, :error) == "Melebihi sisa utang."
+    end
+
+    test "a repayment by transfer records its account", ctx do
+      {:ok, _} =
+        Sales.create_sale(ctx.user, [%{product_id: ctx.product.id, quantity: 1}], %{
+          payment_method: "credit",
+          customer_id: ctx.customer.id,
+          due_date: Date.add(Zahlungs.LocalTime.today(default_store()), 30)
+        })
+
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("toggle_receivable")
+        |> event("receivable_search", %{"q" => ctx.customer.name})
+        |> event("receivable_pick", %{"id" => ctx.customer.id})
+
+      assert html(socket) =~ ~s(name="transfer_account_id")
+
+      socket =
+        event(socket, "receive_payment", %{
+          "amount" => "10000",
+          "payment_method" => "transfer",
+          "transfer_account_id" => "#{account.id}",
+          "note" => ""
+        })
+
+      assert flash(socket, :info) == "Pelunasan Rp 10.000 diterima."
+      assert socket.assigns.last_payment.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
     end
 
     test "a repayment refused for a method turned off also takes it off the cart", ctx do
