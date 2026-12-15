@@ -46,8 +46,8 @@ pelanggan, varian dan catatan per item (tahap 2 kedai kopi), layar barista
 ### Meja
 
 - `stores.table_count` (bilangan bulat, bawaan 0, 0-200): jumlah meja kedai
-  itu. Diatur admin di `/admin/stores` (form ubah cabang), hanya tampil dan
-  hanya bisa diisi lebih dari 0 untuk cabang yang jenis efektifnya kedai kopi.
+  itu. Diatur admin di halaman meja cabang (link "Meja" di `/admin/stores`
+  untuk cabang yang jenis efektifnya kedai kopi; cabang lain tidak bisa).
 - Tabel `dining_tables` (per cabang, tanpa `organization_id`, seperti tabel
   per-cabang lain): `store_id`, `number` (1..N), `token`, `active`, timestamps.
   Unik `[store_id, number]` dan unik `token`.
@@ -66,7 +66,9 @@ pelanggan, varian dan catatan per item (tahap 2 kedai kopi), layar barista
 
 ### Halaman pesan pelanggan (publik, tanpa login)
 
-- Rute `/m/:token`, `live_session` publik tersendiri, layout ringkas untuk HP.
+- Rute `/m/:token`: halaman biasa (controller, GET + POST formulir), bukan
+  LiveView, supaya alamat pemanggil terbaca untuk pembatas laju; layout
+  ringkas untuk HP.
   Token → meja aktif → cabang aktif bertipe kedai kopi; selain itu halaman
   "QR ini tidak berlaku". Organisasi diturunkan dari cabang lewat
   `Scope.for_store/1`; tidak ada id cabang atau meja dari pelanggan.
