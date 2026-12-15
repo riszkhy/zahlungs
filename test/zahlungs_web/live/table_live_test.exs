@@ -14,7 +14,7 @@ defmodule ZahlungsWeb.TableLiveTest do
     admin
   end
 
-  defp svgs(html), do: length(Regex.scan(~r/<svg/, html))
+  defp svgs(html), do: length(Regex.scan(~r/aria-label="QR pesan Meja/, html))
 
   test "admins only, for both the page and the print page", %{conn: conn} do
     store = coffee_store_fixture()
@@ -32,14 +32,45 @@ defmodule ZahlungsWeb.TableLiveTest do
       |> mount_live(admin_fixture(), params: %{"id" => "#{store.id}"})
       |> event("save_count", %{"count" => "4"})
 
-    assert flash(socket, :info) == "Jumlah meja disimpan."
+    assert flash(socket, :info) == "4 meja aktif."
     html = html(socket)
     for n <- 1..4, do: assert(html =~ "Meja #{n}")
     assert svgs(html) == 4
+    assert html =~ ~s(aria-label="QR pesan Meja 4")
 
     socket = event(socket, "save_count", %{"count" => "500"})
-    assert flash(socket, :error) == "Jumlah meja 0-200."
+    assert socket.assigns.count_error == "Jumlah meja harus 0 sampai 200."
+    assert html(socket) =~ "Jumlah meja harus 0 sampai 200."
     assert length(Tables.list(store)) == 4
+  end
+
+  test "lowering the count asks first, naming the tables that stop working" do
+    store = coffee_store_fixture()
+    admin = admin_fixture()
+    {:ok, _} = Tables.set_count(admin, store, 12)
+
+    socket =
+      TableLive.Index
+      |> mount_live(admin, params: %{"id" => "#{store.id}"})
+      |> event("save_count", %{"count" => "8"})
+
+    assert html(socket) =~ "Meja 9–12 akan dinonaktifkan"
+    assert length(Tables.list(store)) == 12
+
+    assert socket |> event("cancel_lower") |> Map.get(:assigns) |> Map.get(:lowering) == nil
+
+    socket = event(socket, "confirm_lower")
+    assert flash(socket, :info) == "8 meja aktif."
+    assert length(Tables.list(store)) == 8
+  end
+
+  test "with no tables yet the page says how to start" do
+    html =
+      TableLive.Index
+      |> mount_live(admin_fixture(), params: %{"id" => "#{coffee_store_fixture().id}"})
+      |> html()
+
+    assert html =~ "Belum ada meja."
   end
 
   test "Ganti QR gives that table a new token" do
@@ -51,9 +82,13 @@ defmodule ZahlungsWeb.TableLiveTest do
     socket =
       TableLive.Index
       |> mount_live(admin, params: %{"id" => "#{store.id}"})
-      |> event("regenerate", %{"id" => one.id})
+      |> event("ask_regenerate", %{"id" => one.id})
 
-    assert flash(socket, :info) == "QR meja 1 diganti."
+    assert html(socket) =~ "Ganti QR meja 1?"
+    assert hd(Tables.list(store)).token == one.token
+
+    socket = event(socket, "confirm_regenerate")
+    assert flash(socket, :info) == "QR meja 1 diganti. Cetak dan tempel QR yang baru."
     assert hd(Tables.list(store)).token != one.token
   end
 
@@ -65,7 +100,7 @@ defmodule ZahlungsWeb.TableLiveTest do
       |> mount_live(admin_fixture(), params: %{"id" => "#{store.id}"})
       |> html()
 
-    assert html =~ "Hanya untuk cabang kedai kopi."
+    assert html =~ "Halaman meja hanya untuk cabang Kedai kopi."
     refute html =~ ~s(phx-submit="save_count")
   end
 
@@ -92,5 +127,27 @@ defmodule ZahlungsWeb.TableLiveTest do
     assert html =~ "Kedai Contoh"
     assert html =~ "Meja 3"
     assert svgs(html) == 3
+    assert html =~ "@page"
+
+    one =
+      conn
+      |> log_in_user(admin)
+      |> get("/admin/stores/#{store.id}/tables/print?meja=2")
+      |> html_response(200)
+
+    assert svgs(one) == 1
+    assert one =~ "Meja 2"
+  end
+
+  test "the print page of a store without tables says so", %{conn: conn} do
+    store = coffee_store_fixture()
+
+    html =
+      conn
+      |> log_in_user(admin_fixture())
+      |> get("/admin/stores/#{store.id}/tables/print")
+      |> html_response(200)
+
+    assert html =~ "Belum ada meja untuk dicetak."
   end
 end

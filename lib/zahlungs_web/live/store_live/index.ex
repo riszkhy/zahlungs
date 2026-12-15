@@ -166,8 +166,11 @@ defmodule ZahlungsWeb.StoreLive.Index do
         <.link patch={~p"/admin/stores/#{store}/edit"}>Ubah</.link>
       </:action>
       <:action :let={store}>
-        <.link :if={(store.business_type || @org_type) == "coffee"} navigate={~p"/admin/stores/#{store}/tables"}>
-          Meja
+        <.link
+          :if={(store.business_type || @org_type) == "coffee"}
+          navigate={~p"/admin/stores/#{store}/tables"}
+        >
+          Meja ({store.table_count})
         </.link>
       </:action>
       <:action :let={store}>
