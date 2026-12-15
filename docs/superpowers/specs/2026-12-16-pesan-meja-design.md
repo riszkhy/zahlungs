@@ -124,9 +124,7 @@ pelanggan, varian dan catatan per item (tahap 2 kedai kopi), layar barista
 Tata letak halaman pelanggan dan sheet kasir (ikuti MD3), nama modul dan
 fungsi selain yang disebut, susunan halaman cetak.
 
-## Pertanyaan terbuka
+## Gambar QR
 
-- **Membuat gambar QR.** Belum ada library QR di proyek. Pilihan: (a) tambah
-  dependensi `eqrcode` (Elixir murni, MIT, tanpa kode native), atau (b) tulis
-  pembuat QR sendiri (ratusan baris, rawan salah), atau (c) halaman meja hanya
-  menampilkan link, QR dibuat pemilik di luar aplikasi.
+Dibuat di server dengan dependensi baru `eqrcode` (Elixir murni, MIT, tanpa
+kode native; disetujui pemilik produk 2026-12-16), sebagai SVG.
