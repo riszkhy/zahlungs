@@ -29,7 +29,9 @@ defmodule ZahlungsWeb.PageControllerTest do
     test "promises only the payment methods the cashier can pick", %{conn: conn} do
       text = conn |> get("/") |> html_response(200) |> String.replace(~r/\s+/, " ")
 
-      assert text =~ "Pembayaran tunai dan piutang (kasbon) dicatat per transaksi."
+      assert text =~
+               "Pembayaran tunai, piutang (kasbon), QRIS, kartu, dan transfer dicatat per transaksi; selain tunai, pemilik mengaktifkannya di menu admin."
+
       refute text =~ "Pembayaran tunai, QRIS, kartu, dan transfer"
       assert text =~ "QRIS, kartu, dan transfer bisa dicatat setelah diaktifkan"
       refute text =~ "belum bisa dipilih di kasir"

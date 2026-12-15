@@ -24,6 +24,7 @@ defmodule ZahlungsWeb.HomeLive do
      |> assign(:greeting, greeting(LocalTime.now(scope.store).hour))
      |> assign(:store_label, (scope.store && scope.store.name) || "Semua toko")
      |> assign(:admin?, socket.assigns.current_user.role == "admin")
+     |> assign(:only_cash?, only_cash?(socket.assigns.current_user))
      |> assign(:active_products, Catalog.count_products(scope, active: true))
      |> assign(:low_stock_products, low_stock_products)
      |> assign(:low_stock, length(low_stock_products))
@@ -99,6 +100,12 @@ defmodule ZahlungsWeb.HomeLive do
       "#{local.day} #{Enum.at(@months, local.month - 1)} #{time}"
     end
   end
+
+  # An organization that has turned on nothing but cash (a new one's default).
+  defp only_cash?(%{organization_id: nil}), do: false
+
+  defp only_cash?(%{organization_id: org_id}),
+    do: Zahlungs.Organizations.payment_methods(org_id) == ["cash"]
 
   @impl true
   def render(assigns) do
@@ -195,6 +202,15 @@ defmodule ZahlungsWeb.HomeLive do
       </ul>
       <.link navigate={~p"/products"} class="mt-3 inline-block text-sm text-blue-600 hover:underline">
         Kelola produk →
+      </.link>
+    </div>
+
+    <div :if={@admin? and @only_cash?} id="payment-methods-hint" class="mt-8 rounded-lg border border-blue-200 bg-blue-50 p-4">
+      <p class="text-sm text-gray-700">
+        Baru menerima tunai. QRIS, kartu, transfer, dan piutang (kasbon) bisa diaktifkan.
+      </p>
+      <.link navigate={~p"/admin/payment-methods"} class="mt-2 inline-block text-sm text-blue-600 hover:underline">
+        Atur metode pembayaran →
       </.link>
     </div>
 
