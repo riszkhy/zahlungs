@@ -114,6 +114,7 @@ defmodule ZahlungsWeb.Router do
 
     post "/stores/select", StoreSelectionController, :update
     get "/admin/services/export.xlsx", ServiceProductExportController, :show
+    get "/admin/stores/:id/tables/print", TablePrintController, :show
 
     live_session :require_admin_user,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_admin}] do
@@ -131,6 +132,7 @@ defmodule ZahlungsWeb.Router do
       live "/admin/stores", StoreLive.Index, :index
       live "/admin/stores/register", StoreLive.Register, :new
       live "/admin/stores/:id/edit", StoreLive.Index, :edit
+      live "/admin/stores/:id/tables", TableLive.Index, :index
       live "/admin/logins", LoginLive.Index, :index
 
       live "/admin/suppliers", SupplierLive.Index, :index
@@ -165,6 +167,14 @@ defmodule ZahlungsWeb.Router do
       live "/reports/commissions", ReportLive.Commissions, :index
       live "/reports/receivables", ReportLive.Receivables, :index
     end
+  end
+
+  # A table's order page, opened from its QR code: no login.
+  scope "/m", ZahlungsWeb do
+    pipe_through [:browser]
+
+    get "/:token", TableOrderController, :show
+    post "/:token", TableOrderController, :create
   end
 
   scope "/", ZahlungsWeb do

@@ -25,6 +25,8 @@ defmodule Zahlungs.Application do
       {Phoenix.PubSub, name: Zahlungs.PubSub},
       # Counts failed logins to slow down password guessing
       ZahlungsWeb.LoginThrottle,
+      # Counts table orders per address to slow down spam
+      ZahlungsWeb.OrderThrottle,
       # Sends PPOB services to their provider in the background
       {Task.Supervisor, name: Zahlungs.Services.TaskSupervisor},
       # Keeps vendors' catalogs in memory for a while

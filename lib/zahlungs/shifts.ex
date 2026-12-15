@@ -63,6 +63,10 @@ defmodule Zahlungs.Shifts do
   """
   def close_shift(%Shift{} = shift, counted_cash, note \\ nil) do
     Repo.transaction(fn ->
+      # First, before any plain read: closings of one store take turns, so the
+      # last one sees the others closed and cancels the table orders.
+      lock_store(shift.store_id)
+
       with_open_shift(shift, fn ->
         refuse_while_services_processing(shift)
         expected = expected_cash(shift)
@@ -79,9 +83,20 @@ defmodule Zahlungs.Shifts do
         })
         |> Repo.update()
         |> unwrap_or_rollback()
+        |> free_table_orders()
       end)
     end)
+    |> tap(&announce_table_orders/1)
   end
+
+  # Table orders follow the till: see Zahlungs.TableOrders.after_shift_closed/1.
+  defp free_table_orders(closed) do
+    Zahlungs.TableOrders.after_shift_closed(closed)
+    closed
+  end
+
+  defp announce_table_orders({:ok, closed}), do: Zahlungs.TableOrders.changed(closed.store_id)
+  defp announce_table_orders(_result), do: :ok
 
   @doc """
   Records a cash movement (drawer in/out) against an open shift. The shift and
@@ -137,6 +152,13 @@ defmodule Zahlungs.Shifts do
       %Shift{status: "open"} -> fun.()
       _ -> Repo.rollback(:not_open)
     end
+  end
+
+  defp lock_store(store_id) do
+    Repo.one!(
+      from(s in Zahlungs.Stores.Store, where: s.id == ^store_id, lock: "FOR UPDATE"),
+      skip_org_id: true
+    )
   end
 
   defp unwrap_or_rollback({:ok, value}), do: value

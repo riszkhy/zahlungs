@@ -18,6 +18,7 @@ defmodule Zahlungs.Sales do
   alias Zahlungs.Scope
   alias Zahlungs.Shifts
   alias Zahlungs.Stores
+  alias Zahlungs.TableOrders
 
   @doc """
   Records a sale from a cart.
@@ -168,10 +169,19 @@ defmodule Zahlungs.Sales do
   # today), so it is worked out inside the transaction. A credit customer is
   # locked first of all, before any plain read: see
   # Customers.lock_for_credit/2.
+  # A table order's table and name, copied onto its sale.
+  defp table_fields(nil), do: %{}
+
+  defp table_fields(order),
+    do: %{table_number: order.table_number, order_name: order.customer_name}
+
   defp do_create_sale(user, items, payment) do
     Multi.new()
     |> Multi.run(:customer, fn _repo, _changes -> lock_credit_customer(payment) end)
     |> Multi.run(:shift, fn _repo, _changes -> Shifts.lock_current_shift(user) end)
+    |> Multi.run(:table_order, fn _repo, _changes ->
+      TableOrders.lock_for_sale(user, payment[:table_order_id] || payment["table_order_id"])
+    end)
     |> Multi.run(:transfer, fn _repo, _changes ->
       TransferAccounts.lock_for(
         payment[:payment_method] || payment["payment_method"],
@@ -189,7 +199,13 @@ defmodule Zahlungs.Sales do
     |> Multi.run(:credit_limit, fn _repo, %{customer: customer, totals: totals} ->
       check_credit_limit(customer, totals)
     end)
-    |> Multi.insert(:sale, fn %{shift: shift, store: store, totals: totals, transfer: transfer} ->
+    |> Multi.insert(:sale, fn %{
+                                shift: shift,
+                                store: store,
+                                totals: totals,
+                                transfer: transfer,
+                                table_order: table_order
+                              } ->
       %Sale{}
       |> Sale.changeset(
         Map.merge(totals, %{
@@ -201,11 +217,16 @@ defmodule Zahlungs.Sales do
         })
       )
       |> Ecto.Changeset.change(transfer)
+      |> Ecto.Changeset.change(table_fields(table_order))
     end)
     |> insert_items_and_decrement_stock(items)
+    |> Multi.run(:table_order_paid, fn _repo, %{table_order: order, sale: sale} ->
+      TableOrders.mark_paid(order, sale)
+    end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{sale: sale}} ->
+      {:ok, %{sale: sale, table_order: order}} ->
+        if order, do: TableOrders.changed(order.store_id)
         {:ok, Repo.preload(sale, [:user, :store, :customer, items: :product])}
 
       {:error, _step, reason, _changes} ->

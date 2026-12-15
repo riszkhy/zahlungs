@@ -16,6 +16,7 @@ defmodule ZahlungsWeb.CashierLive do
     Shifts
   }
 
+  alias Zahlungs.TableOrders
   alias ZahlungsWeb.AmountInput
 
   @impl true
@@ -55,6 +56,9 @@ defmodule ZahlungsWeb.CashierLive do
      |> load_movements()
      |> load_held_count()
      |> subscribe_held()
+     |> assign(table_orders: [], table_orders_open: false, table_order: nil)
+     |> load_table_orders()
+     |> subscribe_table_orders()
      |> reset_cart()}
   end
 
@@ -110,12 +114,78 @@ defmodule ZahlungsWeb.CashierLive do
     {:noreply, if(socket.assigns.held_open, do: load_held(socket), else: socket)}
   end
 
+  # Orders customers send from their table's QR (coffee stores): a beep when a
+  # new one arrives.
+  def handle_info({:table_orders_changed, _store_id}, socket) do
+    waiting = new_table_orders(socket.assigns.table_orders)
+    socket = load_table_orders(socket)
+
+    {:noreply,
+     if(new_table_orders(socket.assigns.table_orders) > waiting,
+       do: push_event(socket, "beep", %{type: "ok"}),
+       else: socket
+     )}
+  end
+
   defp subscribe_held(%{assigns: %{shift: %Shifts.Shift{store_id: store_id}}} = socket) do
     if connected?(socket), do: HeldCarts.subscribe(store_id)
     socket
   end
 
   defp subscribe_held(socket), do: socket
+
+  defp subscribe_table_orders(
+         %{assigns: %{shift: %Shifts.Shift{store_id: store_id}, business_type: "coffee"}} = socket
+       ) do
+    if connected?(socket), do: TableOrders.subscribe(store_id)
+    socket
+  end
+
+  defp subscribe_table_orders(socket), do: socket
+
+  defp load_table_orders(%{assigns: %{shift: %Shifts.Shift{}, business_type: "coffee"}} = socket),
+    do: assign(socket, :table_orders, TableOrders.list_open(socket.assigns.current_user))
+
+  defp load_table_orders(socket), do: assign(socket, :table_orders, [])
+
+  defp new_table_orders(orders), do: Enum.count(orders, &(&1.status == "new"))
+
+  # The order in the cart goes back to the queue (Kembalikan, an emptied cart).
+  defp release_table_order(%{assigns: %{table_order: %{id: id}}} = socket) do
+    TableOrders.release(socket.assigns.current_user, id)
+    socket |> assign(:table_order, nil) |> load_table_orders()
+  end
+
+  defp release_table_order(socket), do: socket
+
+  defp release_if_empty(%{assigns: %{cart: []}} = socket), do: release_table_order(socket)
+  defp release_if_empty(socket), do: socket
+
+  # What the sale is told about the money, the account and the table order.
+  defp checkout_payment(assigns) do
+    payment = %{
+      amount_paid: assigns.amount_paid,
+      discount: assigns.discount,
+      tax: assigns.tax,
+      payment_method: assigns.payment_method,
+      transfer_account_id: assigns.transfer_account_id,
+      transfer_expected: shown_label(transfer_account(assigns)),
+      expected_total: assigns.total,
+      table_order_id: table_order_id(assigns.table_order)
+    }
+
+    if assigns.payment_method == "credit",
+      do:
+        Map.merge(payment, %{
+          amount_paid: assigns.down_payment,
+          customer_id: assigns.credit_customer && assigns.credit_customer.id,
+          due_date: assigns.due_date
+        }),
+      else: payment
+  end
+
+  defp table_order_id(nil), do: nil
+  defp table_order_id(order), do: order.id
 
   # Sales are recorded in the store of the open shift, so that is the store
   # whose stock and clock this screen shows — for an admin it can differ from
@@ -185,7 +255,24 @@ defmodule ZahlungsWeb.CashierLive do
     |> load_movements()
     |> load_products()
     |> load_held_count()
+    |> drop_stale_table_order()
   end
+
+  # A table order belongs to the shift that took it: once that shift is gone
+  # (closed here or elsewhere) the order was freed or cancelled, so the cart
+  # holding it is emptied.
+  defp drop_stale_table_order(%{assigns: %{table_order: %{taken_shift_id: shift_id}}} = socket) do
+    socket =
+      case socket.assigns.shift do
+        %Shifts.Shift{id: ^shift_id} -> socket
+        _ -> socket |> reset_cart() |> push_event("reset_amount_paid", %{})
+      end
+
+    socket |> assign(:table_orders_open, false) |> load_table_orders()
+  end
+
+  defp drop_stale_table_order(socket),
+    do: socket |> assign(:table_orders_open, false) |> load_table_orders()
 
   @tile_limit 24
 
@@ -256,6 +343,8 @@ defmodule ZahlungsWeb.CashierLive do
          |> load_products()
          |> load_held_count()
          |> subscribe_held()
+         |> load_table_orders()
+         |> subscribe_table_orders()
          |> put_flash(:info, "Shift opened.")}
 
       {:error, :already_open} ->
@@ -296,6 +385,7 @@ defmodule ZahlungsWeb.CashierLive do
          socket
          |> assign(closing: false, movements: [])
          |> assign_shift(nil)
+         |> drop_stale_table_order()
          |> put_flash(:info, "Shift closed. Variance: #{format_price(closed.variance)}.")}
 
       {:error, :not_open} ->
@@ -483,11 +573,59 @@ defmodule ZahlungsWeb.CashierLive do
         true -> update_qty(socket, id, item.quantity - 1)
       end
 
-    {:noreply, assign_totals(socket)}
+    {:noreply, socket |> release_if_empty() |> assign_totals()}
   end
 
   def handle_event("remove", %{"id" => id}, socket) do
-    {:noreply, socket |> remove_item(to_int(id)) |> assign_totals()}
+    {:noreply, socket |> remove_item(to_int(id)) |> release_if_empty() |> assign_totals()}
+  end
+
+  def handle_event("toggle_table_orders", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:table_orders_open, not socket.assigns.table_orders_open)
+     |> load_table_orders()}
+  end
+
+  # Ambil: the order's items into an empty cart, at today's prices.
+  def handle_event("take_table_order", _params, %{assigns: %{cart: [_ | _]}} = socket),
+    do: {:noreply, put_flash(socket, :error, "Kosongkan atau tunda keranjang dulu.")}
+
+  def handle_event("take_table_order", %{"id" => id}, socket) do
+    case TableOrders.take(socket.assigns.current_user, id) do
+      {:ok, order} ->
+        {:noreply, socket |> fill_table_order(order) |> load_table_orders()}
+
+      {:error, :no_open_shift} ->
+        {:noreply, socket |> refresh_shift() |> put_flash(:error, error_message(:no_open_shift))}
+
+      {:error, :not_available} ->
+        {:noreply,
+         socket
+         |> load_table_orders()
+         |> put_flash(:error, "Pesanan ini sudah diambil kasir lain.")}
+    end
+  end
+
+  def handle_event("release_table_order", _params, socket) do
+    {:noreply,
+     socket
+     |> release_table_order()
+     |> reset_cart()
+     |> push_event("reset_amount_paid", %{})}
+  end
+
+  def handle_event("reject_table_order", %{"id" => id}, socket) do
+    case TableOrders.reject(socket.assigns.current_user, id) do
+      :ok ->
+        {:noreply, load_table_orders(socket)}
+
+      {:error, :not_available} ->
+        {:noreply,
+         socket
+         |> load_table_orders()
+         |> put_flash(:error, "Pesanan ini sudah diambil kasir lain.")}
+    end
   end
 
   def handle_event("set_amount_paid", %{"value" => value}, socket) do
@@ -659,27 +797,7 @@ defmodule ZahlungsWeb.CashierLive do
     socket = assign(socket, :confirming_sale, false)
     cart = Enum.map(socket.assigns.cart, &%{product_id: &1.product_id, quantity: &1.quantity})
 
-    payment = %{
-      amount_paid: socket.assigns.amount_paid,
-      discount: socket.assigns.discount,
-      tax: socket.assigns.tax,
-      payment_method: socket.assigns.payment_method,
-      transfer_account_id: socket.assigns.transfer_account_id,
-      transfer_expected: shown_label(transfer_account(socket.assigns)),
-      expected_total: socket.assigns.total
-    }
-
-    payment =
-      if socket.assigns.payment_method == "credit",
-        do:
-          Map.merge(payment, %{
-            amount_paid: socket.assigns.down_payment,
-            customer_id: socket.assigns.credit_customer && socket.assigns.credit_customer.id,
-            due_date: socket.assigns.due_date
-          }),
-        else: payment
-
-    case Sales.create_sale(socket.assigns.current_user, cart, payment) do
+    case Sales.create_sale(socket.assigns.current_user, cart, checkout_payment(socket.assigns)) do
       {:ok, sale} ->
         {:noreply,
          socket
@@ -692,6 +810,15 @@ defmodule ZahlungsWeb.CashierLive do
       # The shift was closed elsewhere (e.g. another tab): show the real state.
       {:error, :no_open_shift} ->
         {:noreply, socket |> refresh_shift() |> put_flash(:error, error_message(:no_open_shift))}
+
+      # The table order is no longer this cashier's (paid or taken elsewhere).
+      {:error, :table_order_unavailable} ->
+        {:noreply,
+         socket
+         |> reset_cart()
+         |> push_event("reset_amount_paid", %{})
+         |> load_table_orders()
+         |> put_flash(:error, "Pesanan meja ini sudah diproses di kasir lain.")}
 
       # An admin turned the method or the account off meanwhile: the choices
       # are read again, the cart stays.
@@ -726,6 +853,9 @@ defmodule ZahlungsWeb.CashierLive do
   # Tunda: put the cart aside in the shift's store, empty the screen.
   def handle_event("hold", _params, %{assigns: %{cart: []}} = socket), do: {:noreply, socket}
 
+  def handle_event("hold", _params, %{assigns: %{table_order: %{}}} = socket),
+    do: {:noreply, put_flash(socket, :error, "Kembalikan pesanan meja ke antrean dulu.")}
+
   def handle_event("hold", params, socket) do
     case hold_cart(socket, params["note"]) do
       {:ok, _held} ->
@@ -750,6 +880,9 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   # Lanjutkan: a cart on the screen is held first, so nothing is lost.
+  def handle_event("resume_held", _params, %{assigns: %{table_order: %{}}} = socket),
+    do: {:noreply, put_flash(socket, :error, "Kembalikan pesanan meja ke antrean dulu.")}
+
   def handle_event("resume_held", %{"id" => id}, socket) do
     case HeldCarts.resume(socket.assigns.current_user, id, screen_cart(socket)) do
       {:ok, resumed} ->
@@ -792,7 +925,11 @@ defmodule ZahlungsWeb.CashierLive do
 
   def handle_event("new_sale", _params, socket) do
     {:noreply,
-     socket |> assign(:last_sale, nil) |> reset_cart() |> push_event("reset_amount_paid", %{})}
+     socket
+     |> release_table_order()
+     |> assign(:last_sale, nil)
+     |> reset_cart()
+     |> push_event("reset_amount_paid", %{})}
   end
 
   ## Cart helpers
@@ -829,6 +966,40 @@ defmodule ZahlungsWeb.CashierLive do
   defp screen_cart(socket) do
     items = Enum.map(socket.assigns.cart, &%{product_id: &1.product_id, quantity: &1.quantity})
     {items, %{discount: to_dec(socket.assigns.discount), tax: to_dec(socket.assigns.tax)}}
+  end
+
+  # A taken table order into the (empty) cart, at today's prices; items no
+  # longer sold are left out. Nothing left: the order goes back to the queue.
+  defp fill_table_order(socket, order) do
+    ids = Enum.map(order.items, & &1.product_id)
+
+    products =
+      socket.assigns.sale_scope
+      |> Catalog.list_products(ids: ids, active: true, kind: "menu")
+      |> Map.new(&{&1.id, &1})
+
+    cart =
+      for item <- order.items,
+          product = products[item.product_id],
+          do: cart_item(product, item.quantity)
+
+    socket =
+      socket
+      |> assign(cart: cart, table_order: order, table_orders_open: false, cart_open: true)
+      |> assign_totals()
+
+    cond do
+      cart == [] ->
+        socket
+        |> release_table_order()
+        |> put_flash(:error, "Menu pesanan ini sudah tidak dijual.")
+
+      length(cart) < length(order.items) ->
+        put_flash(socket, :info, "Sebagian item sudah tidak dijual.")
+
+      true ->
+        socket
+    end
   end
 
   # A cart that comes back empty brings no discount or tax to the next customer.
@@ -895,6 +1066,7 @@ defmodule ZahlungsWeb.CashierLive do
   defp reset_cart(socket) do
     socket
     |> assign(
+      table_order: nil,
       cart: [],
       discount: "",
       tax: "",
@@ -1316,7 +1488,50 @@ defmodule ZahlungsWeb.CashierLive do
               <:icon :if={not @held_open}><.md_icon name="history" class="-ml-1 h-[18px] w-[18px]" /></:icon>
               Ditunda ({@held_count})
             </.md_chip>
+            <%!-- Orders sent from the tables' QR codes (coffee stores). --%>
+            <.md_chip
+              :if={@business_type == "coffee" and @shift}
+              phx-click="toggle_table_orders"
+              selected={@table_orders_open}
+            >
+              Pesanan meja ({Enum.count(@table_orders, &(&1.status == "new"))})
+            </.md_chip>
           </div>
+
+          <.md_card
+            :if={@table_orders_open and @shift}
+            id="table-orders"
+            variant="outlined"
+            class="mt-2 divide-y divide-outline-variant p-0"
+          >
+            <p :if={@table_orders == []} class="p-3 text-body-md text-on-surface-variant">
+              Belum ada pesanan dari meja.
+            </p>
+            <div :for={order <- @table_orders} id={"table-order-#{order.id}"} class="flex items-start justify-between gap-2 p-3 text-body-md">
+              <div class="min-w-0">
+                <p class="truncate text-title-sm">Meja {order.table_number} · {order.customer_name}</p>
+                <p class="text-body-sm text-on-surface-variant">
+                  {length(order.items)} item · {held_age(order.inserted_at)}
+                </p>
+                <p :for={item <- order.items} class="text-body-sm">{item.quantity}× {item.name}</p>
+              </div>
+              <div class="flex shrink-0 gap-2">
+                <.md_button variant="tonal" type="button" phx-click={JS.push("take_table_order", value: %{id: order.id})}>
+                  Ambil
+                </.md_button>
+                <.md_button
+                  :if={order.status == "new"}
+                  variant="text"
+                  type="button"
+                  phx-click={JS.push("reject_table_order", value: %{id: order.id})}
+                  data-confirm="Tolak pesanan ini?"
+                  class="!text-error"
+                >
+                  Tolak
+                </.md_button>
+              </div>
+            </div>
+          </.md_card>
 
           <.md_card :if={@receivable_open} id="receivable-panel" variant="outlined" class="mt-2 p-3 text-body-md">
             <form phx-change="receivable_search" phx-submit="receivable_search">
@@ -1518,6 +1733,13 @@ defmodule ZahlungsWeb.CashierLive do
               <h3 class="text-title-md">Cart</h3>
               <.md_button variant="text" type="button" phx-click="toggle_cart" class="lg:hidden md:landscape:hidden">
                 Tutup
+              </.md_button>
+            </div>
+
+            <div :if={@table_order} class="mt-2 flex items-center justify-between gap-2 rounded-md3-md bg-secondary-container p-2 text-on-secondary-container">
+              <p class="text-title-sm">Meja {@table_order.table_number} · {@table_order.customer_name}</p>
+              <.md_button variant="text" type="button" phx-click="release_table_order">
+                Kembalikan ke antrean
               </.md_button>
             </div>
 

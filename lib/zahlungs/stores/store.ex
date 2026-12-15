@@ -16,6 +16,8 @@ defmodule Zahlungs.Stores.Store do
     field :active, :boolean, default: true
     # nil = follow the organization; see Stores.business_type/1.
     field :business_type, :string
+    # Set only by Zahlungs.Tables.set_count/3, never cast.
+    field :table_count, :integer, default: 0
 
     belongs_to :organization, Zahlungs.Organizations.Organization
     # The deposit account the store sells PPOB services from (see Zahlungs.Deposits).

@@ -10,6 +10,9 @@ defmodule Zahlungs.Sales.Sale do
     field :payment_method, :string, default: "cash"
     # Set by the context for a transfer only, never from params.
     field :transfer_to, :string
+    # From a table order (Zahlungs.TableOrders), never cast.
+    field :table_number, :integer
+    field :order_name, :string
     belongs_to :transfer_account, Zahlungs.TransferAccounts.Account
     field :subtotal, :decimal, default: Decimal.new(0)
     field :discount, :decimal, default: Decimal.new(0)

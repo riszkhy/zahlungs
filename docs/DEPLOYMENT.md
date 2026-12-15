@@ -16,7 +16,7 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | `UTC_OFFSET_HOURS`     |       | `7` (WIB; `8` WITA, `9` WIT)              | Zona waktu toko: menentukan awal "hari ini" di laporan dan jam yang ditampilkan |
 | `MAIL_FROM`            |       | `kasir@tokosaya.id`                       | Alamat pengirim email akun (hanya berguna bila mailer sudah dikonfigurasi) |
 | `FORCE_SSL`            |       | `true` / `1` (default off)                | Redirect HTTP→HTTPS + HSTS; **hanya** jika di belakang reverse proxy TLS (trust `x-forwarded-proto`) |
-| `TRUSTED_PROXIES`      |       | `127.0.0.1` (dipisah koma)                | Alamat reverse proxy yang `X-Forwarded-For`-nya dipercaya; wajib bila callback PPOB (SBI) lewat proxy |
+| `TRUSTED_PROXIES`      |       | `127.0.0.1` (dipisah koma)                | Alamat reverse proxy yang `X-Forwarded-For`-nya dipercaya; wajib bila callback PPOB (SBI) lewat proxy, dan bila aplikasi di belakang proxy (tanpanya batas pesanan meja dihitung per proxy) |
 | `DATABASE_SSL`         |       | `true` / `1` (default off)                | TLS ke database (managed MariaDB)                       |
 | `HTTPS_PORT`           |       | `4001`                                    | Aktifkan listener HTTPS di app sendiri (LAN tanpa proxy) — perlu cert + key |
 | `SSL_CERT_PATH`        |       | `/app/priv/cert/selfsigned.pem`           | Path absolut sertifikat (wajib bila `HTTPS_PORT` diset) |

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>QR meja {@store.name}</title>
+    <style>
+      @page { size: A4; margin: 10mm; }
+      body { font-family: system-ui, sans-serif; margin: 16px; color: #111; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8mm; }
+      .card { border: 1px dashed #999; padding: 6mm 4mm; text-align: center; break-inside: avoid; }
+      .card svg { width: 45mm; height: 45mm; }
+      .store { font-size: 12px; margin: 0; }
+      .table { font-size: 24px; font-weight: bold; margin: 2px 0 6px; }
+      .hint { font-size: 11px; color: #555; margin: 6px 0 0; }
+      .bar { display: flex; gap: 12px; align-items: center; justify-content: center; margin: 0 0 16px; font-size: 14px; }
+      .bar button { font-size: 14px; padding: 8px 20px; border-radius: 999px; border: 0; background: #1b6b3a; color: #fff; cursor: pointer; }
+      .empty { text-align: center; color: #555; margin-top: 40px; }
+      @media print {
+        body { margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .bar { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bar">
+      <a href={~p"/admin/stores/#{@store.id}/tables"}>← Kembali</a>
+      <span>{length(@tables)} meja · {@store.name}</span>
+      <button :if={@tables != []} onclick="window.print()">Cetak</button>
+    </div>
+    <p :if={@tables == []} class="empty">Belum ada meja untuk dicetak.</p>
+    <div class="grid">
+      <div :for={table <- @tables} class="card">
+        <p class="store">{@store.name}</p>
+        <p class="table">Meja {table.number}</p>
+        <div role="img" aria-label={"QR pesan Meja #{table.number}"}>
+          {Phoenix.HTML.raw(TableQr.svg(table.token))}
+        </div>
+        <p class="hint">Pindai dengan kamera HP untuk memesan</p>
+      </div>
+    </div>
+  </body>
+</html>
