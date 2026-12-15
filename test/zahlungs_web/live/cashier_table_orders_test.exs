@@ -138,6 +138,21 @@ defmodule ZahlungsWeb.CashierTableOrdersTest do
     assert is_nil(socket.assigns.table_order)
   end
 
+  test "closing the shift drops the table order from the screen", ctx do
+    socket =
+      ctx
+      |> taken()
+      |> event("toggle_table_orders")
+      |> event("close_shift", %{"counted_cash" => "0", "note" => ""})
+
+    assert is_nil(socket.assigns.shift)
+    assert is_nil(socket.assigns.table_order)
+    assert socket.assigns.cart == []
+    assert socket.assigns.table_orders == []
+    refute socket.assigns.table_orders_open
+    assert status(ctx.order) == "cancelled"
+  end
+
   test "a retail store has no table orders button" do
     cashier = user_on_shift_fixture(%{store_id: store_fixture(%{business_type: "retail"}).id})
     refute CashierLive |> mount_live(cashier) |> html() =~ "Pesanan meja"

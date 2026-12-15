@@ -1,6 +1,8 @@
 defmodule ZahlungsWeb.OrderThrottle do
   @moduledoc """
-  Limits how many table orders one address may send: 10 per 10 minutes
+  Limits how many table orders one address may send to one table: 10 per 10
+  minutes (keyed by `{address, token}`, so a shop's customers sharing its Wi-Fi
+  address don't share one budget)
   (`config :zahlungs, ZahlungsWeb.OrderThrottle, max_orders: _, window_seconds: _`).
   Counts every attempt, refused ones too. Old entries are swept every window.
   """
@@ -10,18 +12,18 @@ defmodule ZahlungsWeb.OrderThrottle do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "Counts an attempt from `ip`; false once the address is over the limit."
-  def allow?(ip) do
+  @doc "Counts an attempt for `key`; false once the key is over the limit."
+  def allow?(key) do
     now = now()
 
     count =
-      case :ets.lookup(@table, ip) do
-        [{^ip, count, expires_at}] when expires_at > now ->
-          :ets.insert(@table, {ip, count + 1, expires_at})
+      case :ets.lookup(@table, key) do
+        [{^key, count, expires_at}] when expires_at > now ->
+          :ets.insert(@table, {key, count + 1, expires_at})
           count + 1
 
         _ ->
-          :ets.insert(@table, {ip, 1, now + config(:window_seconds)})
+          :ets.insert(@table, {key, 1, now + config(:window_seconds)})
           1
       end
 

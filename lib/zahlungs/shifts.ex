@@ -63,6 +63,10 @@ defmodule Zahlungs.Shifts do
   """
   def close_shift(%Shift{} = shift, counted_cash, note \\ nil) do
     Repo.transaction(fn ->
+      # First, before any plain read: closings of one store take turns, so the
+      # last one sees the others closed and cancels the table orders.
+      lock_store(shift.store_id)
+
       with_open_shift(shift, fn ->
         refuse_while_services_processing(shift)
         expected = expected_cash(shift)
@@ -148,6 +152,13 @@ defmodule Zahlungs.Shifts do
       %Shift{status: "open"} -> fun.()
       _ -> Repo.rollback(:not_open)
     end
+  end
+
+  defp lock_store(store_id) do
+    Repo.one!(
+      from(s in Zahlungs.Stores.Store, where: s.id == ^store_id, lock: "FOR UPDATE"),
+      skip_org_id: true
+    )
   end
 
   defp unwrap_or_rollback({:ok, value}), do: value

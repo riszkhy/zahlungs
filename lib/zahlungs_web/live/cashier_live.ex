@@ -255,7 +255,24 @@ defmodule ZahlungsWeb.CashierLive do
     |> load_movements()
     |> load_products()
     |> load_held_count()
+    |> drop_stale_table_order()
   end
+
+  # A table order belongs to the shift that took it: once that shift is gone
+  # (closed here or elsewhere) the order was freed or cancelled, so the cart
+  # holding it is emptied.
+  defp drop_stale_table_order(%{assigns: %{table_order: %{taken_shift_id: shift_id}}} = socket) do
+    socket =
+      case socket.assigns.shift do
+        %Shifts.Shift{id: ^shift_id} -> socket
+        _ -> socket |> reset_cart() |> push_event("reset_amount_paid", %{})
+      end
+
+    socket |> assign(:table_orders_open, false) |> load_table_orders()
+  end
+
+  defp drop_stale_table_order(socket),
+    do: socket |> assign(:table_orders_open, false) |> load_table_orders()
 
   @tile_limit 24
 
@@ -368,6 +385,7 @@ defmodule ZahlungsWeb.CashierLive do
          socket
          |> assign(closing: false, movements: [])
          |> assign_shift(nil)
+         |> drop_stale_table_order()
          |> put_flash(:info, "Shift closed. Variance: #{format_price(closed.variance)}.")}
 
       {:error, :not_open} ->
@@ -1481,7 +1499,7 @@ defmodule ZahlungsWeb.CashierLive do
           </div>
 
           <.md_card
-            :if={@table_orders_open}
+            :if={@table_orders_open and @shift}
             id="table-orders"
             variant="outlined"
             class="mt-2 divide-y divide-outline-variant p-0"

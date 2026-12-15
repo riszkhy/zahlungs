@@ -15,7 +15,7 @@ defmodule ZahlungsWeb.TableOrderControllerTest do
     {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
     store = coffee_store_fixture(%{name: "Kedai Contoh"})
     {:ok, _} = Tables.set_count(admin, store, 2)
-    [_, two] = Tables.list(store)
+    [one, two] = Tables.list(store)
     cashier = user_on_shift_fixture(%{store_id: store.id})
 
     menu =
@@ -25,7 +25,7 @@ defmodule ZahlungsWeb.TableOrderControllerTest do
     n = System.unique_integer([:positive])
     ip = {10, rem(div(n, 65_536), 256), rem(div(n, 256), 256), rem(n, 256)}
 
-    %{store: store, two: two, cashier: cashier, menu: menu, goods: goods, ip: ip}
+    %{store: store, one: one, two: two, cashier: cashier, menu: menu, goods: goods, ip: ip}
   end
 
   defp from_ip(conn, ip), do: %{conn | remote_ip: ip}
@@ -77,6 +77,20 @@ defmodule ZahlungsWeb.TableOrderControllerTest do
 
     assert html =~ "Pilih minimal satu menu."
     assert html =~ ~s(value="Budi")
+  end
+
+  test "the limit is per table: a shop's shared address still serves the other tables",
+       %{conn: conn} = ctx do
+    for _ <- 1..10 do
+      conn |> from_ip(ctx.ip) |> post("/m/#{ctx.one.token}", %{"name" => "Budi", "items" => %{}})
+    end
+
+    conn =
+      build_conn()
+      |> from_ip(ctx.ip)
+      |> post("/m/#{ctx.two.token}", %{"name" => "Sari", "items" => %{"#{ctx.menu.id}" => "1"}})
+
+    assert redirected_to(conn) == "/m/#{ctx.two.token}"
   end
 
   test "the 11th order from one address in the window is refused", %{conn: conn} = ctx do

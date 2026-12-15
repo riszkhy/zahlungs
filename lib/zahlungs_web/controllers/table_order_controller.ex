@@ -28,7 +28,8 @@ defmodule ZahlungsWeb.TableOrderController do
   end
 
   defp throttled(conn, token, found, typed) do
-    if OrderThrottle.allow?(ClientIp.of(conn)) do
+    # Per address and table: a shop's customers share one address on its Wi-Fi.
+    if OrderThrottle.allow?({ClientIp.of(conn), token}) do
       place(conn, token, found, typed)
     else
       conn

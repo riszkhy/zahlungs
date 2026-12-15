@@ -11,6 +11,7 @@ defmodule Zahlungs.TableOrders do
   alias Zahlungs.Catalog.Product
   alias Zahlungs.{Catalog, LocalTime, Promotions, Repo, Scope, Shifts, Tables}
   alias Zahlungs.Shifts.Shift
+  alias Zahlungs.Stores.Store
   alias Zahlungs.TableOrders.{Item, Order}
 
   @max_lines 20
@@ -56,7 +57,6 @@ defmodule Zahlungs.TableOrders do
   def place(token, name, lines) do
     with {:ok, %{table: table, store: store}} <- Tables.get_by_token(token),
          :ok <- enter(store),
-         :ok <- if(open?(store.id), do: :ok, else: {:error, :closed}),
          {:ok, name} <- check_name(name),
          {:ok, lines} <- parse_lines(lines),
          {:ok, products} <- menu_products(lines) do
@@ -67,6 +67,11 @@ defmodule Zahlungs.TableOrders do
   end
 
   defp insert_order(table, store, name, lines, products) do
+    # Shared lock on the store first: a closing till (which locks it for
+    # update) either sees this order and cancels it, or this sees it closed.
+    Repo.one!(from s in Store, where: s.id == ^store.id, lock: "LOCK IN SHARE MODE")
+    if not open?(store.id), do: Repo.rollback(:closed)
+
     # Serializes orders of one table, so the waiting limit holds.
     Repo.one!(from t in Tables.Table, where: t.id == ^table.id, lock: "FOR UPDATE")
 
