@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{@store.name} · Meja {@table.number}</title>
+    <link phx-track-static rel="stylesheet" href={~p"/assets/app.css"} />
+  </head>
+  <body class="bg-surface text-on-surface">
+    <main class="mx-auto max-w-md space-y-4 p-4">
+      <header>
+        <p class="text-body-md text-on-surface-variant">{@store.name}</p>
+        <h1 class="text-title-lg">Meja {@table.number}</h1>
+      </header>
+
+      <p
+        :if={msg = Phoenix.Flash.get(@flash, :info)}
+        class="rounded-md3-md bg-primary-container p-3 text-body-md text-on-primary-container"
+        role="status"
+      >
+        {msg}
+      </p>
+      <p
+        :if={@error}
+        class="rounded-md3-md bg-error-container p-3 text-body-md text-on-error-container"
+        role="alert"
+      >
+        {@error}
+      </p>
+
+      <p :if={not @open?} class="py-10 text-center text-title-md text-on-surface-variant">
+        Kedai sedang tutup
+      </p>
+
+      <form :if={@open?} method="post" action={~p"/m/#{@table.token}"} class="space-y-4">
+        <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+
+        <label class="block">
+          <span class="text-body-md">Nama</span>
+          <input
+            type="text"
+            name="name"
+            value={@typed["name"]}
+            maxlength="40"
+            required
+            class="mt-1 w-full rounded-md3-sm border border-outline bg-surface p-3"
+          />
+        </label>
+
+        <ul class="divide-y divide-outline-variant">
+          <li :for={%{product: product, price: price} <- @menu} class="flex items-center gap-3 py-3">
+            <img
+              :if={product.image_url}
+              src={product.image_url}
+              alt=""
+              class="h-14 w-14 shrink-0 rounded-md3-sm object-cover"
+            />
+            <div class="min-w-0 flex-1">
+              <p class="text-body-lg">{product.name}</p>
+              <p class="text-body-md text-on-surface-variant">{format_money(price)}</p>
+            </div>
+            <input
+              type="number"
+              name={"items[#{product.id}]"}
+              value={typed_quantity(@typed, product.id)}
+              min="0"
+              max="20"
+              inputmode="numeric"
+              placeholder="0"
+              aria-label={"Jumlah #{product.name}"}
+              class="w-16 rounded-md3-sm border border-outline bg-surface p-2 text-center"
+            />
+          </li>
+        </ul>
+
+        <button type="submit" class="w-full rounded-full bg-primary p-3 text-on-primary">
+          Kirim pesanan
+        </button>
+        <p class="text-center text-body-sm text-on-surface-variant">
+          Bayar di kasir setelah memesan.
+        </p>
+      </form>
+    </main>
+  </body>
+</html>

@@ -169,6 +169,14 @@ defmodule ZahlungsWeb.Router do
     end
   end
 
+  # A table's order page, opened from its QR code: no login.
+  scope "/m", ZahlungsWeb do
+    pipe_through [:browser]
+
+    get "/:token", TableOrderController, :show
+    post "/:token", TableOrderController, :create
+  end
+
   scope "/", ZahlungsWeb do
     pipe_through [:browser]
 
