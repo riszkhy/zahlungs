@@ -82,6 +82,25 @@ defmodule Zahlungs.StoresFixtures do
     account
   end
 
+  @doc "An active transfer account of another, new organization (Bank Lain)."
+  def other_org_transfer_account_fixture do
+    default_org()
+
+    in_org(organization_fixture(), fn ->
+      user = Zahlungs.AccountsFixtures.user_fixture(store_id: store_fixture().id)
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user, "admin")
+
+      {:ok, account} =
+        Zahlungs.TransferAccounts.create(admin, %{
+          bank_name: "Bank Lain",
+          account_number: "9876543210",
+          account_holder: "Toko Contoh"
+        })
+
+      account
+    end)
+  end
+
   @doc "Runs `fun` with `org` as the current organization, then restores the previous one."
   def in_org(org, fun) do
     previous = Zahlungs.Repo.get_org_id()

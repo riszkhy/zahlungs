@@ -16,7 +16,9 @@ defmodule ZahlungsWeb.CashierLive do
     Shifts
   }
 
-  alias ZahlungsWeb.AmountInput
+  alias ZahlungsWeb.{AmountInput, TransferRefusal}
+
+  @transfer_refusals TransferRefusal.reasons()
 
   @impl true
   def mount(_params, _session, socket) do
@@ -495,7 +497,7 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   def handle_event("set_transfer_account", %{"id" => id}, socket) do
-    id = if is_binary(id), do: String.to_integer(id), else: id
+    id = if is_binary(id), do: parse_id(id), else: id
 
     if Enum.any?(socket.assigns.transfer_accounts, &(&1.id == id)),
       do: {:noreply, socket |> assign(:transfer_account_id, id) |> assign_totals()},
@@ -613,7 +615,7 @@ defmodule ZahlungsWeb.CashierLive do
              :transfer_account_required,
              :transfer_account_changed
            ] ->
-        {:noreply, socket |> load_methods() |> put_flash(:error, error_message(reason))}
+        {:noreply, socket |> load_methods() |> refused(reason)}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
@@ -706,7 +708,7 @@ defmodule ZahlungsWeb.CashierLive do
          socket
          |> load_methods()
          |> assign_totals()
-         |> put_flash(:error, error_message(reason))}
+         |> refused(reason)}
 
       # A promotion or a price changed since the screen was priced: show the
       # new total before taking the money.
@@ -1080,6 +1082,22 @@ defmodule ZahlungsWeb.CashierLive do
   defp to_int(id) when is_integer(id), do: id
   defp to_int(id) when is_binary(id), do: String.to_integer(id)
 
+  # An id typed into the page: a number, or nil (which matches no account).
+  defp parse_id(text) do
+    case Integer.parse(text) do
+      {id, ""} -> id
+      _ -> nil
+    end
+  end
+
+  # After a refusal the choices were read again: a transfer refusal is worded
+  # for the accounts left.
+  defp refused(socket, reason) when reason in @transfer_refusals,
+    do:
+      put_flash(socket, :error, TransferRefusal.message(reason, socket.assigns.transfer_accounts))
+
+  defp refused(socket, reason), do: put_flash(socket, :error, error_message(reason))
+
   defp to_dec(nil), do: Decimal.new(0)
   defp to_dec(%Decimal{} = d), do: d
 
@@ -1100,13 +1118,8 @@ defmodule ZahlungsWeb.CashierLive do
   defp error_message(:payment_method_off),
     do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
 
-  defp error_message(:transfer_account_required), do: "Pilih rekening tujuan transfer."
-
-  defp error_message(:transfer_account_changed),
-    do: "Rekening tujuan baru saja diubah. Periksa lagi sebelum bayar."
-
-  defp error_message(:transfer_account_off),
-    do: "Rekening tujuan ini tidak aktif. Pilih yang lain."
+  defp error_message(reason) when reason in @transfer_refusals,
+    do: TransferRefusal.message(reason, [])
 
   defp error_message(:no_open_shift), do: "Shift belum dibuka atau sudah ditutup."
   defp error_message({:insufficient_stock, name}), do: "Insufficient stock for #{name}."

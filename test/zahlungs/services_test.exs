@@ -253,6 +253,19 @@ defmodule Zahlungs.ServicesTest do
              ) == {:error, :transfer_account_off}
     end
 
+    test "another organization's transfer account is refused", ctx do
+      transfer_account_fixture()
+      theirs = other_org_transfer_account_fixture()
+
+      assert Services.record(ctx.cashier, ctx.product.id, %{
+               "customer_ref" => "081234567890",
+               "payment_method" => "transfer",
+               "transfer_account_id" => "#{theirs.id}"
+             }) == {:error, :transfer_account_off}
+
+      assert Services.list_shift_transactions(Zahlungs.Shifts.current_shift(ctx.cashier)) == []
+    end
+
     test "a payment method the organization doesn't take is refused", ctx do
       paid = &%{"customer_ref" => "081234567890", "payment_method" => &1}
 

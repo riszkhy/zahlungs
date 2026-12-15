@@ -781,10 +781,54 @@ defmodule ZahlungsWeb.CashierLiveTest do
       {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
       socket = event(review, "confirm_checkout")
 
-      assert flash(socket, :error) == "Rekening tujuan ini tidak aktif. Pilih yang lain."
+      [left] = socket.assigns.transfer_accounts
+
+      # The lone account left is chosen by itself, and the message says so.
+      assert flash(socket, :error) ==
+               "Rekening tujuan tadi tidak aktif. Transfer sekarang ke " <>
+                 Zahlungs.TransferAccounts.label(left) <> ". Periksa lagi sebelum bayar."
+
+      assert socket.assigns.transfer_account_id == left.id
       assert is_nil(socket.assigns.last_sale)
       assert [%{quantity: 1}] = socket.assigns.cart
-      assert Enum.map(socket.assigns.transfer_accounts, & &1.bank_name) == ["Bank Lain"]
+      assert left.bank_name == "Bank Lain"
+    end
+
+    test "turned off meanwhile with others left: the cashier picks again", ctx do
+      account = transfer_account_fixture()
+      transfer_account_fixture(%{bank_name: "Bank Lain"})
+      transfer_account_fixture(%{bank_name: "Bank Lain"})
+
+      review =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "transfer"})
+        |> event("set_transfer_account", %{"id" => "#{account.id}"})
+        |> event("review_checkout")
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
+      socket = event(review, "confirm_checkout")
+
+      assert flash(socket, :error) == "Rekening tujuan ini tidak aktif. Pilih yang lain."
+      assert is_nil(socket.assigns.transfer_account_id)
+    end
+
+    test "an account id that isn't a number, or is far too big, changes nothing", ctx do
+      account = transfer_account_fixture()
+      transfer_account_fixture(%{bank_name: "Bank Lain"})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("set_payment_method", %{"method" => "transfer"})
+        |> event("set_transfer_account", %{"id" => "#{account.id}"})
+
+      for id <- ["abc", "99999999999999999999999", 99_999_999_999_999_999_999_999] do
+        assert event(socket, "set_transfer_account", %{"id" => id}).assigns.transfer_account_id ==
+                 account.id
+      end
     end
 
     test "turned off while the cashier was using it: refused, the cart stays", ctx do

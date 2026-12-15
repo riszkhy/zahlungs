@@ -81,7 +81,12 @@ defmodule Zahlungs.TransferAccounts do
   defp same_label(label, label), do: :ok
   defp same_label(_label, _expected), do: {:error, :transfer_account_changed}
 
-  defp account_id(id) when is_integer(id), do: {:ok, id}
+  # Ids are positive BIGINTs; anything else names no account (and a larger
+  # number can't even be sent to the database).
+  @max_id 9_223_372_036_854_775_807
+
+  defp account_id(id) when is_integer(id) and id > 0 and id <= @max_id, do: {:ok, id}
+  defp account_id(id) when is_integer(id), do: {:error, :transfer_account_off}
 
   defp account_id(id) when is_binary(id) do
     case String.trim(id) do
@@ -90,7 +95,7 @@ defmodule Zahlungs.TransferAccounts do
 
       text ->
         case Integer.parse(text) do
-          {id, ""} -> {:ok, id}
+          {id, ""} -> account_id(id)
           _ -> {:error, :transfer_account_off}
         end
     end
