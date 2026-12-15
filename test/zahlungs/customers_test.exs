@@ -336,6 +336,20 @@ defmodule Zahlungs.CustomersTest do
              }) == {:error, :transfer_account_off}
     end
 
+    test "another organization's transfer account is refused", ctx do
+      credit!(ctx.user, ctx.customer, "50000")
+      transfer_account_fixture()
+      theirs = other_org_transfer_account_fixture()
+
+      assert Customers.receive_payment(ctx.user, ctx.customer.id, %{
+               "amount" => "1000",
+               "payment_method" => "transfer",
+               "transfer_account_id" => "#{theirs.id}"
+             }) == {:error, :transfer_account_off}
+
+      assert Decimal.equal?(Customers.balance(ctx.customer), Decimal.new("50000"))
+    end
+
     test "cash counts in the receiving shift's drawer, non-cash doesn't", ctx do
       credit!(ctx.user, ctx.customer, "50000")
       other = user_on_shift_fixture(%{store_id: store_fixture().id})

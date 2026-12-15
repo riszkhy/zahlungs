@@ -266,7 +266,21 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
     ini, lalu bandingkan jam yang tampil dengan jam transaksi di aplikasi SBI
     (`created_at` dianggap WIB).
 
-## 9. Rollback
+## 9. Catatan saat upgrade
+
+Hal yang berubah bagi pemilik toko setelah versi tertentu dipasang. Beri tahu
+mereka sebelum atau saat upgrade.
+
+- **Rekening tujuan transfer** (migrasi `20261215120000`): Transfer kini harus
+  menyebut rekening tujuan. Organisasi yang sudah mencentang Transfer di
+  `/admin/payment-methods` **tidak melihat Transfer di kasir, Layanan, maupun
+  pelunasan piutang** sampai admin menambahkan minimal satu rekening aktif di
+  halaman yang sama (bagian "Rekening tujuan transfer"). Centangnya tetap
+  tersimpan; halaman itu menampilkan peringatan "Transfer belum tampil di
+  kasir: tambahkan rekening aktif." Transaksi transfer lama tidak berubah
+  (tanpa baris "Ke").
+
+## 10. Rollback
 
 ```bash
 bin/zahlungs eval "Release.rollback(Zahlungs.Repo, 20260701170000)"

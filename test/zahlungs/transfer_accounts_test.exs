@@ -89,4 +89,14 @@ defmodule Zahlungs.TransferAccountsTest do
     assert Enum.sort(ids) == Enum.sort([mine.id, off.id])
     assert Enum.map(TransferAccounts.list(active_only: true), & &1.id) == [mine.id]
   end
+
+  test "lock_for refuses an id that is no account's, however it is written" do
+    transfer_account_fixture()
+    huge = "99999999999999999999999"
+
+    for id <- [huge, String.to_integer(huge), "12abc", "-1", 0, -5, "1.5"] do
+      assert TransferAccounts.lock_for("transfer", id) == {:error, :transfer_account_off},
+             "id #{inspect(id)}"
+    end
+  end
 end

@@ -464,7 +464,12 @@ defmodule ZahlungsWeb.ServiceLiveTest do
       {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, account, false)
       socket = event(reviewed, "confirm_record")
 
-      assert flash(socket, :error) == "Rekening tujuan ini tidak aktif. Pilih yang lain."
+      [left] = socket.assigns.transfer_accounts
+
+      assert flash(socket, :error) ==
+               "Rekening tujuan tadi tidak aktif. Transfer sekarang ke " <>
+                 Zahlungs.TransferAccounts.label(left) <> ". Periksa lagi sebelum bayar."
+
       assert socket.assigns.form["customer_ref"] == "081234567890"
       assert socket.assigns.form["transfer_account_id"] == ""
       assert Services.list_shift_transactions(ctx.shift) == []

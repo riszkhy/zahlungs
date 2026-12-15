@@ -17,7 +17,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
 
   alias Zahlungs.{Deposits, Organizations, Services, Shifts, Stores}
   alias Zahlungs.Services.{Brand, Product}
-  alias ZahlungsWeb.{AmountInput, ServiceCorrection}
+  alias ZahlungsWeb.{AmountInput, ServiceCorrection, TransferRefusal}
+
+  @transfer_refusals TransferRefusal.reasons()
 
   @blank_form %{
     "customer_ref" => "",
@@ -184,7 +186,13 @@ defmodule ZahlungsWeb.ServiceLive.Index do
              |> load_methods()
              |> assign(:form, %{form | "transfer_account_id" => ""})
              |> preview()
-             |> put_flash(:error, error_message(reason))}
+             |> then(
+               &put_flash(
+                 &1,
+                 :error,
+                 TransferRefusal.message(reason, &1.assigns.transfer_accounts)
+               )
+             )}
 
           # An admin turned the method off meanwhile: back to cash.
           {:error, :payment_method_off} ->
@@ -570,13 +578,8 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   defp error_message(:payment_method_off),
     do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
 
-  defp error_message(:transfer_account_required), do: "Pilih rekening tujuan transfer."
-
-  defp error_message(:transfer_account_changed),
-    do: "Rekening tujuan baru saja diubah. Periksa lagi sebelum bayar."
-
-  defp error_message(:transfer_account_off),
-    do: "Rekening tujuan ini tidak aktif. Pilih yang lain."
+  defp error_message(reason) when reason in @transfer_refusals,
+    do: TransferRefusal.message(reason, [])
 
   defp error_message(:no_open_shift), do: "Buka shift dulu di Cashier."
 
