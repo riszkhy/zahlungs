@@ -161,6 +161,32 @@ defmodule ZahlungsWeb.CashierLive do
   defp release_if_empty(%{assigns: %{cart: []}} = socket), do: release_table_order(socket)
   defp release_if_empty(socket), do: socket
 
+  # What the sale is told about the money, the account and the table order.
+  defp checkout_payment(assigns) do
+    payment = %{
+      amount_paid: assigns.amount_paid,
+      discount: assigns.discount,
+      tax: assigns.tax,
+      payment_method: assigns.payment_method,
+      transfer_account_id: assigns.transfer_account_id,
+      transfer_expected: shown_label(transfer_account(assigns)),
+      expected_total: assigns.total,
+      table_order_id: table_order_id(assigns.table_order)
+    }
+
+    if assigns.payment_method == "credit",
+      do:
+        Map.merge(payment, %{
+          amount_paid: assigns.down_payment,
+          customer_id: assigns.credit_customer && assigns.credit_customer.id,
+          due_date: assigns.due_date
+        }),
+      else: payment
+  end
+
+  defp table_order_id(nil), do: nil
+  defp table_order_id(order), do: order.id
+
   # Sales are recorded in the store of the open shift, so that is the store
   # whose stock and clock this screen shows — for an admin it can differ from
   # the store picked in the navbar after the shift was opened.
@@ -753,28 +779,7 @@ defmodule ZahlungsWeb.CashierLive do
     socket = assign(socket, :confirming_sale, false)
     cart = Enum.map(socket.assigns.cart, &%{product_id: &1.product_id, quantity: &1.quantity})
 
-    payment = %{
-      amount_paid: socket.assigns.amount_paid,
-      discount: socket.assigns.discount,
-      tax: socket.assigns.tax,
-      payment_method: socket.assigns.payment_method,
-      transfer_account_id: socket.assigns.transfer_account_id,
-      transfer_expected: shown_label(transfer_account(socket.assigns)),
-      expected_total: socket.assigns.total,
-      table_order_id: socket.assigns.table_order && socket.assigns.table_order.id
-    }
-
-    payment =
-      if socket.assigns.payment_method == "credit",
-        do:
-          Map.merge(payment, %{
-            amount_paid: socket.assigns.down_payment,
-            customer_id: socket.assigns.credit_customer && socket.assigns.credit_customer.id,
-            due_date: socket.assigns.due_date
-          }),
-        else: payment
-
-    case Sales.create_sale(socket.assigns.current_user, cart, payment) do
+    case Sales.create_sale(socket.assigns.current_user, cart, checkout_payment(socket.assigns)) do
       {:ok, sale} ->
         {:noreply,
          socket

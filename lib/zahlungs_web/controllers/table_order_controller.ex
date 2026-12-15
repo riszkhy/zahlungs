@@ -17,18 +17,23 @@ defmodule ZahlungsWeb.TableOrderController do
   end
 
   def create(conn, %{"token" => token} = params) do
-    with {:ok, found} <- Tables.get_by_token(token) do
-      typed = %{"name" => params["name"] || "", "items" => items(params)}
+    case Tables.get_by_token(token) do
+      {:ok, found} ->
+        typed = %{"name" => params["name"] || "", "items" => items(params)}
+        throttled(conn, token, found, typed)
 
-      if OrderThrottle.allow?(ClientIp.of(conn)) do
-        place(conn, token, found, typed)
-      else
-        conn
-        |> put_status(429)
-        |> render_page(found, typed, "Terlalu banyak pesanan. Coba lagi sebentar lagi.")
-      end
+      {:error, :invalid} ->
+        invalid(conn)
+    end
+  end
+
+  defp throttled(conn, token, found, typed) do
+    if OrderThrottle.allow?(ClientIp.of(conn)) do
+      place(conn, token, found, typed)
     else
-      {:error, :invalid} -> invalid(conn)
+      conn
+      |> put_status(429)
+      |> render_page(found, typed, "Terlalu banyak pesanan. Coba lagi sebentar lagi.")
     end
   end
 

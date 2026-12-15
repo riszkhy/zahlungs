@@ -79,14 +79,20 @@ defmodule Zahlungs.Shifts do
         })
         |> Repo.update()
         |> unwrap_or_rollback()
-        |> tap(fn _closed -> Zahlungs.TableOrders.after_shift_closed(shift) end)
+        |> free_table_orders()
       end)
     end)
-    |> tap(fn
-      {:ok, closed} -> Zahlungs.TableOrders.changed(closed.store_id)
-      _ -> :ok
-    end)
+    |> tap(&announce_table_orders/1)
   end
+
+  # Table orders follow the till: see Zahlungs.TableOrders.after_shift_closed/1.
+  defp free_table_orders(closed) do
+    Zahlungs.TableOrders.after_shift_closed(closed)
+    closed
+  end
+
+  defp announce_table_orders({:ok, closed}), do: Zahlungs.TableOrders.changed(closed.store_id)
+  defp announce_table_orders(_result), do: :ok
 
   @doc """
   Records a cash movement (drawer in/out) against an open shift. The shift and

@@ -60,37 +60,37 @@ defmodule Zahlungs.TableOrders do
          {:ok, name} <- check_name(name),
          {:ok, lines} <- parse_lines(lines),
          {:ok, products} <- menu_products(lines) do
-      Repo.transaction(fn ->
-        # Serializes orders of one table, so the waiting limit holds.
-        Repo.one!(from t in Tables.Table, where: t.id == ^table.id, lock: "FOR UPDATE")
-
-        if waiting(table.id) >= @max_waiting, do: Repo.rollback(:too_many_waiting)
-
-        order =
-          Repo.insert!(%Order{
-            store_id: store.id,
-            dining_table_id: table.id,
-            table_number: table.number,
-            customer_name: name,
-            status: "new"
-          })
-
-        for {id, quantity} <- lines do
-          Repo.insert!(%Item{
-            table_order_id: order.id,
-            product_id: id,
-            name: Map.fetch!(products, id).name,
-            quantity: quantity
-          })
-        end
-
-        Repo.preload(order, items: from(i in Item, order_by: i.id))
-      end)
-      |> tap(fn
-        {:ok, order} -> broadcast(order.store_id)
-        _ -> :ok
-      end)
+      fn -> insert_order(table, store, name, lines, products) end
+      |> Repo.transaction()
+      |> tap(&broadcast_ok/1)
     end
+  end
+
+  defp insert_order(table, store, name, lines, products) do
+    # Serializes orders of one table, so the waiting limit holds.
+    Repo.one!(from t in Tables.Table, where: t.id == ^table.id, lock: "FOR UPDATE")
+
+    if waiting(table.id) >= @max_waiting, do: Repo.rollback(:too_many_waiting)
+
+    order =
+      Repo.insert!(%Order{
+        store_id: store.id,
+        dining_table_id: table.id,
+        table_number: table.number,
+        customer_name: name,
+        status: "new"
+      })
+
+    for {id, quantity} <- lines do
+      Repo.insert!(%Item{
+        table_order_id: order.id,
+        product_id: id,
+        name: Map.fetch!(products, id).name,
+        quantity: quantity
+      })
+    end
+
+    Repo.preload(order, items: from(i in Item, order_by: i.id))
   end
 
   defp enter(store) do
@@ -213,19 +213,22 @@ defmodule Zahlungs.TableOrders do
   """
   def take(user, id) do
     with %Shift{} = shift <- Shifts.current_shift(user) || {:error, :no_open_shift} do
-      Repo.transaction(fn ->
-        case lock_order(id, shift.store_id) do
-          %Order{status: "new"} = order ->
-            mark_taken(order, user, shift)
-
-          %Order{status: "taken", taken_by_id: by} = order when by == user.id ->
-            mark_taken(order, user, shift)
-
-          _ ->
-            Repo.rollback(:not_available)
-        end
-      end)
+      fn -> take_locked(id, user, shift) end
+      |> Repo.transaction()
       |> tap(&broadcast_ok/1)
+    end
+  end
+
+  defp take_locked(id, user, shift) do
+    case lock_order(id, shift.store_id) do
+      %Order{status: "new"} = order ->
+        mark_taken(order, user, shift)
+
+      %Order{status: "taken", taken_by_id: by} = order when by == user.id ->
+        mark_taken(order, user, shift)
+
+      _ ->
+        Repo.rollback(:not_available)
     end
   end
 

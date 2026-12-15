@@ -32,18 +32,20 @@ defmodule Zahlungs.Tables do
   """
   def set_count(%User{} = admin, %Store{} = store, count) do
     with {:ok, n} <- parse_count(count) do
-      as_admin(admin, fn ->
-        Repo.transaction(fn ->
-          locked = Repo.one!(from s in Store, where: s.id == ^store.id, lock: "FOR UPDATE")
-
-          if Stores.business_type(locked) != "coffee", do: Repo.rollback(:not_coffee)
-
-          updated = locked |> Ecto.Changeset.change(table_count: n) |> Repo.update!()
-          sync_tables(locked.id, n)
-          updated
-        end)
-      end)
+      as_admin(admin, fn -> save_count_in_transaction(store, n) end)
     end
+  end
+
+  defp save_count_in_transaction(store, n), do: Repo.transaction(fn -> save_count(store, n) end)
+
+  defp save_count(store, n) do
+    locked = Repo.one!(from s in Store, where: s.id == ^store.id, lock: "FOR UPDATE")
+
+    if Stores.business_type(locked) != "coffee", do: Repo.rollback(:not_coffee)
+
+    updated = locked |> Ecto.Changeset.change(table_count: n) |> Repo.update!()
+    sync_tables(locked.id, n)
+    updated
   end
 
   defp parse_count(n) when is_integer(n) and n >= 0 and n <= @max_count, do: {:ok, n}
