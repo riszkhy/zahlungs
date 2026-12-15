@@ -327,9 +327,8 @@ defmodule ZahlungsWeb.SalesLive.Index do
       <:title>Return penjualan {@returning.code}</:title>
       <p class="mt-2 text-body-lg font-medium">{format_money(@returning.total)}</p>
       <p class="mt-2 text-body-md text-on-surface-variant">
-        Penjualan ditandai <strong>returned</strong>, stok dikembalikan ke cabang penjualan,
-        dan uang tunai dikembalikan dari laci (penjualan piutang: uang mukanya saja).
-        Ini tidak bisa dibatalkan.
+        Penjualan ditandai <strong>returned</strong> dan stok dikembalikan ke cabang penjualan.
+        {refund_text(@returning)} Ini tidak bisa dibatalkan.
       </p>
       <:actions>
         <.md_button variant="text" type="button" phx-click="cancel_return">Batal</.md_button>
@@ -349,6 +348,18 @@ defmodule ZahlungsWeb.SalesLive.Index do
   defp sale_time(sale) do
     Calendar.strftime(Zahlungs.LocalTime.to_local(sale.inserted_at, sale.store), "%d %b %Y %H:%M")
   end
+
+  # Where the money goes back from: only cash ever went into the drawer.
+  defp refund_text(%{payment_method: "cash", total: total}),
+    do: "Kembalikan #{format_money(total)} tunai dari laci."
+
+  defp refund_text(%{payment_method: "credit", amount_paid: down_payment}),
+    do:
+      "Kembalikan uang muka #{format_money(down_payment)} tunai dari laci; sisa utang nota ini ikut terhapus."
+
+  defp refund_text(%{payment_method: method, total: total}),
+    do:
+      "Kembalikan #{format_money(total)} ke pelanggan lewat #{payment_method_label(method)}, bukan dari laci."
 
   defp cashier_name(nil), do: "—"
   defp cashier_name(%{name: name}) when name not in [nil, ""], do: name

@@ -26,6 +26,12 @@ defmodule Zahlungs.Organizations.Organization do
     # "retail" (Toko) or "coffee" (Kedai kopi); a store without its own type
     # follows this one (Stores.business_type/1).
     field :business_type, :string, default: "retail"
+    # The payment methods taken besides cash, which is always on
+    # (Organizations.payment_methods/1).
+    field :accepts_qris, :boolean, default: false
+    field :accepts_card, :boolean, default: false
+    field :accepts_transfer, :boolean, default: false
+    field :accepts_credit, :boolean, default: false
 
     belongs_to :reviewed_by, Zahlungs.Accounts.User
 

@@ -225,6 +225,26 @@ defmodule Zahlungs.ServicesTest do
       assert Decimal.equal?(tx.change_due, d("0"))
     end
 
+    test "a payment method the organization doesn't take is refused", ctx do
+      paid = &%{"customer_ref" => "081234567890", "payment_method" => &1}
+
+      # Piutang is for goods only, even where it is on.
+      assert Services.record(ctx.cashier, ctx.product.id, paid.("credit")) ==
+               {:error, :payment_method_off}
+
+      take_only(["card", "credit"])
+
+      for method <- ["qris", "credit", "gopay"],
+          do:
+            assert(
+              Services.record(ctx.cashier, ctx.product.id, paid.(method)) ==
+                {:error, :payment_method_off}
+            )
+
+      assert {:ok, %{payment_method: "card"}} =
+               Services.record(ctx.cashier, ctx.product.id, paid.("card"))
+    end
+
     test "tagihan PLN needs the bill", ctx do
       bill =
         service_product_fixture(%{

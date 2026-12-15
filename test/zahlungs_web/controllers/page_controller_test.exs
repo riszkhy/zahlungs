@@ -31,7 +31,8 @@ defmodule ZahlungsWeb.PageControllerTest do
 
       assert text =~ "Pembayaran tunai dan piutang (kasbon) dicatat per transaksi."
       refute text =~ "Pembayaran tunai, QRIS, kartu, dan transfer"
-      assert text =~ "belum bisa dipilih di kasir"
+      assert text =~ "QRIS, kartu, dan transfer bisa dicatat setelah diaktifkan"
+      refute text =~ "belum bisa dipilih di kasir"
     end
 
     test "gives the contact details to reach us", %{conn: conn} do

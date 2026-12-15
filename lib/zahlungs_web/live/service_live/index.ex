@@ -15,16 +15,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Deposits, Services, Shifts, Stores}
+  alias Zahlungs.{Deposits, Organizations, Services, Shifts, Stores}
   alias Zahlungs.Services.{Brand, Product}
   alias ZahlungsWeb.{AmountInput, ServiceCorrection}
-
-  @payment_methods [
-    {"cash", "Tunai"},
-    {"qris", "QRIS"},
-    {"card", "Kartu"},
-    {"transfer", "Transfer"}
-  ]
 
   @blank_form %{
     "customer_ref" => "",
@@ -49,6 +42,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
      |> assign(category: "pulsa", brand: nil, selected: nil, form: @blank_form, panel_open: false)
      |> assign(preview: nil, inquiry: nil, brand_prefixes: Services.brand_prefixes())
      |> assign(:confirming, false)
+     |> load_methods()
      |> load_products()
      |> load_transactions()}
   end
@@ -170,6 +164,15 @@ defmodule ZahlungsWeb.ServiceLive.Index do
              socket
              |> assign(form: form, inquiry: nil, preview: nil)
              |> put_flash(:error, error_message(:inquiry_expired))}
+
+          # An admin turned the method off meanwhile: back to cash.
+          {:error, :payment_method_off} ->
+            {:noreply,
+             socket
+             |> load_methods()
+             |> assign(:form, %{form | "payment_method" => "cash"})
+             |> preview()
+             |> put_flash(:error, error_message(:payment_method_off))}
 
           {:error, reason} ->
             {:noreply, socket |> assign(:form, form) |> put_flash(:error, error_message(reason))}
@@ -364,11 +367,17 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     do:
       "Kembalikan #{format_price(price)} ke pelanggan lewat #{payment_label(method)}, bukan dari laci."
 
-  defp payment_methods, do: @payment_methods
+  # The payment methods the organization takes, as {value, label}; a service
+  # is never sold on credit.
+  defp load_methods(socket) do
+    on = Organizations.paid_methods(socket.assigns.current_user.organization_id)
 
-  defp payment_method_label(method),
-    do:
-      Enum.find_value(@payment_methods, method, fn {value, label} -> value == method && label end)
+    assign(
+      socket,
+      :methods,
+      Enum.filter(Organizations.all_payment_methods(), fn {method, _} -> method in on end)
+    )
+  end
 
   defp payment_label("qris"), do: "QRIS"
   defp payment_label("card"), do: "kartu"
@@ -512,6 +521,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     |> Enum.chunk_every(4)
     |> Enum.map_join(" ", &Enum.join/1)
   end
+
+  defp error_message(:payment_method_off),
+    do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
 
   defp error_message(:no_open_shift), do: "Buka shift dulu di Cashier."
 
@@ -904,12 +916,12 @@ defmodule ZahlungsWeb.ServiceLive.Index do
               </p>
             </div>
 
-            <div>
+            <div :if={length(@methods) > 1}>
               <p class="mb-1 text-body-sm text-on-surface-variant">Cara bayar</p>
               <.md_segmented
                 name="service[payment_method]"
                 value={@form["payment_method"]}
-                options={payment_methods()}
+                options={@methods}
               />
             </div>
 

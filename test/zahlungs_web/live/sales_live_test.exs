@@ -225,6 +225,54 @@ defmodule ZahlungsWeb.SalesLiveTest do
     end
   end
 
+  describe "how a sale was paid" do
+    setup do
+      user = user_on_shift_fixture()
+      %{user: user, product: product_fixture(price: Decimal.new("25000"), stock: 5)}
+    end
+
+    defp paid_with(ctx, method) do
+      {:ok, sale} =
+        Sales.create_sale(ctx.user, [%{product_id: ctx.product.id, quantity: 1}], %{
+          payment_method: method,
+          amount_paid: "25000"
+        })
+
+      sale
+    end
+
+    defp return_popup(sale) do
+      SalesLive.Index
+      |> mount_live(admin_fixture(), action: :show, params: %{"id" => to_string(sale.id)})
+      |> event("prompt_return", %{"id" => sale.id})
+      |> html()
+    end
+
+    test "the detail says how it was paid", ctx do
+      html =
+        SalesLive.Index
+        |> mount_live(admin_fixture(),
+          action: :show,
+          params: %{"id" => to_string(paid_with(ctx, "qris").id)}
+        )
+        |> html()
+
+      assert html =~ ~r{<dt>Cara bayar</dt>\s*<dd>QRIS</dd>}
+    end
+
+    test "returning a QRIS sale says to refund through QRIS, not from the drawer", ctx do
+      html = return_popup(paid_with(ctx, "qris"))
+
+      assert html =~ "Kembalikan Rp 25.000,00 ke pelanggan lewat QRIS, bukan dari laci."
+      refute html =~ "uang tunai dikembalikan dari laci"
+    end
+
+    test "returning a cash sale still says the drawer", ctx do
+      html = return_popup(paid_with(ctx, "cash"))
+      assert html =~ "Kembalikan Rp 25.000,00 tunai dari laci."
+    end
+  end
+
   describe "return" do
     setup :sale_fixture
 

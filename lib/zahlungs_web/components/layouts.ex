@@ -175,6 +175,7 @@ defmodule ZahlungsWeb.Layouts do
       {"Riwayat login", ~p"/admin/logins"},
       {"Suppliers", ~p"/admin/suppliers"},
       {"Pelanggan", ~p"/admin/customers"},
+      {"Metode pembayaran", ~p"/admin/payment-methods"},
       {"Promo", ~p"/admin/promotions"},
       {"Produk layanan", ~p"/admin/services"},
       {"Deposit", ~p"/admin/deposits"},

@@ -637,6 +637,7 @@ defmodule ZahlungsWeb.CoreComponents do
       <div class="flex justify-between"><dt>Discount</dt><dd>{format_money(@sale.discount)}</dd></div>
       <div class="flex justify-between"><dt>Tax</dt><dd>{format_money(@sale.tax)}</dd></div>
       <div class="flex justify-between font-semibold"><dt>Total</dt><dd>{format_money(@sale.total)}</dd></div>
+      <div class="flex justify-between"><dt>Cara bayar</dt><dd>{payment_method_label(@sale.payment_method)}</dd></div>
       <%= if @sale.payment_method == "credit" do %>
         <div :if={match?(%{name: _}, @sale.customer)} class="flex justify-between">
           <dt>Pelanggan</dt><dd>{@sale.customer.name}</dd>
@@ -657,6 +658,13 @@ defmodule ZahlungsWeb.CoreComponents do
       <% end %>
     </dl>
     """
+  end
+
+  @doc "A payment method's label (\"QRIS\", \"Piutang\", ...), or the value itself if unknown."
+  def payment_method_label(method) do
+    Enum.find_value(Zahlungs.Organizations.all_payment_methods(), method, fn {value, label} ->
+      value == method && label
+    end)
   end
 
   @doc "What a sale's promotions took off, or nil when nothing."

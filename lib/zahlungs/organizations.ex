@@ -143,6 +143,76 @@ defmodule Zahlungs.Organizations do
     end
   end
 
+  ## Payment methods
+
+  @payment_methods [
+    {"cash", "Tunai"},
+    {"qris", "QRIS"},
+    {"card", "Kartu"},
+    {"transfer", "Transfer"},
+    {"credit", "Piutang"}
+  ]
+
+  # The column that turns each method on; cash has none, it is always on.
+  @method_fields %{
+    "qris" => :accepts_qris,
+    "card" => :accepts_card,
+    "transfer" => :accepts_transfer,
+    "credit" => :accepts_credit
+  }
+
+  @doc "Every payment method there is, as `{value, label}`, in the order they are shown."
+  def all_payment_methods, do: @payment_methods
+
+  @doc """
+  The payment methods the organization takes, cash first. `"credit"` (Piutang)
+  is for goods sales only.
+  """
+  def payment_methods(organization_id) do
+    organization = Repo.get!(Organization, organization_id)
+
+    for {method, _label} <- @payment_methods, takes?(organization, method), do: method
+  end
+
+  defp takes?(_organization, "cash"), do: true
+  defp takes?(organization, method), do: Map.fetch!(organization, @method_fields[method])
+
+  @doc """
+  The methods that settle an amount in full: for services and repayments,
+  which are never themselves on credit.
+  """
+  def paid_methods(organization_id), do: payment_methods(organization_id) -- ["credit"]
+
+  @doc """
+  `:ok` when `method` is one of `methods`, else `{:error, :payment_method_off}`,
+  for a name that isn't a method too. No method (nil or blank) is cash.
+  """
+  def check_payment_method(method, _methods) when method in [nil, "", "cash"], do: :ok
+
+  def check_payment_method(method, methods),
+    do: if(method in methods, do: :ok, else: {:error, :payment_method_off})
+
+  @doc """
+  Sets the payment methods the organization takes: those in the list are on,
+  the rest off. Cash stays on whatever the list says, and a name that isn't a
+  method is ignored. Admin only, by the role in the database. Records made
+  with a method turned off later stay as they are.
+  """
+  def set_payment_methods(%User{} = user, methods) when is_list(methods) do
+    Repo.put_org_id(user.organization_id)
+
+    if admin_in_db?(user) do
+      Organization
+      |> Repo.get!(user.organization_id)
+      |> Ecto.Changeset.change(
+        for {method, field} <- @method_fields, do: {field, method in methods}
+      )
+      |> Repo.update()
+    else
+      {:error, :not_admin}
+    end
+  end
+
   defp admin_in_db?(user),
     do: Repo.exists?(from u in User, where: u.id == ^user.id and u.role == "admin")
 

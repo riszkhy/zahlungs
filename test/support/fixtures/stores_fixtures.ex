@@ -19,7 +19,15 @@ defmodule Zahlungs.StoresFixtures do
 
     Zahlungs.Repo.insert!(
       struct(
-        %Zahlungs.Organizations.Organization{name: "Org #{n}", status: "active"},
+        %Zahlungs.Organizations.Organization{
+          name: "Org #{n}",
+          status: "active",
+          # Every payment method, as organizations from before the setting have.
+          accepts_qris: true,
+          accepts_card: true,
+          accepts_transfer: true,
+          accepts_credit: true
+        },
         Map.new(attrs)
       )
     )
@@ -35,6 +43,15 @@ defmodule Zahlungs.StoresFixtures do
         Process.put(:default_test_org, org)
         Zahlungs.Repo.put_org_id(org.id)
       end)
+  end
+
+  @doc "Leaves the test's own organization with cash and these payment methods only."
+  def take_only(methods) do
+    default_org()
+    user = Zahlungs.AccountsFixtures.user_fixture()
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user, "admin")
+    {:ok, org} = Zahlungs.Organizations.set_payment_methods(admin, methods)
+    org
   end
 
   @doc "Runs `fun` with `org` as the current organization, then restores the previous one."

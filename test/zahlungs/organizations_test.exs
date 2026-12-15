@@ -192,6 +192,38 @@ defmodule Zahlungs.OrganizationsTest do
     end
   end
 
+  describe "payment methods" do
+    test "an admin turns methods on and off; cash always stays" do
+      admin = admin_fixture()
+      org_id = admin.organization_id
+
+      # "gopay" isn't a method: ignored.
+      assert {:ok, _} = Organizations.set_payment_methods(admin, ["credit", "qris", "gopay"])
+      assert Organizations.payment_methods(org_id) == ["cash", "qris", "credit"]
+
+      assert {:ok, _} = Organizations.set_payment_methods(admin, [])
+      assert Organizations.payment_methods(org_id) == ["cash"]
+    end
+
+    test "only an admin, by the role in the database" do
+      before = Organizations.payment_methods(default_org().id)
+      assert Organizations.set_payment_methods(user_fixture(), []) == {:error, :not_admin}
+
+      stale = admin_fixture()
+      {:ok, _} = Accounts.set_user_role(stale, "cashier")
+      assert Organizations.set_payment_methods(stale, []) == {:error, :not_admin}
+
+      assert Organizations.payment_methods(default_org().id) == before
+    end
+
+    test "another organization keeps its own" do
+      other = organization_fixture()
+      {:ok, _} = Organizations.set_payment_methods(admin_fixture(), [])
+
+      assert Organizations.payment_methods(other.id) == ~w(cash qris card transfer credit)
+    end
+  end
+
   describe "register/1" do
     @valid %{
       "business_name" => "Toko Berkah",
@@ -217,6 +249,13 @@ defmodule Zahlungs.OrganizationsTest do
       assert Accounts.get_user_by_email_and_password(email, "rahasia-sekali-123")
       # Registering does not move the caller into the new organization.
       assert Zahlungs.Repo.get_org_id() == before
+    end
+
+    test "a new business takes cash only" do
+      {:ok, %{organization: org}} =
+        Organizations.register(Map.put(@valid, "email", unique_user_email()))
+
+      assert Organizations.payment_methods(org.id) == ["cash"]
     end
 
     test "signing up as a coffee shop" do

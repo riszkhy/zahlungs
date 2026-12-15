@@ -342,6 +342,49 @@ defmodule ZahlungsWeb.ServiceLiveTest do
       assert Services.list_shift_transactions(ctx.shift) == []
     end
 
+    test "only the payment methods that are on, and never Piutang", ctx do
+      values = fn socket ->
+        for [tag] <-
+              Regex.scan(~r/<input[^>]*name="service\[payment_method\]"[^>]*>/, html(socket)),
+            do: Regex.run(~r/value="(\w+)"/, tag, capture: :all_but_first) |> hd()
+      end
+
+      select =
+        &(ServiceLive.Index
+          |> mount_live(ctx.cashier)
+          |> event("select", %{"id" => ctx.product.id})
+          |> then(&1))
+
+      assert select.(values) == ~w(cash qris card transfer)
+
+      take_only(["card", "credit"])
+      assert select.(values) == ~w(cash card)
+
+      take_only([])
+      # Cash is all there is: nothing to choose, only the form's value.
+      refute select.(&html/1) =~
+               ~r/type="radio"[^>]*name="service\[payment_method\]"|name="service\[payment_method\]"[^>]*type="radio"/
+    end
+
+    test "a method turned off meanwhile is refused and the form stays", ctx do
+      socket =
+        ServiceLive.Index
+        |> mount_live(ctx.cashier)
+        |> event("select", %{"id" => ctx.product.id})
+        |> event("change", %{
+          "service" => %{"customer_ref" => "081234567890", "payment_method" => "qris"}
+        })
+        |> Phoenix.Component.assign(:confirming, true)
+
+      take_only([])
+      socket = event(socket, "confirm_record")
+
+      assert flash(socket, :error) == "Metode pembayaran ini tidak aktif. Pilih yang lain."
+      assert socket.assigns.form["customer_ref"] == "081234567890"
+      assert socket.assigns.form["payment_method"] == "cash"
+      assert Services.list_shift_transactions(ctx.shift) == []
+    end
+
     test "a manual processing service gets MD3 mark forms", ctx do
       tx = service_fixture(ctx.cashier, ctx.product)
       html = ServiceLive.Index |> mount_live(ctx.cashier) |> html()

@@ -142,6 +142,8 @@ defmodule ZahlungsWeb.Router do
       live "/admin/customers/:id/edit", CustomerLive.Index, :edit
       live "/admin/customers/:id", CustomerLive.Show, :show
 
+      live "/admin/payment-methods", PaymentMethodLive, :index
+
       live "/admin/promotions", PromotionLive.Index, :index
       live "/admin/promotions/new", PromotionLive.Index, :new
       live "/admin/promotions/:id/edit", PromotionLive.Index, :edit
