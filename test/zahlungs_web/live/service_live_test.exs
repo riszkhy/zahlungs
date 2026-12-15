@@ -343,6 +343,8 @@ defmodule ZahlungsWeb.ServiceLiveTest do
     end
 
     test "only the payment methods that are on, and never Piutang", ctx do
+      transfer_account_fixture()
+
       values = fn socket ->
         for [tag] <-
               Regex.scan(~r/<input[^>]*name="service\[payment_method\]"[^>]*>/, html(socket)),

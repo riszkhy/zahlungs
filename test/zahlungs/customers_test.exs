@@ -310,6 +310,7 @@ defmodule Zahlungs.CustomersTest do
     end
 
     test "cash counts in the receiving shift's drawer, non-cash doesn't", ctx do
+      transfer_account_fixture()
       credit!(ctx.user, ctx.customer, "50000")
       other = user_on_shift_fixture(%{store_id: store_fixture().id})
       their_shift = Shifts.current_shift(other)

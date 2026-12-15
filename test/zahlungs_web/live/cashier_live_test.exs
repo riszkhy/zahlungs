@@ -654,6 +654,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
     end
 
     test "every method that is on can be picked; a QRIS sale goes through", ctx do
+      transfer_account_fixture()
       socket = CashierLive |> mount_live(ctx.user) |> event("scan", %{"q" => ctx.product.sku})
 
       assert choices(socket) ==

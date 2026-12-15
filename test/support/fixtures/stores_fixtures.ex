@@ -54,6 +54,34 @@ defmodule Zahlungs.StoresFixtures do
     org
   end
 
+  @doc """
+  An active transfer account of the test's own organization (Bank Contoh, a
+  made-up unique number, Toko Contoh), added by an admin of it.
+  """
+  def transfer_account_fixture(attrs \\ %{}) do
+    default_org()
+
+    {:ok, admin} =
+      Zahlungs.Accounts.set_user_role(Zahlungs.AccountsFixtures.user_fixture(), "admin")
+
+    n = System.unique_integer([:positive]) |> rem(10_000_000_000) |> Integer.to_string()
+
+    {:ok, account} =
+      Zahlungs.TransferAccounts.create(
+        admin,
+        Map.merge(
+          %{
+            bank_name: "Bank Contoh",
+            account_number: String.pad_leading(n, 10, "1"),
+            account_holder: "Toko Contoh"
+          },
+          Map.new(attrs)
+        )
+      )
+
+    account
+  end
+
   @doc "Runs `fun` with `org` as the current organization, then restores the previous one."
   def in_org(org, fun) do
     previous = Zahlungs.Repo.get_org_id()

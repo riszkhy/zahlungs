@@ -166,12 +166,17 @@ defmodule Zahlungs.Organizations do
 
   @doc """
   The payment methods the organization takes, cash first. `"credit"` (Piutang)
-  is for goods sales only.
+  is for goods sales only. Transfer counts only while the organization has an
+  active transfer account (`Zahlungs.TransferAccounts`).
   """
   def payment_methods(organization_id) do
     organization = Repo.get!(Organization, organization_id)
 
-    for {method, _label} <- @payment_methods, takes?(organization, method), do: method
+    methods = for {method, _label} <- @payment_methods, takes?(organization, method), do: method
+
+    if "transfer" in methods and not Zahlungs.TransferAccounts.any_active?(organization_id),
+      do: methods -- ["transfer"],
+      else: methods
   end
 
   defp takes?(_organization, "cash"), do: true

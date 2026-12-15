@@ -9,6 +9,9 @@ defmodule Zahlungs.Customers.Payment do
   schema "customer_payments" do
     field :amount, :decimal
     field :payment_method, :string, default: "cash"
+    # Set by the context for a transfer only, never from params.
+    field :transfer_to, :string
+    belongs_to :transfer_account, Zahlungs.TransferAccounts.Account
     field :note, :string
     field :cancelled_at, :naive_datetime
     field :cancel_reason, :string

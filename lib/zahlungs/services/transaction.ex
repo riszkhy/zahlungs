@@ -22,6 +22,9 @@ defmodule Zahlungs.Services.Transaction do
     field :price, :decimal
     field :cost, :decimal
     field :payment_method, :string, default: "cash"
+    # Set by the context for a transfer only, never from params.
+    field :transfer_to, :string
+    belongs_to :transfer_account, Zahlungs.TransferAccounts.Account
     field :amount_paid, :decimal
     field :change_due, :decimal, default: Decimal.new(0)
     field :status, :string, default: "processing"
