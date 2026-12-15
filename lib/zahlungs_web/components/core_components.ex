@@ -637,6 +637,10 @@ defmodule ZahlungsWeb.CoreComponents do
       <div class="flex justify-between"><dt>Discount</dt><dd>{format_money(@sale.discount)}</dd></div>
       <div class="flex justify-between"><dt>Tax</dt><dd>{format_money(@sale.tax)}</dd></div>
       <div class="flex justify-between font-semibold"><dt>Total</dt><dd>{format_money(@sale.total)}</dd></div>
+      <div :if={@sale.table_number} class="flex justify-between gap-4">
+        <dt>Meja</dt>
+        <dd class="text-right">Meja {@sale.table_number} · {@sale.order_name}</dd>
+      </div>
       <div class="flex justify-between"><dt>Cara bayar</dt><dd>{payment_method_label(@sale.payment_method)}</dd></div>
       <div :if={@sale.transfer_to} class="flex justify-between gap-4">
         <dt>Ke</dt>

@@ -31,6 +31,7 @@
       {Calendar.strftime(Zahlungs.LocalTime.to_local(@sale.inserted_at, @sale.store), "%d %b %Y %H:%M")}<br />
       Cashier: {@sale.user && @sale.user.email}
     </p>
+    <p :if={@sale.table_number} class="c b">Meja {@sale.table_number} · {@sale.order_name}</p>
 
     <div class="line"></div>
 
