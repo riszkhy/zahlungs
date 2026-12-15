@@ -1,0 +1,96 @@
+defmodule ZahlungsWeb.TableLiveTest do
+  @moduledoc "The tables of a coffee store (`/admin/stores/:id/tables`) and their print page."
+  use ZahlungsWeb.ConnCase, async: true
+
+  import Zahlungs.AccountsFixtures
+  import Zahlungs.StoresFixtures
+  import ZahlungsWeb.LiveDriver
+
+  alias Zahlungs.Tables
+  alias ZahlungsWeb.TableLive
+
+  defp admin_fixture do
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+    admin
+  end
+
+  defp svgs(html), do: length(Regex.scan(~r/<svg/, html))
+
+  test "admins only, for both the page and the print page", %{conn: conn} do
+    store = coffee_store_fixture()
+
+    for path <- ["/admin/stores/#{store.id}/tables", "/admin/stores/#{store.id}/tables/print"] do
+      assert conn |> log_in_user(user_fixture()) |> get(path) |> redirected_to() == "/"
+    end
+  end
+
+  test "the admin sets the count and sees one QR per table" do
+    store = coffee_store_fixture(%{name: "Kedai Contoh"})
+
+    socket =
+      TableLive.Index
+      |> mount_live(admin_fixture(), params: %{"id" => "#{store.id}"})
+      |> event("save_count", %{"count" => "4"})
+
+    assert flash(socket, :info) == "Jumlah meja disimpan."
+    html = html(socket)
+    for n <- 1..4, do: assert(html =~ "Meja #{n}")
+    assert svgs(html) == 4
+
+    socket = event(socket, "save_count", %{"count" => "500"})
+    assert flash(socket, :error) == "Jumlah meja 0-200."
+    assert length(Tables.list(store)) == 4
+  end
+
+  test "Ganti QR gives that table a new token" do
+    store = coffee_store_fixture()
+    admin = admin_fixture()
+    {:ok, _} = Tables.set_count(admin, store, 2)
+    [one, _] = Tables.list(store)
+
+    socket =
+      TableLive.Index
+      |> mount_live(admin, params: %{"id" => "#{store.id}"})
+      |> event("regenerate", %{"id" => one.id})
+
+    assert flash(socket, :info) == "QR meja 1 diganti."
+    assert hd(Tables.list(store)).token != one.token
+  end
+
+  test "a retail store has no tables form" do
+    store = store_fixture(%{business_type: "retail"})
+
+    html =
+      TableLive.Index
+      |> mount_live(admin_fixture(), params: %{"id" => "#{store.id}"})
+      |> html()
+
+    assert html =~ "Hanya untuk cabang kedai kopi."
+    refute html =~ ~s(phx-submit="save_count")
+  end
+
+  test "another organization's store is not found" do
+    admin = admin_fixture()
+    theirs = in_org(organization_fixture(), fn -> store_fixture(%{business_type: "coffee"}) end)
+
+    assert_raise Ecto.NoResultsError, fn ->
+      mount_live(TableLive.Index, admin, params: %{"id" => "#{theirs.id}"})
+    end
+  end
+
+  test "the print page has the store's name and one QR per table", %{conn: conn} do
+    store = coffee_store_fixture(%{name: "Kedai Contoh"})
+    admin = admin_fixture()
+    {:ok, _} = Tables.set_count(admin, store, 3)
+
+    html =
+      conn
+      |> log_in_user(admin)
+      |> get("/admin/stores/#{store.id}/tables/print")
+      |> html_response(200)
+
+    assert html =~ "Kedai Contoh"
+    assert html =~ "Meja 3"
+    assert svgs(html) == 3
+  end
+end

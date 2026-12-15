@@ -166,6 +166,11 @@ defmodule ZahlungsWeb.StoreLive.Index do
         <.link patch={~p"/admin/stores/#{store}/edit"}>Ubah</.link>
       </:action>
       <:action :let={store}>
+        <.link :if={(store.business_type || @org_type) == "coffee"} navigate={~p"/admin/stores/#{store}/tables"}>
+          Meja
+        </.link>
+      </:action>
+      <:action :let={store}>
         <.link
           phx-click={JS.push("toggle_active", value: %{id: store.id})}
           data-confirm={store.active && "Nonaktifkan toko ini? Kasirnya tidak akan bisa login."}
