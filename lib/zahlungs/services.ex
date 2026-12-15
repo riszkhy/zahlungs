@@ -355,7 +355,8 @@ defmodule Zahlungs.Services do
   Returns `{:ok, transaction}` or `{:error, reason}`: `:payment_method_off`, `:no_open_shift`,
   `:no_deposit_account`, `:product_unavailable`, `:bill_required`,
   `:insufficient_payment`, `:price_changed` (the product's price is no longer the
-  quoted one), `:transfer_account_required`, `:transfer_account_off`, or a
+  quoted one), `:transfer_account_required`, `:transfer_account_off`,
+  `:transfer_account_changed` (`"transfer_expected"`, the label shown, differs), or a
   changeset (the customer number).
   """
   def record(%User{} = user, product_id, attrs) do
@@ -399,7 +400,11 @@ defmodule Zahlungs.Services do
          :ok <- check_quoted_price(attrs["expected_price"], price),
          {:ok, payment} <- settle(attrs, price),
          {:ok, transfer} <-
-           TransferAccounts.lock_for(payment.method, attrs["transfer_account_id"]),
+           TransferAccounts.lock_for(
+             payment.method,
+             attrs["transfer_account_id"],
+             attrs["transfer_expected"]
+           ),
          :ok <- use_inquiry(bill.inquiry) do
       code = generate_code(store)
       commission = Commissions.rate_for(user, product.category)

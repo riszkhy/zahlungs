@@ -186,7 +186,8 @@ defmodule Zahlungs.Customers do
   Receives a repayment (`"amount"`, `"payment_method"`, `"note"`) on the
   user's open shift, in that shift's store. The customer is locked and the
   amount may not exceed what they owe. A transfer needs `"transfer_account_id"`
-  (`{:error, :transfer_account_required | :transfer_account_off}`).
+  (`{:error, :transfer_account_required | :transfer_account_off | :transfer_account_changed}`;
+  `"transfer_expected"` is the label shown).
   """
   def receive_payment(%User{} = user, customer_id, attrs) do
     Repo.put_org_id(user.organization_id)
@@ -201,7 +202,11 @@ defmodule Zahlungs.Customers do
       with {:ok, customer} <- lock_customer(customer_id),
            {:ok, shift} <- Shifts.lock_current_shift(user),
            {:ok, transfer} <-
-             TransferAccounts.lock_for(attrs["payment_method"], attrs["transfer_account_id"]) do
+             TransferAccounts.lock_for(
+               attrs["payment_method"],
+               attrs["transfer_account_id"],
+               attrs["transfer_expected"]
+             ) do
         %Payment{
           customer_id: customer.id,
           store_id: shift.store_id,

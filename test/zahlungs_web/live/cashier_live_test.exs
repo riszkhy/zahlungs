@@ -725,6 +725,46 @@ defmodule ZahlungsWeb.CashierLiveTest do
       assert sale.transfer_account_id == other.id
     end
 
+    test "an account number corrected after the screen loaded: the popup shows the new one",
+         ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "transfer"})
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{account_number: "1234567899"})
+
+      review = event(socket, "review_checkout")
+      assert html(review) =~ ~s(data-copy="1234567899")
+      refute html(review) =~ ~s(data-copy="1234567890")
+    end
+
+    test "an account corrected while the popup is open: refused, the cart stays", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      review =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("set_payment_method", %{"method" => "transfer"})
+        |> event("review_checkout")
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{account_number: "1234567899"})
+      socket = event(review, "confirm_checkout")
+
+      assert flash(socket, :error) ==
+               "Rekening tujuan baru saja diubah. Periksa lagi sebelum bayar."
+
+      assert is_nil(socket.assigns.last_sale)
+      assert [%{quantity: 1}] = socket.assigns.cart
+      assert html(socket) =~ "1234567899"
+    end
+
     test "a transfer account turned off meanwhile: refused, the cart stays", ctx do
       account = transfer_account_fixture()
       transfer_account_fixture(%{bank_name: "Bank Lain", account_number: "9876543210"})
@@ -1450,7 +1490,14 @@ defmodule ZahlungsWeb.CashierLiveTest do
         |> event("receivable_search", %{"q" => ctx.customer.name})
         |> event("receivable_pick", %{"id" => ctx.customer.id})
 
+      refute html(socket) =~ ~s(name="transfer_account_id")
+
+      socket = event(socket, "repayment_change", %{"payment_method" => "transfer"})
       assert html(socket) =~ ~s(name="transfer_account_id")
+      assert html(socket) =~ ~s(data-copy="1234567890")
+
+      socket = event(socket, "repayment_change", %{"payment_method" => "cash"})
+      refute html(socket) =~ ~s(data-copy="1234567890")
 
       socket =
         event(socket, "receive_payment", %{

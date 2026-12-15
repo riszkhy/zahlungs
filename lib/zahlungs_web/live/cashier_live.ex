@@ -34,7 +34,9 @@ defmodule ZahlungsWeb.CashierLive do
        receivable_customer: nil,
        receivable_balance: nil,
        receivable_notes: [],
-       last_payment: nil
+       last_payment: nil,
+       repayment_method: "cash",
+       repayment_account_id: nil
      )
      |> assign(category_id: nil, cart_open: false, held_open: false, held: [])
      |> assign(:category_options, Zahlungs.Catalog.category_options())
@@ -569,11 +571,25 @@ defmodule ZahlungsWeb.CashierLive do
      |> load_receivable(Customers.get_customer!(id))}
   end
 
+  def handle_event("repayment_change", params, socket) do
+    {:noreply,
+     assign(socket,
+       repayment_method: params["payment_method"] || "cash",
+       repayment_account_id: params["transfer_account_id"]
+     )}
+  end
+
   def handle_event("receive_payment", params, socket) do
     customer = socket.assigns.receivable_customer
 
     attrs =
-      Map.take(params, ["amount", "payment_method", "transfer_account_id", "note"])
+      Map.take(params, [
+        "amount",
+        "payment_method",
+        "transfer_account_id",
+        "transfer_expected",
+        "note"
+      ])
       |> Map.update("amount", "", &strip_money/1)
 
     case Customers.receive_payment(socket.assigns.current_user, customer.id, attrs) do
@@ -591,7 +607,12 @@ defmodule ZahlungsWeb.CashierLive do
         {:noreply, put_flash(socket, :error, "Isi jumlah dan cara bayar yang benar.")}
 
       {:error, reason}
-      when reason in [:payment_method_off, :transfer_account_off, :transfer_account_required] ->
+      when reason in [
+             :payment_method_off,
+             :transfer_account_off,
+             :transfer_account_required,
+             :transfer_account_changed
+           ] ->
         {:noreply, socket |> load_methods() |> put_flash(:error, error_message(reason))}
 
       {:error, reason} ->
@@ -614,11 +635,18 @@ defmodule ZahlungsWeb.CashierLive do
 
   # Completing a sale is two steps: the popup says what is about to be sold, and
   # only its confirmation records it.
-  def handle_event("review_checkout", _params, %{assigns: %{can_checkout: true}} = socket),
-    do: {:noreply, assign(socket, :confirming_sale, true)}
+  # The accounts are read again first: the popup reads out the number the
+  # customer pays to, so it must be the one in the database now.
+  def handle_event("review_checkout", _params, socket) do
+    socket =
+      if socket.assigns.payment_method == "transfer",
+        do: socket |> load_transfer_accounts() |> assign_totals(),
+        else: socket
 
-  def handle_event("review_checkout", _params, socket),
-    do: {:noreply, put_flash(socket, :error, checkout_problem(socket.assigns))}
+    if socket.assigns.can_checkout,
+      do: {:noreply, assign(socket, :confirming_sale, true)},
+      else: {:noreply, put_flash(socket, :error, checkout_problem(socket.assigns))}
+  end
 
   def handle_event("cancel_checkout", _params, socket),
     do: {:noreply, assign(socket, :confirming_sale, false)}
@@ -637,6 +665,7 @@ defmodule ZahlungsWeb.CashierLive do
       tax: socket.assigns.tax,
       payment_method: socket.assigns.payment_method,
       transfer_account_id: socket.assigns.transfer_account_id,
+      transfer_expected: shown_label(transfer_account(socket.assigns)),
       expected_total: socket.assigns.total
     }
 
@@ -667,7 +696,12 @@ defmodule ZahlungsWeb.CashierLive do
       # An admin turned the method or the account off meanwhile: the choices
       # are read again, the cart stays.
       {:error, reason}
-      when reason in [:payment_method_off, :transfer_account_off, :transfer_account_required] ->
+      when reason in [
+             :payment_method_off,
+             :transfer_account_off,
+             :transfer_account_required,
+             :transfer_account_changed
+           ] ->
         {:noreply,
          socket
          |> load_methods()
@@ -1068,6 +1102,9 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp error_message(:transfer_account_required), do: "Pilih rekening tujuan transfer."
 
+  defp error_message(:transfer_account_changed),
+    do: "Rekening tujuan baru saja diubah. Periksa lagi sebelum bayar."
+
   defp error_message(:transfer_account_off),
     do: "Rekening tujuan ini tidak aktif. Pilih yang lain."
 
@@ -1129,6 +1166,18 @@ defmodule ZahlungsWeb.CashierLive do
   defp movement_sign(_), do: "−"
 
   defp transfer_label(account), do: Zahlungs.TransferAccounts.label(account)
+
+  defp shown_label(nil), do: nil
+  defp shown_label(account), do: transfer_label(account)
+
+  # The account of the repayment form: the one picked, or the lone one.
+  defp repayment_account(%{transfer_accounts: accounts, repayment_account_id: picked}) do
+    Enum.find(accounts, &("#{&1.id}" == "#{picked}")) ||
+      case accounts do
+        [account] -> account
+        _ -> nil
+      end
+  end
 
   # A debt is repaid with any method that is on, except by more credit.
   defp repayment_options(methods),
@@ -1315,6 +1364,7 @@ defmodule ZahlungsWeb.CashierLive do
               <form
                 :if={Decimal.gt?(@receivable_balance, 0)}
                 id="receive-payment-form"
+                phx-change="repayment_change"
                 phx-submit="receive_payment"
                 class="mt-3 grid grid-cols-2 gap-2"
               >
@@ -1328,16 +1378,40 @@ defmodule ZahlungsWeb.CashierLive do
                   type="select"
                   name="payment_method"
                   label="Cara bayar"
+                  value={@repayment_method}
                   options={repayment_options(@methods)}
                 />
-                <div :if={@transfer_accounts != []} class="col-span-2">
+                <div
+                  :if={@repayment_method == "transfer" and @transfer_accounts != []}
+                  id="repayment-transfer"
+                  class="col-span-2"
+                >
                   <.md_text_field
+                    :if={length(@transfer_accounts) > 1}
                     type="select"
                     name="transfer_account_id"
-                    label="Rekening tujuan (jika transfer)"
-                    prompt={if length(@transfer_accounts) > 1, do: "Pilih rekening"}
+                    label="Rekening tujuan"
+                    value={@repayment_account_id}
+                    prompt="Pilih rekening"
                     options={for a <- @transfer_accounts, do: {transfer_label(a), a.id}}
                   />
+                  <%= if account = repayment_account(assigns) do %>
+                    <input
+                      :if={length(@transfer_accounts) == 1}
+                      type="hidden"
+                      name="transfer_account_id"
+                      value={account.id}
+                    />
+                    <input type="hidden" name="transfer_expected" value={transfer_label(account)} />
+                    <div class="mt-2 rounded-md3-md bg-surface-container px-3 py-2">
+                      <p class="text-body-sm text-on-surface-variant">Transfer ke {account.bank_name}</p>
+                      <p class="flex items-center gap-1 text-title-md tabular-nums">
+                        {account.account_number}
+                        <.md_copy_button value={account.account_number} />
+                      </p>
+                      <p class="text-body-sm">a.n. {account.account_holder}</p>
+                    </div>
+                  <% end %>
                 </div>
                 <div class="col-span-2">
                   <.md_text_field name="note" maxlength="255" placeholder="Catatan (opsional)" />

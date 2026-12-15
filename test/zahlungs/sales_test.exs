@@ -383,6 +383,26 @@ defmodule Zahlungs.SalesTest do
       end
     end
 
+    test "an account changed since the screen showed it is refused", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      shown = Zahlungs.TransferAccounts.label(account)
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{account_number: "1234567899"})
+
+      assert sell(ctx, %{
+               payment_method: "transfer",
+               transfer_account_id: account.id,
+               transfer_expected: shown
+             }) == {:error, :transfer_account_changed}
+
+      assert {:ok, _} =
+               sell(ctx, %{
+                 payment_method: "transfer",
+                 transfer_account_id: account.id,
+                 transfer_expected: "Bank Contoh 1234567899 a.n. Toko Contoh"
+               })
+    end
+
     test "a cash sale ignores an account sent along", ctx do
       account = transfer_account_fixture()
 

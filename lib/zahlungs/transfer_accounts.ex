@@ -56,11 +56,18 @@ defmodule Zahlungs.TransferAccounts do
   blank) is `{:error, :transfer_account_required}`; an inactive one, another
   organization's or an unknown id is `{:error, :transfer_account_off}`. Any
   other method copies nothing.
+
+  `expected` is the label the screen showed the cashier, when it knows it: an
+  account changed since then is `{:error, :transfer_account_changed}`, so the
+  record never names an account the customer wasn't told.
   """
-  def lock_for("transfer", id) do
+  def lock_for(method, id, expected \\ nil)
+
+  def lock_for("transfer", id, expected) do
     with {:ok, id} <- account_id(id),
          %Account{active: true} = account <-
-           Repo.one(from(a in Account, where: a.id == ^id, lock: "FOR UPDATE")) do
+           Repo.one(from(a in Account, where: a.id == ^id, lock: "FOR UPDATE")),
+         :ok <- same_label(label(account), expected) do
       {:ok, %{transfer_account_id: account.id, transfer_to: label(account)}}
     else
       {:error, reason} -> {:error, reason}
@@ -68,7 +75,11 @@ defmodule Zahlungs.TransferAccounts do
     end
   end
 
-  def lock_for(_method, _id), do: {:ok, %{transfer_account_id: nil, transfer_to: nil}}
+  def lock_for(_method, _id, _expected), do: {:ok, %{transfer_account_id: nil, transfer_to: nil}}
+
+  defp same_label(_label, expected) when expected in [nil, ""], do: :ok
+  defp same_label(label, label), do: :ok
+  defp same_label(_label, _expected), do: {:error, :transfer_account_changed}
 
   defp account_id(id) when is_integer(id), do: {:ok, id}
 

@@ -125,7 +125,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   # Paying is two steps: the popup says what is about to happen, and only its
   # confirmation records the service (and sends it, on an api account).
   def handle_event("review", %{"service" => params}, socket) do
-    socket = socket |> assign(:form, clean(params, socket.assigns.form)) |> preview()
+    # Read the accounts again: the popup reads out the number to pay to.
+    socket =
+      socket |> load_methods() |> assign(:form, clean(params, socket.assigns.form)) |> preview()
 
     case review_problem(socket.assigns) do
       nil ->
@@ -171,7 +173,12 @@ defmodule ZahlungsWeb.ServiceLive.Index do
              |> put_flash(:error, error_message(:inquiry_expired))}
 
           # An admin turned the account off meanwhile: choose again.
-          {:error, reason} when reason in [:transfer_account_off, :transfer_account_required] ->
+          {:error, reason}
+          when reason in [
+                 :transfer_account_off,
+                 :transfer_account_required,
+                 :transfer_account_changed
+               ] ->
             {:noreply,
              socket
              |> load_methods()
@@ -274,6 +281,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
       form
       |> quoted(socket)
       |> Map.put("transfer_account_id", if(account, do: "#{account.id}", else: ""))
+      |> Map.put("transfer_expected", shown_label(socket.assigns[:confirm_account] || account))
 
     case socket.assigns.inquiry do
       nil -> form
@@ -400,6 +408,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
       transfer_accounts: Zahlungs.TransferAccounts.list(active_only: true)
     )
   end
+
+  defp shown_label(nil), do: nil
+  defp shown_label(account), do: Zahlungs.TransferAccounts.label(account)
 
   # The account a transfer goes to: the one picked in the form, or the lone
   # active one.
@@ -560,6 +571,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
 
   defp error_message(:transfer_account_required), do: "Pilih rekening tujuan transfer."
+
+  defp error_message(:transfer_account_changed),
+    do: "Rekening tujuan baru saja diubah. Periksa lagi sebelum bayar."
 
   defp error_message(:transfer_account_off),
     do: "Rekening tujuan ini tidak aktif. Pilih yang lain."

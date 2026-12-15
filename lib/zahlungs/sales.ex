@@ -31,7 +31,7 @@ defmodule Zahlungs.Sales do
   the subtotal), `{:error, :invalid_tax}` (negative),
   `{:error, :insufficient_payment}`, `{:error, :payment_method_off}` (not one the
   organization takes), `{:error, :no_open_shift}`, `{:error, {:insufficient_stock, product_name}}`,
-  `{:error, :transfer_account_required | :transfer_account_off}` (a transfer
+  `{:error, :transfer_account_required | :transfer_account_off | :transfer_account_changed}` (a transfer
   needs `transfer_account_id`, an active account of the organization, whose
   `Zahlungs.TransferAccounts.label/1` the sale keeps as `transfer_to`).
 
@@ -175,7 +175,8 @@ defmodule Zahlungs.Sales do
     |> Multi.run(:transfer, fn _repo, _changes ->
       TransferAccounts.lock_for(
         payment[:payment_method] || payment["payment_method"],
-        payment[:transfer_account_id] || payment["transfer_account_id"]
+        payment[:transfer_account_id] || payment["transfer_account_id"],
+        payment[:transfer_expected] || payment["transfer_expected"]
       )
     end)
     |> Multi.run(:store, fn _repo, %{shift: shift} -> {:ok, Stores.get_store!(shift.store_id)} end)
