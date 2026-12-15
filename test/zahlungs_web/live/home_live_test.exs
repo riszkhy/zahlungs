@@ -104,6 +104,23 @@ defmodule ZahlungsWeb.HomeLiveTest do
       refute cashier_resp =~ "Kelola produk"
       refute cashier_resp =~ "Kelola kategori"
     end
+
+    test "an admin taking only cash is pointed to the payment methods", %{conn: conn} do
+      admin = admin_fixture()
+      hint = "/admin/payment-methods"
+
+      Zahlungs.StoresFixtures.take_only([])
+      only_cash = conn |> log_in_user(admin) |> get("/home") |> html_response(200)
+      assert only_cash =~ "Baru menerima tunai"
+      assert only_cash =~ hint
+
+      cashier = build_conn() |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
+      refute cashier =~ "Baru menerima tunai"
+
+      Zahlungs.StoresFixtures.take_only(["qris"])
+      with_qris = build_conn() |> log_in_user(admin) |> get("/home") |> html_response(200)
+      refute with_qris =~ "Baru menerima tunai"
+    end
   end
 
   describe "shift card" do

@@ -1367,6 +1367,28 @@ defmodule ZahlungsWeb.CashierLiveTest do
 
       assert flash(socket, :error) == "Melebihi sisa utang."
     end
+
+    test "a repayment refused for a method turned off also takes it off the cart", ctx do
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("set_payment_method", %{"method" => "qris"})
+        |> event("toggle_receivable")
+        |> event("receivable_search", %{"q" => ctx.customer.name})
+        |> event("receivable_pick", %{"id" => ctx.customer.id})
+
+      take_only(["credit"])
+
+      socket =
+        event(socket, "receive_payment", %{
+          "amount" => "1000",
+          "payment_method" => "qris",
+          "note" => ""
+        })
+
+      assert flash(socket, :error) == "Metode pembayaran ini tidak aktif. Pilih yang lain."
+      assert socket.assigns.payment_method == "cash"
+    end
   end
 
   describe "promotions at the cashier" do

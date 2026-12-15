@@ -62,12 +62,24 @@ defmodule ZahlungsWeb.CashierLive do
   defp load_methods(socket) do
     on = Organizations.payment_methods(socket.assigns.current_user.organization_id)
 
-    assign(socket,
+    socket
+    |> assign(
       methods:
         Enum.filter(Organizations.all_payment_methods(), fn {method, _} -> method in on end),
       receivables?: "credit" in on or Customers.any?()
     )
+    |> drop_method_if_off(on)
   end
+
+  # The cart's method goes back to cash once it is off.
+  defp drop_method_if_off(%{assigns: %{payment_method: method}} = socket, on)
+       when method != "cash" do
+    if method in on,
+      do: socket,
+      else: socket |> assign(:payment_method, "cash") |> assign_totals()
+  end
+
+  defp drop_method_if_off(socket, _on), do: socket
 
   # Held carts come and go on the other tablets of the shift's store.
   @impl true
@@ -628,8 +640,6 @@ defmodule ZahlungsWeb.CashierLive do
         {:noreply,
          socket
          |> load_methods()
-         |> assign(:payment_method, "cash")
-         |> assign_totals()
          |> put_flash(:error, error_message(:payment_method_off))}
 
       # A promotion or a price changed since the screen was priced: show the
