@@ -150,5 +150,21 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       assert admin_home.assigns.overview.actions[:table_orders] == 1
       assert html(admin_home) =~ "Pesanan meja menunggu"
     end
+
+    test "the long wait shows up on an open page without a new order", ctx do
+      {:ok, order} = place(ctx)
+
+      admin_home =
+        mount_live(ZahlungsWeb.HomeLive, ctx.admin, store: ctx.store.id, connected: true)
+
+      refute html(admin_home) =~ "terlama"
+
+      Zahlungs.Repo.update_all(
+        from(o in Zahlungs.TableOrders.Order, where: o.id == ^order.id),
+        set: [inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -15 * 60 - 5)]
+      )
+
+      assert html(info(admin_home, :table_orders_tick)) =~ "terlama 15 mnt"
+    end
   end
 end

@@ -16,6 +16,8 @@ defmodule ZahlungsWeb.HomeLive do
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
   @low_stock_shown 5
+  # How often an admin's Home recounts the waiting table orders.
+  @table_orders_tick_ms 60_000
 
   @impl true
   def mount(_params, _session, socket) do
@@ -59,6 +61,10 @@ defmodule ZahlungsWeb.HomeLive do
   defp subscribe_table_orders(socket, scope, admin?) do
     if connected?(socket) do
       Enum.each(table_order_stores(socket, scope, admin?), &TableOrders.subscribe/1)
+
+      # The oldest wait grows without any order changing: an admin's page
+      # looks again every minute so "terlama" shows up on time.
+      if admin?, do: :timer.send_interval(@table_orders_tick_ms, :table_orders_tick)
     end
 
     socket
@@ -71,7 +77,15 @@ defmodule ZahlungsWeb.HomeLive do
     do: if(socket.assigns.coffee?, do: [store.id], else: [])
 
   @impl true
-  def handle_info({:table_orders_changed, _store_id}, %{assigns: %{admin?: true}} = socket) do
+  def handle_info(:table_orders_tick, socket), do: recount_table_orders(socket)
+
+  def handle_info({:table_orders_changed, _store_id}, %{assigns: %{admin?: true}} = socket),
+    do: recount_table_orders(socket)
+
+  def handle_info({:table_orders_changed, _store_id}, socket),
+    do: {:noreply, assign_shortcuts(socket, socket.assigns.current_scope, false)}
+
+  defp recount_table_orders(socket) do
     scope = socket.assigns.current_scope
     waiting = TableOrders.waiting(scope)
 
@@ -82,9 +96,6 @@ defmodule ZahlungsWeb.HomeLive do
 
     {:noreply, assign(socket, :overview, overview)}
   end
-
-  def handle_info({:table_orders_changed, _store_id}, socket),
-    do: {:noreply, assign_shortcuts(socket, socket.assigns.current_scope, false)}
 
   # A cashier's shortcuts fit their store: table orders in a coffee store,
   # services only where the store has a deposit account to sell them from.
