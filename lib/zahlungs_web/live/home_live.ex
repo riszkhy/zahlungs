@@ -11,29 +11,37 @@ defmodule ZahlungsWeb.HomeLive do
   alias Zahlungs.{Catalog, LocalTime, Sales, Shifts, Stores}
 
   @low_stock_threshold 5
+  # How many low stock products the admin's list shows; the rest are one link away.
+  @low_stock_shown 5
 
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
     summary = Sales.sales_summary_today(scope)
-    low_stock_products = Catalog.list_low_stock_products(scope, @low_stock_threshold)
+    admin? = socket.assigns.current_user.role == "admin"
 
     {:ok,
      socket
-     |> assign(:page_title, "Home")
+     |> assign(:page_title, "Beranda")
      |> assign(:greeting, greeting(LocalTime.now(scope.store).hour))
      |> assign(:store_label, (scope.store && scope.store.name) || "Semua toko")
-     |> assign(:admin?, socket.assigns.current_user.role == "admin")
+     |> assign(:admin?, admin?)
      |> assign(:only_cash?, only_cash?(socket.assigns.current_user))
      |> assign(:active_products, Catalog.count_products(scope, active: true))
-     |> assign(:low_stock_products, low_stock_products)
-     |> assign(:low_stock, length(low_stock_products))
+     |> assign(:low_stock, Catalog.count_low_stock_products(scope, @low_stock_threshold))
+     |> assign(:low_stock_products, low_stock_list(scope, admin?))
      |> assign(:low_stock_threshold, @low_stock_threshold)
-     |> assign(:categories, length(Catalog.list_categories()))
+     |> assign(:categories, if(admin?, do: Catalog.count_categories()))
      |> assign(:sales_today_total, ZahlungsWeb.CoreComponents.format_money(summary.total))
      |> assign(:sales_today_count, summary.count)
      |> assign_shift()}
   end
+
+  # Only an admin sees the list (and can restock); a cashier sees the count.
+  defp low_stock_list(scope, true = _admin?),
+    do: Catalog.list_low_stock_products(scope, @low_stock_threshold, limit: @low_stock_shown)
+
+  defp low_stock_list(_scope, _admin?), do: []
 
   # The user's own open shift, wherever it is, and what it has sold so far.
   defp assign_shift(socket) do
@@ -159,7 +167,10 @@ defmodule ZahlungsWeb.HomeLive do
       </div>
     </section>
 
-    <div class="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class={[
+      "mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4",
+      if(@admin?, do: "lg:grid-cols-4", else: "lg:grid-cols-3")
+    ]}>
       <.stat_card
         id="card-products"
         label="Produk aktif"
@@ -176,11 +187,12 @@ defmodule ZahlungsWeb.HomeLive do
         navigate={if @admin?, do: ~p"/reports/stock"}
       />
       <.stat_card
+        :if={@admin?}
         id="card-categories"
         label="Kategori"
         value={@categories}
         accent="text-gray-700"
-        navigate={if @admin?, do: ~p"/categories"}
+        navigate={~p"/categories"}
       />
       <.stat_card
         id="card-sales"
@@ -192,7 +204,11 @@ defmodule ZahlungsWeb.HomeLive do
       />
     </div>
 
-    <div :if={@admin? and @low_stock_products != []} class="mt-8 rounded-lg border border-amber-200 bg-amber-50 p-4">
+    <div
+      :if={@admin? and @low_stock_products != []}
+      id="low-stock-list"
+      class="mt-8 rounded-lg border border-amber-200 bg-amber-50 p-4"
+    >
       <h3 class="font-semibold text-amber-800">Stok menipis — perlu restock</h3>
       <ul class="mt-2 divide-y divide-amber-100">
         <li :for={product <- @low_stock_products} class="flex justify-between py-1 text-sm">
@@ -200,9 +216,18 @@ defmodule ZahlungsWeb.HomeLive do
           <span class="font-medium text-amber-700">sisa {product.stock}</span>
         </li>
       </ul>
-      <.link navigate={~p"/products"} class="mt-3 inline-block text-sm text-blue-600 hover:underline">
-        Kelola produk →
-      </.link>
+      <div class="mt-3 flex flex-wrap gap-4 text-sm">
+        <.link
+          :if={@low_stock > length(@low_stock_products)}
+          navigate={~p"/reports/stock"}
+          class="text-blue-600 hover:underline"
+        >
+          Lihat semua ({@low_stock}) <span aria-hidden="true">→</span>
+        </.link>
+        <.link navigate={~p"/products"} class="text-blue-600 hover:underline">
+          Kelola produk <span aria-hidden="true">→</span>
+        </.link>
+      </div>
     </div>
 
     <div :if={@admin? and @only_cash?} id="payment-methods-hint" class="mt-8 rounded-lg border border-blue-200 bg-blue-50 p-4">

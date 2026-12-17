@@ -216,15 +216,33 @@ defmodule Zahlungs.Catalog do
     |> Repo.aggregate(:count)
   end
 
-  @doc "Lists products whose stock is at or below the given threshold."
-  def list_low_stock_products(%Scope{} = scope, threshold \\ 5) do
+  @doc """
+  Lists products whose stock is at or below the given threshold, lowest first.
+  `limit:` cuts the list to that many.
+  """
+  def list_low_stock_products(%Scope{} = scope, threshold \\ 5, opts \\ []) do
+    query =
+      scope
+      |> low_stock_query(threshold)
+      |> order_by([p, stock: st], asc: coalesce(st.stock, 0), asc: p.id)
+      |> with_stock()
+
+    case Keyword.get(opts, :limit) do
+      nil -> Repo.all(query)
+      limit -> query |> limit(^limit) |> Repo.all()
+    end
+  end
+
+  @doc "Counts the products `list_low_stock_products/3` would list."
+  def count_low_stock_products(%Scope{} = scope, threshold \\ 5) do
+    scope |> low_stock_query(threshold) |> Repo.aggregate(:count)
+  end
+
+  defp low_stock_query(scope, threshold) do
     scope
     |> products_query()
     |> goods_only()
     |> where([p, stock: st], p.active == true and coalesce(st.stock, 0) <= ^threshold)
-    |> order_by([stock: st], asc: coalesce(st.stock, 0))
-    |> with_stock()
-    |> Repo.all()
   end
 
   @doc """
@@ -560,6 +578,9 @@ defmodule Zahlungs.Catalog do
   def list_categories do
     categories_query() |> order_by(:name) |> Repo.all()
   end
+
+  @doc "Counts the (non-deleted) categories, in the database."
+  def count_categories, do: Repo.aggregate(categories_query(), :count)
 
   @doc "Returns `{name, id}` tuples for use in select inputs."
   def category_options do

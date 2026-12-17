@@ -388,6 +388,25 @@ defmodule Zahlungs.CatalogTest do
       assert Zahlungs.Repo.get(Zahlungs.Catalog.Product, product.id)
     end
 
+    test "low stock can be counted and the list cut to the lowest few" do
+      for stock <- [4, 0, 3, 2] do
+        product_fixture(stock: stock)
+      end
+
+      _high = product_fixture(stock: 50)
+
+      assert Catalog.count_low_stock_products(store_scope(), 5) == 4
+
+      lowest = Catalog.list_low_stock_products(store_scope(), 5, limit: 2)
+      assert Enum.map(lowest, & &1.stock) == [0, 2]
+    end
+
+    test "count_categories/0 counts the organization's categories in the database" do
+      before = Catalog.count_categories()
+      category_fixture()
+      assert Catalog.count_categories() == before + 1
+    end
+
     test "list_low_stock_products/1 returns only low active stock" do
       _high = product_fixture(stock: 50)
       low = product_fixture(stock: 2)

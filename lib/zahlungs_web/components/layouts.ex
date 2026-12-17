@@ -119,7 +119,7 @@ defmodule ZahlungsWeb.Layouts do
         :if={@current_user.role != "superadmin"}
         title="Kasir"
         links={
-          [{"Home", ~p"/home"} | cashier_links()] ++
+          [{"Beranda", ~p"/home"} | cashier_links()] ++
             [{"Riwayat layanan", ~p"/services/history"}] ++ commission_link(@current_user)
         }
       />
@@ -129,10 +129,10 @@ defmodule ZahlungsWeb.Layouts do
         <p class="px-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Akun</p>
         <p class="truncate px-3 py-1 text-sm text-gray-500">{@current_user.email}</p>
         <.link :if={@current_user.role != "superadmin"} href={~p"/users/settings"} class="drawer-link">
-          Profile
+          Profil
         </.link>
         <.form for={%{}} action={~p"/users/log_out"} method="delete">
-          <button type="submit" class="drawer-link text-left text-red-700">Log out</button>
+          <button type="submit" class="drawer-link text-left text-red-700">Keluar</button>
         </.form>
       </div>
     </aside>
@@ -153,11 +153,11 @@ defmodule ZahlungsWeb.Layouts do
 
   defp cashier_links do
     [
-      {"Cashier", ~p"/cashier"},
+      {"Kasir", ~p"/cashier"},
       {"Layanan", ~p"/services"},
-      {"Sales", ~p"/sales"},
-      {"Shifts", ~p"/shifts"},
-      {"Catalog", ~p"/catalog"}
+      {"Penjualan", ~p"/sales"},
+      {"Shift", ~p"/shifts"},
+      {"Katalog", ~p"/catalog"}
     ]
   end
 
@@ -167,21 +167,21 @@ defmodule ZahlungsWeb.Layouts do
 
   defp admin_links do
     [
-      {"Products", ~p"/products"},
-      {"Categories", ~p"/categories"},
-      {"Users", ~p"/admin/users"},
-      {"Stores", ~p"/admin/stores"},
+      {"Produk", ~p"/products"},
+      {"Kategori", ~p"/categories"},
+      {"Pengguna", ~p"/admin/users"},
+      {"Toko", ~p"/admin/stores"},
       {"Daftar Cabang", ~p"/admin/stores/register"},
       {"Riwayat login", ~p"/admin/logins"},
-      {"Suppliers", ~p"/admin/suppliers"},
+      {"Pemasok", ~p"/admin/suppliers"},
       {"Pelanggan", ~p"/admin/customers"},
       {"Metode pembayaran", ~p"/admin/payment-methods"},
       {"Promo", ~p"/admin/promotions"},
       {"Produk layanan", ~p"/admin/services"},
       {"Deposit", ~p"/admin/deposits"},
-      {"Reports", ~p"/reports/sales"},
-      {"Stock", ~p"/reports/stock"},
-      {"Consignment", ~p"/reports/consignment"},
+      {"Laporan penjualan", ~p"/reports/sales"},
+      {"Laporan stok", ~p"/reports/stock"},
+      {"Laporan titipan", ~p"/reports/consignment"},
       {"Laporan layanan", ~p"/reports/services"},
       {"Komisi kasir", ~p"/reports/commissions"},
       {"Laporan piutang", ~p"/reports/receivables"},

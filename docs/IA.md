@@ -96,29 +96,29 @@ Urutan link disesuaikan peran:
 
 | Link        | Guest | Cashier | Admin | Tujuan                 |
 | ----------- | :---: | :-----: | :---: | ---------------------- |
-| Home        |   –   |    ✓    |   ✓   | `/home`                |
-| Cashier     |   –   |    ✓    |   ✓   | `/cashier`             |
+| Beranda     |   –   |    ✓    |   ✓   | `/home`                |
+| Kasir       |   –   |    ✓    |   ✓   | `/cashier`             |
 | Layanan     |   –   |    ✓    |   ✓   | `/services`            |
 | Riwayat layanan | – |    ✓    |   ✓   | `/services/history`    |
-| Catalog     |   –   |    ✓    |   ✓   | `/catalog`             |
-| Sales       |   –   |    ✓    |   ✓   | `/sales`               |
-| Shifts      |   –   |    ✓    |   ✓   | `/shifts`              |
-| Products    |   –   |    –    |   ✓   | `/products`            |
-| Categories  |   –   |    –    |   ✓   | `/categories`          |
-| Users       |   –   |    –    |   ✓   | `/admin/users`         |
-| Stores      |   –   |    –    |   ✓   | `/admin/stores`        |
-| Suppliers   |   –   |    –    |   ✓   | `/admin/suppliers`     |
+| Katalog     |   –   |    ✓    |   ✓   | `/catalog`             |
+| Penjualan   |   –   |    ✓    |   ✓   | `/sales`               |
+| Shift       |   –   |    ✓    |   ✓   | `/shifts`              |
+| Produk      |   –   |    –    |   ✓   | `/products`            |
+| Kategori    |   –   |    –    |   ✓   | `/categories`          |
+| Pengguna    |   –   |    –    |   ✓   | `/admin/users`         |
+| Toko        |   –   |    –    |   ✓   | `/admin/stores`        |
+| Pemasok     |   –   |    –    |   ✓   | `/admin/suppliers`     |
 | Produk layanan | – |    –    |   ✓   | `/admin/services`      |
 | Deposit     |   –   |    –    |   ✓   | `/admin/deposits`      |
-| Reports     |   –   |    –    |   ✓   | `/reports/sales`       |
-| Stock       |   –   |    –    |   ✓   | `/reports/stock`       |
-| Consignment |   –   |    –    |   ✓   | `/reports/consignment` |
+| Laporan penjualan |   –   |    –    |   ✓   | `/reports/sales`       |
+| Laporan stok |   –   |    –    |   ✓   | `/reports/stock`       |
+| Laporan titipan |   –   |    –    |   ✓   | `/reports/consignment` |
 | Laporan layanan | – |   –    |   ✓   | `/reports/services`    |
 | Komisi kasir | –   |    –    |   ✓   | `/reports/commissions` |
 | Komisi saya |   –   |    ✓    |   –   | `/commissions`         |
-| Profile     |   –   |    ✓    |   ✓   | `/users/settings`      |
-| Log in      |   ✓   |    –    |   –   | `/users/log_in`        |
-| Log out     |   –   |    ✓    |   ✓   | DELETE `/users/log_out`|
+| Profil      |   –   |    ✓    |   ✓   | `/users/settings`      |
+| Masuk       |   ✓   |    –    |   –   | `/users/log_in`        |
+| Keluar      |   –   |    ✓    |   ✓   | DELETE `/users/log_out`|
 
 ## 4. Hierarki Konten per Halaman
 
@@ -275,9 +275,9 @@ Kelola user (admin):
 
 ## Tampilan tablet (kasir)
 
-- **Bar atas:** Cashier, Sales, Shifts, Catalog selalu satu ketukan; toko aktif;
+- **Bar atas:** Kasir, Layanan, Penjualan, Shift, Katalog selalu satu ketukan; toko aktif;
   tombol **Menu** membuka laci berisi semua link, dikelompokkan *Kasir* / *Admin*
-  / *Akun* (Profile, Log out).
+  / *Akun* (Profil, Keluar).
 - **/cashier, mendatar** (lebar >= 1024, atau >= 768 posisi landscape): produk
   di kiri, keranjang + pembayaran di kanan dan tetap terlihat saat digulir.
 - **/cashier, tegak:** produk memenuhi layar; bilah bawah menampilkan jumlah
