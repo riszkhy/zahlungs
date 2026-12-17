@@ -149,6 +149,14 @@ defmodule ZahlungsWeb.ShiftLive.Index do
 
     <.modal :if={@live_action == :show and @shift} id="shift-modal" show on_cancel={JS.patch(~p"/shifts")}>
       <h3 class="text-lg font-semibold">Shift #{@shift.id}</h3>
+      <.link
+        href={~p"/shifts/#{@shift.id}/print"}
+        target="_blank"
+        rel="noopener"
+        class="text-sm font-medium text-green-700 underline"
+      >
+        {if @shift.status == "open", do: "Cetak laporan X", else: "Cetak laporan Z"}
+      </.link>
       <p class="text-sm text-gray-600">{cashier_name(@shift.user)}</p>
       <p class="text-xs text-gray-400">
         {cashier_name(@shift.user)} · opened {fmt(@shift.opened_at, @shift.store)} · closed {fmt(@shift.closed_at, @shift.store)}

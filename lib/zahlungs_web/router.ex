@@ -86,6 +86,7 @@ defmodule ZahlungsWeb.Router do
     end
 
     get "/sales/:id/receipt", ReceiptController, :show
+    get "/shifts/:id/print", ShiftReportController, :show
     get "/services/:id/receipt", ServiceReceiptController, :show
     get "/customer_payments/:id/receipt", CustomerPaymentReceiptController, :show
 

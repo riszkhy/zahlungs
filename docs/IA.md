@@ -49,7 +49,8 @@ Aturan akses berlapis (router):
 │   │           └── /sales/:id/receipt   Struk versi cetak
 │   ├── /customer_payments/:id/receipt   Struk pelunasan piutang versi cetak
 │   ├── /shifts                 Riwayat shift (cashier: milik sendiri; admin: semua)
-│   │     └── /shifts/:id       Detail: rekonsiliasi, transaksi, gerakan kas
+│   │     ├── /shifts/:id       Detail: rekonsiliasi, transaksi, gerakan kas
+│   │     └── /shifts/:id/print Laporan X (shift buka) / Z (shift tutup), kertas thermal 58 mm
 │   └── /users/settings         Profil: ubah nama, email, password
 │
 └── Back-office (admin only)
