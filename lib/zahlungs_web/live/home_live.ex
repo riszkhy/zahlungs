@@ -17,9 +17,9 @@ defmodule ZahlungsWeb.HomeLive do
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
-    summary = Sales.sales_summary_today(scope)
     admin? = socket.assigns.current_user.role == "admin"
     overview = if admin?, do: Home.admin_overview(scope)
+    summary = if overview, do: overview.sales_today, else: Sales.sales_summary_today(scope)
 
     {:ok,
      socket
@@ -29,20 +29,33 @@ defmodule ZahlungsWeb.HomeLive do
      |> assign(:admin?, admin?)
      |> assign(:only_cash?, only_cash?(socket.assigns.current_user))
      |> assign(:overview, overview)
-     |> assign(:active_products, Catalog.count_products(scope, active: true))
-     |> assign(:low_stock, low_stock_count(scope, overview))
-     |> assign(:low_stock_products, low_stock_list(scope, admin?))
-     |> assign(:low_stock_threshold, @low_stock_threshold)
-     |> assign(:categories, if(admin?, do: Catalog.count_categories()))
+     |> assign_catalog(scope, overview)
      |> assign(:sales_today_total, ZahlungsWeb.CoreComponents.format_money(summary.total))
      |> assign(:sales_today_count, summary.count)
      |> assign_shift()}
   end
 
-  defp low_stock_count(_scope, %{actions: actions}), do: actions[:low_stock]
+  # The catalog figures are an admin's: a cashier's home reads none of them.
+  defp assign_catalog(socket, _scope, nil), do: socket
 
-  defp low_stock_count(scope, nil),
-    do: Catalog.count_low_stock_products(scope, @low_stock_threshold)
+  defp assign_catalog(socket, scope, overview) do
+    assign(socket,
+      active_products: Catalog.count_products(scope, active: true),
+      low_stock: overview.actions[:low_stock],
+      low_stock_products:
+        Catalog.list_low_stock_products(scope, @low_stock_threshold, limit: @low_stock_shown),
+      categories: Catalog.count_categories()
+    )
+  end
+
+  defp cashier_shortcuts do
+    [
+      {"Kasir", ~p"/cashier"},
+      {"Layanan", ~p"/services"},
+      {"Riwayat layanan", ~p"/services/history"},
+      {"Komisi saya", ~p"/commissions"}
+    ]
+  end
 
   # What each "Perlu tindakan" count is called, and where it is dealt with.
   defp action_row(:long_shifts), do: {"Shift terbuka lebih dari 24 jam", ~p"/shifts"}
@@ -55,12 +68,6 @@ defmodule ZahlungsWeb.HomeLive do
   defp action_row(:low_stock), do: {"Produk stok menipis", ~p"/reports/stock"}
 
   defp pending_actions(actions), do: Enum.filter(actions, fn {_key, count} -> count > 0 end)
-
-  # Only an admin sees the list (and can restock); a cashier sees the count.
-  defp low_stock_list(scope, true = _admin?),
-    do: Catalog.list_low_stock_products(scope, @low_stock_threshold, limit: @low_stock_shown)
-
-  defp low_stock_list(_scope, _admin?), do: []
 
   # The user's own open shift, wherever it is, and what it has sold so far.
   defp assign_shift(socket) do
@@ -205,30 +212,21 @@ defmodule ZahlungsWeb.HomeLive do
       />
     </div>
 
-    <div :if={!@admin?} class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-3">
-      <.stat_card
-        id="card-products"
-        label="Produk aktif"
-        value={@active_products}
-        accent="text-blue-600"
-        navigate={~p"/catalog"}
-      />
-      <.stat_card
-        id="card-low-stock"
-        label="Stok menipis"
-        value={@low_stock}
-        accent="text-amber-600"
-        hint={"stok ≤ #{@low_stock_threshold} unit"}
-      />
-      <.stat_card
-        id="card-sales"
-        label={if @current_scope.store, do: "Penjualan toko hari ini", else: "Penjualan semua toko hari ini"}
-        value={@sales_today_total}
-        accent="text-green-600"
-        hint={"#{@sales_today_count} transaksi"}
-        navigate={~p"/sales"}
-      />
-    </div>
+    <nav :if={!@admin?} id="cashier-shortcuts" class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Pintasan">
+      <.link
+        :for={{label, path} <- cashier_shortcuts()}
+        navigate={path}
+        class="flex min-h-12 items-center justify-center rounded-lg border border-green-300 bg-white px-3 py-3 text-center font-medium text-green-800 shadow-sm hover:bg-green-50"
+      >
+        {label}
+      </.link>
+    </nav>
+
+    <p :if={!@admin?} id="store-sales" class="mt-6 text-sm text-gray-600">
+      Penjualan toko hari ini:
+      <span class="font-semibold text-gray-800">{@sales_today_total}</span>
+      · {@sales_today_count} transaksi
+    </p>
 
     <div
       :if={@admin? and @low_stock_products != []}
@@ -265,12 +263,12 @@ defmodule ZahlungsWeb.HomeLive do
       </.link>
     </div>
 
-    <h3 class="mt-8 font-semibold text-gray-700">Pintasan</h3>
-    <div class="mt-3 flex flex-wrap gap-2">
+    <h3 :if={@admin?} class="mt-8 font-semibold text-gray-700">Pintasan</h3>
+    <div :if={@admin?} class="mt-3 flex flex-wrap gap-2">
       <.link navigate={~p"/catalog"} class="chip">Katalog</.link>
       <.link navigate={~p"/users/settings"} class="chip">Profil</.link>
-      <.link :if={@admin?} navigate={~p"/products"} class="chip">Kelola produk</.link>
-      <.link :if={@admin?} navigate={~p"/categories"} class="chip">Kelola kategori</.link>
+      <.link navigate={~p"/products"} class="chip">Kelola produk</.link>
+      <.link navigate={~p"/categories"} class="chip">Kelola kategori</.link>
     </div>
     """
   end

@@ -67,8 +67,6 @@ defmodule ZahlungsWeb.HomeLiveTest do
       response = conn |> log_in_user(user) |> get("/home") |> html_response(200)
 
       assert response =~ "Budi Santoso"
-      assert response =~ "Produk aktif"
-      assert response =~ "Stok menipis"
       assert response =~ "Penjualan toko hari ini"
       assert response =~ ~r/<title[^>]*>\s*Beranda/
 
@@ -86,20 +84,8 @@ defmodule ZahlungsWeb.HomeLiveTest do
       assert response =~ user.email
     end
 
-    test "the summary cards lead to the screens behind them", %{conn: conn} do
-      cashier = conn |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
-
-      assert card_tag(cashier, "card-products") =~ ~s(href="/catalog")
-      assert card_tag(cashier, "card-sales") =~ ~s(href="/sales")
-
-      # The stock report is for admins: a plain card. Categories are an
-      # admin's business, so a cashier doesn't get that card at all.
-      tag = card_tag(cashier, "card-low-stock")
-      assert String.starts_with?(tag, "<div")
-      refute tag =~ "href"
-      refute cashier =~ ~s(id="card-categories")
-
-      admin = build_conn() |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+    test "an admin's small cards lead to the screens behind them", %{conn: conn} do
+      admin = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
 
       assert card_tag(admin, "card-products") =~ ~s(href="/products")
       assert card_tag(admin, "card-categories") =~ ~s(href="/categories")
@@ -200,6 +186,35 @@ defmodule ZahlungsWeb.HomeLiveTest do
       response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
 
       assert section(response, "needs-action") =~ ~s(href="/reports/receivables?overdue=true")
+    end
+
+    test "a cashier gets big shortcuts and one sales line", %{conn: conn} do
+      response = conn |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
+
+      [nav] = Regex.run(~r{<nav[^>]*id="cashier-shortcuts".*?</nav>}s, response)
+
+      for path <- ~w(/cashier /services /services/history /commissions) do
+        assert nav =~ ~s(href="#{path}")
+      end
+
+      assert nav =~ "min-h-12"
+
+      [line] = Regex.run(~r{<p[^>]*id="store-sales".*?</p>}s, response)
+      assert line =~ "Penjualan toko hari ini"
+      assert line =~ "transaksi"
+    end
+
+    test "a cashier never sees the admin sections", %{conn: conn} do
+      cashier = user_on_shift_fixture()
+      open_since(Zahlungs.Shifts.current_shift(cashier), ~N[2026-01-01 00:00:00])
+      product_fixture(stock: 1)
+
+      response = conn |> log_in_user(cashier) |> get("/home") |> html_response(200)
+
+      for id <- ~w(needs-action open-shifts sales-today card-products card-low-stock
+                   card-categories low-stock-list) do
+        refute response =~ ~s(id="#{id}"), "#{id} shown to a cashier"
+      end
     end
 
     test "shows admin shortcuts only for admins", %{conn: conn} do
