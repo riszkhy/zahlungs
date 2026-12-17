@@ -14,7 +14,7 @@ defmodule ZahlungsWeb.ShiftReportButtonsTest do
 
     socket = CashierLive |> mount_live(cashier) |> event("toggle_close")
     html = html(socket)
-    assert html =~ "Cetak laporan X"
+    assert html =~ "Cetak laporan sementara"
     assert html =~ "/shifts/#{shift.id}/print"
 
     html =
@@ -22,7 +22,7 @@ defmodule ZahlungsWeb.ShiftReportButtonsTest do
       |> event("close_shift", %{"counted_cash" => "0", "note" => ""})
       |> html()
 
-    assert html =~ "Cetak laporan Z"
+    assert html =~ "Cetak laporan tutup shift"
     assert html =~ "/shifts/#{shift.id}/print"
   end
 
@@ -35,10 +35,10 @@ defmodule ZahlungsWeb.ShiftReportButtonsTest do
     end
 
     html = html(show.())
-    assert html =~ "Cetak laporan X"
+    assert html =~ "Cetak laporan sementara"
     assert html =~ "/shifts/#{shift.id}/print"
 
     {:ok, _} = Shifts.close_shift(shift, "0")
-    assert html(show.()) =~ "Cetak laporan Z"
+    assert html(show.()) =~ "Cetak laporan tutup shift"
   end
 end

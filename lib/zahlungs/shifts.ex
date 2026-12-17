@@ -425,6 +425,98 @@ defmodule Zahlungs.Shifts do
     |> then(&Map.put(&1, :net, &1.sales_total))
   end
 
+  @daily_money ~w(opening_cash sales_total cash_total noncash_total credit_total
+                  credit_down_payment payments_cash payments_noncash cash_in cash_out
+                  service_total service_cash_total expected_cash gross promo_discount
+                  manual_discount tax net)a
+
+  @doc """
+  The daily Z report of the scope's store: every shift opened on the store-local
+  `date` (a night shift stays wholly on the day it was opened), each with its
+  `shift_report/1`, and their `totals` — the sum of those reports, so the day
+  always equals its shift slips. `counted_cash`, `variance` and
+  `closed_expected_cash` sum the closed shifts only (nil when none is closed);
+  `final?` is false while a shift of the day is still open (`open_shifts`).
+  `{:error, :no_store}` for an admin looking at all stores. Read only.
+  """
+  def daily_report(%Scope{} = scope, %Date{} = date) do
+    case Scope.store_id(scope) do
+      nil ->
+        {:error, :no_store}
+
+      store_id ->
+        {from, to} = Zahlungs.LocalTime.day_range(date, date, scope.store)
+
+        shifts =
+          Repo.all(
+            from s in Shift,
+              where: s.store_id == ^store_id and s.opened_at >= ^from and s.opened_at <= ^to,
+              order_by: [asc: s.opened_at, asc: s.id],
+              preload: [:user, :store]
+          )
+
+        rows = Enum.map(shifts, &%{shift: &1, report: shift_report(&1)})
+        open = Enum.filter(shifts, &(&1.status == "open"))
+
+        {:ok,
+         %{
+           store: scope.store,
+           date: date,
+           shifts: rows,
+           open_shifts: open,
+           final?: open == [],
+           totals: daily_totals(rows)
+         }}
+    end
+  end
+
+  defp daily_totals(rows) do
+    reports = Enum.map(rows, & &1.report)
+    closed = Enum.filter(rows, &(&1.shift.status == "closed"))
+    sum = fn values -> Enum.reduce(values, Decimal.new(0), &Decimal.add(to_decimal(&1), &2)) end
+    closed_sum = fn fun -> if closed == [], do: nil, else: sum.(Enum.map(closed, fun)) end
+
+    @daily_money
+    |> Map.new(fn key -> {key, sum.(Enum.map(reports, & &1[key]))} end)
+    |> Map.merge(%{
+      transactions: reports |> Enum.map(& &1.transactions) |> Enum.sum(),
+      service_count: reports |> Enum.map(& &1.service_count) |> Enum.sum(),
+      returns: sum_status(reports, :returns),
+      voids: sum_status(reports, :voids),
+      by_method: merge_pairs(reports, :by_method, @methods),
+      cash_out_by_category: merge_pairs(reports, :cash_out_by_category, @cash_out_order),
+      transfers: merge_pairs(reports, :transfers, nil),
+      counted_cash: closed_sum.(& &1.shift.counted_cash),
+      variance: closed_sum.(& &1.shift.variance),
+      closed_expected_cash: closed_sum.(& &1.report.expected_cash)
+    })
+  end
+
+  defp sum_status(reports, key) do
+    Enum.reduce(reports, %{count: 0, total: Decimal.new(0), after_close: 0}, fn report, acc ->
+      %{count: c, total: t, after_close: a} = report[key]
+
+      %{
+        count: acc.count + c,
+        total: Decimal.add(acc.total, to_decimal(t)),
+        after_close: acc.after_close + a
+      }
+    end)
+  end
+
+  # Merges `[{key, amount}]` lists; `order` fixes the order (nil = by key).
+  defp merge_pairs(reports, field, order) do
+    merged =
+      reports
+      |> Enum.flat_map(& &1[field])
+      |> Enum.reduce(%{}, fn {k, v}, acc ->
+        Map.update(acc, k, to_decimal(v), &Decimal.add(&1, to_decimal(v)))
+      end)
+
+    keys = order || merged |> Map.keys() |> Enum.sort()
+    for k <- keys, total = merged[k], not zero?(total), do: {k, total}
+  end
+
   defp status_totals(shift_id, status) do
     Repo.one(
       from s in Sale,

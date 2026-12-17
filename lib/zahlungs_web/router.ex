@@ -117,6 +117,7 @@ defmodule ZahlungsWeb.Router do
     get "/admin/services/export.xlsx", ServiceProductExportController, :show
     get "/admin/stores/:id/tables/print", TablePrintController, :show
     get "/admin/stores/:id/tables/pdf", TablePrintController, :pdf
+    get "/reports/daily-z/print", DailyZReportController, :show
 
     live_session :require_admin_user,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_admin}] do
@@ -168,6 +169,7 @@ defmodule ZahlungsWeb.Router do
       live "/reports/services", ReportLive.Services, :index
       live "/reports/commissions", ReportLive.Commissions, :index
       live "/reports/receivables", ReportLive.Receivables, :index
+      live "/reports/daily-z", ReportLive.DailyZ, :index
     end
   end
 

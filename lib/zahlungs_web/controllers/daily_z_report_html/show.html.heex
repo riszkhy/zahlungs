@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rekap harian {Calendar.strftime(@report.date, "%d/%m/%Y")}</title>
+    <.slip_style />
+  </head>
+  <body>
+    <div class="noprint"><button onclick="window.print()">Cetak</button></div>
+
+    <h1>{@report.store.name}</h1>
+    <p :if={@report.store.address not in [nil, ""]} class="muted">{@report.store.address}</p>
+    <p class="c b">
+      {if @report.final?, do: "REKAP HARIAN", else: "REKAP HARIAN (sementara)"}
+    </p>
+    <p :if={!@report.final?} class="c">Bukan laporan akhir</p>
+    <p :for={shift <- @report.open_shifts} class="c">Belum tutup: #{shift.id} {cashier(shift)}</p>
+
+    <div class="line"></div>
+    <div class="row"><span>Tanggal</span><span>{Calendar.strftime(@report.date, "%d/%m/%Y")}</span></div>
+    <div class="row"><span>Jumlah shift</span><span>{length(@report.shifts)}</span></div>
+    <div class="row"><span>Dicetak</span><span>{Calendar.strftime(@printed_at, "%d/%m/%Y %H:%M")}</span></div>
+
+    <p :if={@report.shifts == []} class="c">Belum ada shift pada tanggal ini.</p>
+
+    <.figures report={@report.totals} />
+
+    <div class="line"></div>
+    <div class="row b">
+      <span>Kas seharusnya</span><span>{format_money(@report.totals.expected_cash)}</span>
+    </div>
+    <div :if={@report.totals.counted_cash && !@report.final?} class="row">
+      <span>Kas seharusnya (shift tutup)</span>
+      <span>{format_money(@report.totals.closed_expected_cash)}</span>
+    </div>
+    <div :if={@report.totals.counted_cash} class="row">
+      <span>Kas dihitung</span><span>{format_money(@report.totals.counted_cash)}</span>
+    </div>
+    <div :if={@report.totals.counted_cash} class="row b">
+      <span>Total selisih</span><span>{variance_text(@report.totals.variance)}</span>
+    </div>
+
+    <h2 :if={@report.shifts != []}>Per shift</h2>
+    <div :for={%{shift: shift} <- @report.shifts}>
+      <div>#{shift.id} {cashier(shift)}</div>
+      <div class="row sub">
+        <span>{hm(shift.opened_at, @report.store)}–{hm(shift.closed_at, @report.store)}</span>
+        <span>{if shift.status == "open", do: "masih buka", else: variance_text(shift.variance)}</span>
+      </div>
+    </div>
+
+    <div class="sign">
+      <div>Disusun</div>
+      <div>Pemilik/Supervisor</div>
+    </div>
+  </body>
+</html>
