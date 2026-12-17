@@ -33,6 +33,20 @@ defmodule ZahlungsWeb.HomeLiveTest do
     tag
   end
 
+  # The markup of the `<section>` with this id.
+  defp section(response, id) do
+    case Regex.run(~r{<section[^>]*id="#{id}".*?</section>}s, response) do
+      [section] -> section
+      nil -> flunk("no section #{id}")
+    end
+  end
+
+  defp open_since(shift, at) do
+    Zahlungs.Repo.update_all(from(s in Zahlungs.Shifts.Shift, where: s.id == ^shift.id),
+      set: [opened_at: at]
+    )
+  end
+
   defp sell(user, product, quantity) do
     {:ok, sale} =
       Sales.create_sale(user, [%{product_id: product.id, quantity: quantity}], %{
@@ -88,9 +102,7 @@ defmodule ZahlungsWeb.HomeLiveTest do
       admin = build_conn() |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
 
       assert card_tag(admin, "card-products") =~ ~s(href="/products")
-      assert card_tag(admin, "card-low-stock") =~ ~s(href="/reports/stock")
       assert card_tag(admin, "card-categories") =~ ~s(href="/categories")
-      assert card_tag(admin, "card-sales") =~ ~s(href="/sales")
     end
 
     test "the low stock card counts every product, the list shows the lowest five",
@@ -104,8 +116,9 @@ defmodule ZahlungsWeb.HomeLiveTest do
 
       response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
 
-      [card] = Regex.run(~r{<(?:a|div)[^>]*id="card-low-stock".*?</(?:a|div)>}s, response)
-      assert card =~ ~r/>\s*7\s*</
+      needs = section(response, "needs-action")
+      assert needs =~ ~s(href="/reports/stock")
+      assert needs =~ ~r/>\s*7\s*</
 
       [list] = Regex.run(~r{<div[^>]*id="low-stock-list".*?</div>}s, response)
       assert length(Regex.scan(~r/<li/, list)) == 5
@@ -122,6 +135,71 @@ defmodule ZahlungsWeb.HomeLiveTest do
 
       [list] = Regex.run(~r{<div[^>]*id="low-stock-list".*?</div>}s, response)
       refute list =~ "Lihat semua"
+    end
+
+    test "an admin's home has today's sales, what needs doing and the open shifts",
+         %{conn: conn} do
+      cashier = user_on_shift_fixture(%{name: "Sari Kasir"})
+      shift = Zahlungs.Shifts.current_shift(cashier)
+      open_since(shift, NaiveDateTime.add(NaiveDateTime.utc_now(), -2 * 86_400))
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      assert section(response, "sales-today") =~ "Penjualan hari ini"
+
+      needs = section(response, "needs-action")
+      assert needs =~ ~s(href="/shifts")
+      assert needs =~ "Shift terbuka lebih dari 24 jam"
+
+      shifts = section(response, "open-shifts")
+      assert shifts =~ ~s(href="/shifts/#{shift.id}")
+      assert shifts =~ "Sari Kasir"
+      assert shifts =~ "lebih dari 24 jam"
+    end
+
+    test "nothing to do says so", %{conn: conn} do
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      assert section(response, "needs-action") =~ "Tidak ada yang perlu diurus."
+      assert section(response, "open-shifts") =~ "Tidak ada shift yang buka."
+    end
+
+    test "all stores lists each store's sales", %{conn: conn} do
+      other = Zahlungs.StoresFixtures.store_fixture(%{name: "Toko Contoh Dua"})
+
+      response =
+        conn
+        |> log_in_user(admin_fixture())
+        |> Plug.Test.init_test_session(%{store_id: "all"})
+        |> get("/home")
+        |> html_response(200)
+
+      sales = section(response, "sales-today")
+      assert sales =~ Zahlungs.StoresFixtures.default_store().name
+      assert sales =~ other.name
+    end
+
+    test "overdue receivables link to the filtered report", %{conn: conn} do
+      cashier = user_on_shift_fixture()
+      customer = Zahlungs.CustomersFixtures.customer_fixture()
+      product = product_fixture(price: Decimal.new("5000"), stock: 10)
+      today = Zahlungs.LocalTime.today(Zahlungs.StoresFixtures.default_store())
+
+      {:ok, sale} =
+        Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+          payment_method: "credit",
+          customer_id: customer.id,
+          amount_paid: "",
+          due_date: Date.add(today, 30)
+        })
+
+      Zahlungs.Repo.update_all(from(s in Zahlungs.Sales.Sale, where: s.id == ^sale.id),
+        set: [due_date: Date.add(today, -3)]
+      )
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      assert section(response, "needs-action") =~ ~s(href="/reports/receivables?overdue=true")
     end
 
     test "shows admin shortcuts only for admins", %{conn: conn} do
