@@ -42,7 +42,7 @@ defmodule Zahlungs.Home do
         long_shifts: Enum.count(open_shifts, & &1.long?),
         refunds_due: length(Services.list_refunds_due(scope)),
         in_review: Services.count_in_review(scope),
-        overdue_receivables: length(Customers.receivables_report(overdue_only: true).rows),
+        overdue_receivables: Customers.count_overdue(),
         low_stock: Catalog.count_low_stock_products(scope, @low_stock_threshold)
       ],
       open_shifts: open_shifts

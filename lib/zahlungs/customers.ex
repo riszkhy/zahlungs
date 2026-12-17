@@ -619,6 +619,93 @@ defmodule Zahlungs.Customers do
     %{rows: rows, total: rows |> Enum.map(& &1.balance) |> add_up()}
   end
 
+  @doc """
+  How many customers of the organization have something overdue: the customers
+  `receivables_report(overdue_only: true)` lists, by the same rule (repayments
+  settle the oldest notes first; a note is overdue past its due date on its
+  store's clock). A fixed number of queries, however many customers owe.
+  """
+  def count_overdue do
+    stores = Map.new(Stores.list_stores(), &{&1.id, &1})
+
+    latest_today =
+      stores
+      |> Map.values()
+      |> Enum.map(&LocalTime.today/1)
+      |> Enum.max(Date, fn -> LocalTime.today() end)
+
+    candidates =
+      Repo.all(
+        from s in Sale,
+          where:
+            s.store_id in ^Map.keys(stores) and s.payment_method == "credit" and
+              s.status == "completed" and not is_nil(s.customer_id) and
+              s.due_date < ^latest_today,
+          distinct: true,
+          select: s.customer_id
+      )
+
+    if candidates == [], do: 0, else: count_overdue_among(candidates, stores)
+  end
+
+  defp count_overdue_among(customer_ids, stores) do
+    notes =
+      Repo.all(
+        from s in Sale,
+          where:
+            s.customer_id in ^customer_ids and s.payment_method == "credit" and
+              s.status == "completed",
+          order_by: [asc: s.inserted_at, asc: s.id],
+          select: map(s, [:id, :customer_id, :store_id, :total, :amount_paid, :due_date])
+      )
+
+    paid =
+      totals_by_customer(
+        from(p in Payment,
+          where: p.customer_id in ^customer_ids and is_nil(p.cancelled_at),
+          group_by: p.customer_id,
+          select: {p.customer_id, sum(p.amount)}
+        )
+      )
+
+    handed_back =
+      totals_by_customer(
+        from(m in CashMovement,
+          where: m.customer_id in ^customer_ids and m.category == "customer_refund",
+          group_by: m.customer_id,
+          select: {m.customer_id, sum(m.amount)}
+        )
+      )
+
+    notes
+    |> Enum.group_by(& &1.customer_id)
+    |> Enum.count(fn {customer_id, customer_notes} ->
+      received =
+        Decimal.sub(
+          Map.get(paid, customer_id, Decimal.new(0)),
+          Map.get(handed_back, customer_id, Decimal.new(0))
+        )
+
+      overdue_left?(customer_notes, received, stores)
+    end)
+  end
+
+  # Walks the notes oldest first; a note is still owed while the cumulative
+  # debt up to it is more than what was received.
+  defp overdue_left?(notes, received, stores) do
+    notes
+    |> Enum.reduce_while(Decimal.new(0), fn note, from ->
+      to = Decimal.add(from, Decimal.sub(note.total, note.amount_paid))
+      store = Map.get(stores, note.store_id)
+
+      if Decimal.gt?(to, received) and note.due_date != nil and
+           Date.before?(note.due_date, LocalTime.today(store)),
+         do: {:halt, :overdue},
+         else: {:cont, to}
+    end)
+    |> Kernel.==(:overdue)
+  end
+
   defp totals_by_customer(query) do
     query |> Repo.all() |> Map.new(fn {id, amount} -> {id, dec(amount)} end)
   end

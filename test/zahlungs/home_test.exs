@@ -159,6 +159,64 @@ defmodule Zahlungs.HomeTest do
     assert Home.admin_overview(store_scope()).actions[:overdue_receivables] == before + 1
   end
 
+  # How many queries `fun` runs in this process.
+  defp count_queries(fun) do
+    me = self()
+    ref = make_ref()
+    handler = "count-queries-#{inspect(ref)}"
+
+    :telemetry.attach(
+      handler,
+      [:zahlungs, :repo, :query],
+      fn _, _, _, _ ->
+        if self() == me, do: send(me, {ref, :query})
+      end,
+      nil
+    )
+
+    try do
+      fun.()
+      count_messages(ref, 0)
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  defp count_messages(ref, n) do
+    receive do
+      {^ref, :query} -> count_messages(ref, n + 1)
+    after
+      0 -> n
+    end
+  end
+
+  test "the number of queries doesn't grow with debtors" do
+    {cashier, product} = cashier_in(default_store())
+    past = Date.add(LocalTime.today(default_store()), -3)
+
+    owe = fn ->
+      customer = customer_fixture()
+
+      {:ok, sale} =
+        Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+          payment_method: "credit",
+          customer_id: customer.id,
+          amount_paid: "",
+          due_date: Date.add(LocalTime.today(default_store()), 30)
+        })
+
+      Repo.update_all(from(s in Sale, where: s.id == ^sale.id), set: [due_date: past])
+    end
+
+    owe.()
+    one = count_queries(fn -> Home.admin_overview(store_scope()) end)
+
+    for _ <- 1..4, do: owe.()
+    five = count_queries(fn -> Home.admin_overview(store_scope()) end)
+
+    assert five == one
+  end
+
   test "actions keep their order" do
     overview = Home.admin_overview(store_scope())
 
