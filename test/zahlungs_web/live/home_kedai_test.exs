@@ -4,6 +4,7 @@ defmodule ZahlungsWeb.HomeKedaiTest do
   # sandbox holds until the test ends, which stalls a parallel table test.
   use ZahlungsWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Zahlungs.AccountsFixtures
   import Zahlungs.CatalogFixtures
   import Zahlungs.ServicesFixtures
@@ -76,6 +77,78 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       labels = conn |> shortcuts(ctx.cashier) |> Enum.map(&elem(&1, 0))
       assert "Penjualan" in labels
       refute "Layanan" in labels
+    end
+  end
+
+  describe "an admin's Perlu tindakan" do
+    defp coffee_admin(ctx) do
+      {:ok, admin} =
+        Zahlungs.Accounts.set_user_role(user_fixture(%{store_id: ctx.store.id}), "admin")
+
+      admin
+    end
+
+    defp needs_action(conn, admin) do
+      response = conn |> log_in_user(admin) |> get("/home") |> html_response(200)
+
+      case Regex.run(~r{<section[^>]*id="needs-action".*?</section>}s, response) do
+        [section] -> section
+        nil -> flunk("no needs-action section")
+      end
+    end
+
+    test "admin sees waiting table orders first in Perlu tindakan", %{conn: conn} = ctx do
+      {:ok, _} = place(ctx)
+      section = needs_action(conn, coffee_admin(ctx))
+
+      assert section =~ "Pesanan meja menunggu"
+      assert section =~ ~s(href="/cashier?pesanan=1")
+      refute section =~ "terlama"
+
+      [first_row | _] = Regex.scan(~r{<li.*?</li>}s, section) |> Enum.map(&hd/1)
+      assert first_row =~ "Pesanan meja menunggu"
+      assert first_row =~ ~r{>\s*1\s*<}
+    end
+
+    test "a long wait shows the oldest", %{conn: conn} = ctx do
+      {:ok, order} = place(ctx)
+
+      Zahlungs.Repo.update_all(
+        from(o in Zahlungs.TableOrders.Order, where: o.id == ^order.id),
+        set: [inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -15 * 60 - 5)]
+      )
+
+      assert needs_action(conn, coffee_admin(ctx)) =~ "terlama 15 mnt"
+    end
+
+    test "a retail store never shows the row", %{conn: conn} = ctx do
+      response = conn |> log_in_user(ctx.admin) |> get("/home") |> html_response(200)
+      refute response =~ "Pesanan meja"
+    end
+  end
+
+  describe "live counts" do
+    import ZahlungsWeb.LiveDriver
+
+    test "the counts follow new orders", ctx do
+      cashier_home = mount_live(ZahlungsWeb.HomeLive, ctx.cashier, connected: true)
+
+      admin_home =
+        mount_live(ZahlungsWeb.HomeLive, ctx.admin, store: ctx.store.id, connected: true)
+
+      assert cashier_home.assigns.table_orders_waiting == 0
+
+      {:ok, _} = place(ctx)
+      assert_receive {:table_orders_changed, store_id} = message
+      assert store_id == ctx.store.id
+
+      cashier_home = info(cashier_home, message)
+      assert cashier_home.assigns.table_orders_waiting == 1
+      assert html(cashier_home) =~ "Pesanan meja (1)"
+
+      admin_home = info(admin_home, message)
+      assert admin_home.assigns.overview.actions[:table_orders] == 1
+      assert html(admin_home) =~ "Pesanan meja menunggu"
     end
   end
 end
