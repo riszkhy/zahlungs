@@ -122,9 +122,22 @@ Urutan link disesuaikan peran:
 
 ## 4. Hierarki Konten per Halaman
 
-### /home — Dashboard
-1. Ringkasan penjualan hari ini (jumlah transaksi, total)
-2. Daftar stok rendah
+### /home — Beranda (beda per peran)
+**Admin:**
+1. Kartu shift sendiri
+2. **Penjualan hari ini** — total dan jumlah transaksi; saat "Semua toko" ditambah
+   tabel per toko (semua toko aktif, Rp 0 juga, hari ini menurut jam toko itu)
+3. **Perlu tindakan** — hanya yang ada isinya, tiap baris tautan: shift terbuka
+   > 24 jam (`/shifts`), layanan menunggu dikembalikan (`/services`), layanan
+   perlu keputusan admin (`/admin/deposits`), pelanggan dengan piutang lewat
+   jatuh tempo (`/reports/receivables?overdue=true`), produk stok menipis
+   (`/reports/stock`); kosong → "Tidak ada yang perlu diurus."
+4. **Shift yang masih buka** — kasir, sejak kapan, lama; > 24 jam ditandai
+5. Kartu kecil Produk aktif dan Kategori, daftar 5 stok terendah, pintasan
+
+**Kasir:** kartu shift, empat pintasan besar (Kasir, Layanan, Riwayat layanan,
+Komisi saya), satu baris "Penjualan toko hari ini". Tanpa angka katalog atau
+organisasi.
 
 ### /cashier — POS (inti aplikasi)
 1. **Shift gate** — tanpa shift terbuka: form modal awal (format ribuan)

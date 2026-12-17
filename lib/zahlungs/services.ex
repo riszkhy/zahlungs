@@ -1720,6 +1720,14 @@ defmodule Zahlungs.Services do
     )
   end
 
+  @doc "How many services of the scope's store(s) wait for an admin's review."
+  def count_in_review(%Scope{} = scope) do
+    Repo.aggregate(
+      from(t in for_store(Transaction, scope), where: not is_nil(t.review_reason)),
+      :count
+    )
+  end
+
   @doc """
   A cashier confirms the money of a service waiting for it
   (`Transaction.awaiting_refund?/1`) went back to the customer, on their open shift in the service's store. Cash refunded on the

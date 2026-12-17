@@ -642,6 +642,49 @@ defmodule Zahlungs.Sales do
     }
   end
 
+  @doc """
+  Today's completed sales per store: every active store of the scope (only the
+  scope's store when it has one), by name, `%{store, total, count}`, Rp 0
+  included. Each store's "today" is on its own clock. One query.
+  """
+  def sales_today_by_store(%Scope{} = scope) do
+    stores = if scope.store, do: [scope.store], else: Stores.list_active_stores()
+
+    case stores do
+      [] ->
+        []
+
+      stores ->
+        in_today =
+          Enum.reduce(stores, dynamic(false), fn store, acc ->
+            today = LocalTime.today(store)
+            {start, finish} = LocalTime.day_range(today, today, store)
+
+            dynamic(
+              [s],
+              ^acc or
+                (s.store_id == ^store.id and s.inserted_at >= ^start and
+                   s.inserted_at <= ^finish)
+            )
+          end)
+
+        totals =
+          Repo.all(
+            from s in Sale,
+              where: s.status == "completed",
+              where: ^in_today,
+              group_by: s.store_id,
+              select: {s.store_id, %{total: sum(s.total), count: count(s.id)}}
+          )
+          |> Map.new()
+
+        Enum.map(stores, fn store ->
+          row = Map.get(totals, store.id, %{total: 0, count: 0})
+          %{store: store, total: to_decimal(row.total), count: row.count}
+        end)
+    end
+  end
+
   ## Reporting
 
   # Completed sales of the scope's store(s) within the inclusive range of

@@ -8,7 +8,7 @@ defmodule ZahlungsWeb.HomeLive do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Catalog, LocalTime, Sales, Shifts, Stores}
+  alias Zahlungs.{Catalog, Home, LocalTime, Sales, Shifts, Stores}
 
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
@@ -17,8 +17,9 @@ defmodule ZahlungsWeb.HomeLive do
   @impl true
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
-    summary = Sales.sales_summary_today(scope)
     admin? = socket.assigns.current_user.role == "admin"
+    overview = if admin?, do: Home.admin_overview(scope)
+    summary = if overview, do: overview.sales_today, else: Sales.sales_summary_today(scope)
 
     {:ok,
      socket
@@ -27,21 +28,46 @@ defmodule ZahlungsWeb.HomeLive do
      |> assign(:store_label, (scope.store && scope.store.name) || "Semua toko")
      |> assign(:admin?, admin?)
      |> assign(:only_cash?, only_cash?(socket.assigns.current_user))
-     |> assign(:active_products, Catalog.count_products(scope, active: true))
-     |> assign(:low_stock, Catalog.count_low_stock_products(scope, @low_stock_threshold))
-     |> assign(:low_stock_products, low_stock_list(scope, admin?))
-     |> assign(:low_stock_threshold, @low_stock_threshold)
-     |> assign(:categories, if(admin?, do: Catalog.count_categories()))
+     |> assign(:overview, overview)
+     |> assign_catalog(scope, overview)
      |> assign(:sales_today_total, ZahlungsWeb.CoreComponents.format_money(summary.total))
      |> assign(:sales_today_count, summary.count)
      |> assign_shift()}
   end
 
-  # Only an admin sees the list (and can restock); a cashier sees the count.
-  defp low_stock_list(scope, true = _admin?),
-    do: Catalog.list_low_stock_products(scope, @low_stock_threshold, limit: @low_stock_shown)
+  # The catalog figures are an admin's: a cashier's home reads none of them.
+  defp assign_catalog(socket, _scope, nil), do: socket
 
-  defp low_stock_list(_scope, _admin?), do: []
+  defp assign_catalog(socket, scope, overview) do
+    assign(socket,
+      active_products: Catalog.count_products(scope, active: true),
+      low_stock: overview.actions[:low_stock],
+      low_stock_products:
+        Catalog.list_low_stock_products(scope, @low_stock_threshold, limit: @low_stock_shown),
+      categories: Catalog.count_categories()
+    )
+  end
+
+  defp cashier_shortcuts do
+    [
+      {"Kasir", ~p"/cashier"},
+      {"Layanan", ~p"/services"},
+      {"Riwayat layanan", ~p"/services/history"},
+      {"Komisi saya", ~p"/commissions"}
+    ]
+  end
+
+  # What each "Perlu tindakan" count is called, and where it is dealt with.
+  defp action_row(:long_shifts), do: {"Shift terbuka lebih dari 24 jam", ~p"/shifts"}
+  defp action_row(:refunds_due), do: {"Layanan menunggu dikembalikan", ~p"/services"}
+  defp action_row(:in_review), do: {"Layanan perlu keputusan admin", ~p"/admin/deposits"}
+
+  defp action_row(:overdue_receivables),
+    do: {"Pelanggan dengan piutang lewat jatuh tempo", ~p"/reports/receivables?overdue=true"}
+
+  defp action_row(:low_stock), do: {"Produk stok menipis", ~p"/reports/stock"}
+
+  defp pending_actions(actions), do: Enum.filter(actions, fn {_key, count} -> count > 0 end)
 
   # The user's own open shift, wherever it is, and what it has sold so far.
   defp assign_shift(socket) do
@@ -167,42 +193,40 @@ defmodule ZahlungsWeb.HomeLive do
       </div>
     </section>
 
-    <div class={[
-      "mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4",
-      if(@admin?, do: "lg:grid-cols-4", else: "lg:grid-cols-3")
-    ]}>
+    <.admin_overview :if={@admin?} overview={@overview} scope={@current_scope} />
+
+    <div :if={@admin?} class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
       <.stat_card
         id="card-products"
         label="Produk aktif"
         value={@active_products}
         accent="text-blue-600"
-        navigate={if @admin?, do: ~p"/products", else: ~p"/catalog"}
+        navigate={~p"/products"}
       />
       <.stat_card
-        id="card-low-stock"
-        label="Stok menipis"
-        value={@low_stock}
-        accent="text-amber-600"
-        hint={"stok ≤ #{@low_stock_threshold} unit"}
-        navigate={if @admin?, do: ~p"/reports/stock"}
-      />
-      <.stat_card
-        :if={@admin?}
         id="card-categories"
         label="Kategori"
         value={@categories}
         accent="text-gray-700"
         navigate={~p"/categories"}
       />
-      <.stat_card
-        id="card-sales"
-        label={if @current_scope.store, do: "Penjualan toko hari ini", else: "Penjualan semua toko hari ini"}
-        value={@sales_today_total}
-        accent="text-green-600"
-        hint={"#{@sales_today_count} transaksi"}
-        navigate={~p"/sales"}
-      />
     </div>
+
+    <nav :if={!@admin?} id="cashier-shortcuts" class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Pintasan">
+      <.link
+        :for={{label, path} <- cashier_shortcuts()}
+        navigate={path}
+        class="flex min-h-12 items-center justify-center rounded-lg border border-green-300 bg-white px-3 py-3 text-center font-medium text-green-800 shadow-sm hover:bg-green-50"
+      >
+        {label}
+      </.link>
+    </nav>
+
+    <p :if={!@admin?} id="store-sales" class="mt-6 text-sm text-gray-600">
+      Penjualan toko hari ini:
+      <span class="font-semibold text-gray-800">{@sales_today_total}</span>
+      · {@sales_today_count} transaksi
+    </p>
 
     <div
       :if={@admin? and @low_stock_products != []}
@@ -239,13 +263,91 @@ defmodule ZahlungsWeb.HomeLive do
       </.link>
     </div>
 
-    <h3 class="mt-8 font-semibold text-gray-700">Pintasan</h3>
-    <div class="mt-3 flex flex-wrap gap-2">
+    <h3 :if={@admin?} class="mt-8 font-semibold text-gray-700">Pintasan</h3>
+    <div :if={@admin?} class="mt-3 flex flex-wrap gap-2">
       <.link navigate={~p"/catalog"} class="chip">Katalog</.link>
       <.link navigate={~p"/users/settings"} class="chip">Profil</.link>
-      <.link :if={@admin?} navigate={~p"/products"} class="chip">Kelola produk</.link>
-      <.link :if={@admin?} navigate={~p"/categories"} class="chip">Kelola kategori</.link>
+      <.link navigate={~p"/products"} class="chip">Kelola produk</.link>
+      <.link navigate={~p"/categories"} class="chip">Kelola kategori</.link>
     </div>
+    """
+  end
+
+  attr :overview, :map, required: true
+  attr :scope, :map, required: true
+
+  # Today's sales, what needs doing, and the open shifts: an admin's view.
+  defp admin_overview(assigns) do
+    assigns = assign(assigns, :pending, pending_actions(assigns.overview.actions))
+
+    ~H"""
+    <section id="sales-today" class="mt-6 rounded-lg border border-gray-200 p-5">
+      <h3 class="font-semibold text-gray-700">Penjualan hari ini</h3>
+      <.link navigate={~p"/sales"} class="mt-2 block hover:underline">
+        <span class="text-3xl font-semibold text-green-600">
+          {format_money(@overview.sales_today.total)}
+        </span>
+        <span class="text-sm text-gray-500">· {@overview.sales_today.count} transaksi</span>
+      </.link>
+      <table :if={@overview.sales_by_store} class="mt-4 w-full text-sm">
+        <thead>
+          <tr class="text-left text-gray-500">
+            <th class="py-1 font-normal">Toko</th>
+            <th class="py-1 text-right font-normal">Total</th>
+            <th class="py-1 text-right font-normal">Transaksi</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          <tr :for={row <- @overview.sales_by_store}>
+            <td class="py-1 text-gray-800">{row.store.name}</td>
+            <td class="py-1 text-right text-gray-800">{format_money(row.total)}</td>
+            <td class="py-1 text-right text-gray-600">{row.count}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="needs-action" class="mt-6 rounded-lg border border-gray-200 p-5">
+      <h3 class="font-semibold text-gray-700">Perlu tindakan</h3>
+      <p :if={@pending == []} class="mt-2 text-sm text-gray-600">Tidak ada yang perlu diurus.</p>
+      <ul :if={@pending != []} class="mt-2 divide-y divide-gray-100">
+        <li :for={{key, count} <- @pending}>
+          <.link
+            navigate={elem(action_row(key), 1)}
+            class="flex min-h-12 items-center gap-3 py-2 text-sm hover:bg-amber-50"
+          >
+            <span class="min-w-8 rounded-full bg-amber-100 px-2 py-0.5 text-center font-semibold text-amber-800">
+              {count}
+            </span>
+            <span class="text-gray-800">{elem(action_row(key), 0)}</span>
+          </.link>
+        </li>
+      </ul>
+    </section>
+
+    <section id="open-shifts" class="mt-6 rounded-lg border border-gray-200 p-5">
+      <h3 class="font-semibold text-gray-700">Shift yang masih buka</h3>
+      <p :if={@overview.open_shifts == []} class="mt-2 text-sm text-gray-600">
+        Tidak ada shift yang buka.
+      </p>
+      <ul :if={@overview.open_shifts != []} class="mt-2 divide-y divide-gray-100">
+        <li :for={row <- @overview.open_shifts}>
+          <.link
+            navigate={~p"/shifts/#{row.shift.id}"}
+            class="flex min-h-12 flex-wrap items-center justify-between gap-2 py-2 text-sm hover:bg-gray-50"
+          >
+            <span class="text-gray-800">
+              {display_name(row.shift.user)}
+              <span :if={is_nil(@scope.store)} class="text-gray-500">· {row.shift.store.name}</span>
+            </span>
+            <span class={if row.long?, do: "font-medium text-amber-700", else: "text-gray-600"}>
+              sejak {opened_at(row.shift, row.shift.store)} ({duration_label(row.seconds)})
+              <span :if={row.long?}>· lebih dari 24 jam</span>
+            </span>
+          </.link>
+        </li>
+      </ul>
+    </section>
     """
   end
 

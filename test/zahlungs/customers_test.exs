@@ -496,6 +496,51 @@ defmodule Zahlungs.CustomersTest do
       %{user: user, customer: customer_fixture()}
     end
 
+    test "count_overdue/0 counts the customers the overdue report lists", ctx do
+      past = Date.add(LocalTime.today(default_store()), -3)
+
+      due! = fn sale ->
+        Zahlungs.Repo.update_all(from(s in Zahlungs.Sales.Sale, where: s.id == ^sale.id),
+          set: [due_date: past]
+        )
+      end
+
+      pay! = fn customer, amount ->
+        {:ok, _} =
+          Customers.receive_payment(ctx.user, customer.id, %{
+            "amount" => amount,
+            "payment_method" => "cash"
+          })
+      end
+
+      before = Customers.count_overdue()
+
+      # Past due and unpaid: counted.
+      due!.(credit!(ctx.user, ctx.customer, "30000"))
+
+      # Past due but paid off by a repayment: not counted.
+      paid = customer_fixture()
+      due!.(credit!(ctx.user, paid, "10000"))
+      pay!.(paid, "10000")
+
+      # The repayment settles the older note (not due); the newer one is past due: counted.
+      older_first = customer_fixture()
+      credit!(ctx.user, older_first, "10000")
+      due!.(credit!(ctx.user, older_first, "8000"))
+      pay!.(older_first, "10000")
+
+      # Repayment covers the older past-due note fully, the newer isn't due: not counted.
+      covered = customer_fixture()
+      due!.(credit!(ctx.user, covered, "6000"))
+      credit!(ctx.user, covered, "4000")
+      pay!.(covered, "6000")
+
+      assert Customers.count_overdue() == before + 2
+
+      assert Customers.count_overdue() ==
+               length(Customers.receivables_report(overdue_only: true).rows)
+    end
+
     test "receivables: who owes what, and what is overdue", ctx do
       paid_up = customer_fixture()
       sale = credit!(ctx.user, ctx.customer, "30000")
