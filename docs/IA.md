@@ -127,7 +127,9 @@ Urutan link disesuaikan peran:
 1. Kartu shift sendiri
 2. **Penjualan hari ini** — total dan jumlah transaksi; saat "Semua toko" ditambah
    tabel per toko (semua toko aktif, Rp 0 juga, hari ini menurut jam toko itu)
-3. **Perlu tindakan** — hanya yang ada isinya, tiap baris tautan: shift terbuka
+3. **Perlu tindakan** — hanya yang ada isinya, tiap baris tautan: pesanan meja
+   menunggu (kedai; `/cashier?pesanan=1`, "· terlama N mnt" bila > 10 menit,
+   angkanya ikut berubah saat ada pesanan), shift terbuka
    > 24 jam (`/shifts`), layanan menunggu dikembalikan (`/services`), layanan
    perlu keputusan admin (`/admin/deposits`), pelanggan dengan piutang lewat
    jatuh tempo (`/reports/receivables?overdue=true`), produk stok menipis
@@ -135,8 +137,10 @@ Urutan link disesuaikan peran:
 4. **Shift yang masih buka** — kasir, sejak kapan, lama; > 24 jam ditandai
 5. Kartu kecil Produk aktif dan Kategori, daftar 5 stok terendah, pintasan
 
-**Kasir:** kartu shift, empat pintasan besar (Kasir, Layanan, Riwayat layanan,
-Komisi saya), satu baris "Penjualan toko hari ini". Tanpa angka katalog atau
+**Kasir:** kartu shift, pintasan besar sesuai tokonya — Kasir; Pesanan meja (N)
+di kedai (`/cashier?pesanan=1` membuka panelnya, N ikut berubah); Layanan,
+Riwayat layanan, Komisi saya bila toko punya akun deposit aktif, selain itu
+Penjualan — dan satu baris "Penjualan toko hari ini". Tanpa angka katalog atau
 organisasi.
 
 ### /cashier — POS (inti aplikasi)

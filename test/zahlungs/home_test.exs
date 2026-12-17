@@ -221,6 +221,13 @@ defmodule Zahlungs.HomeTest do
     overview = Home.admin_overview(store_scope())
 
     assert Keyword.keys(overview.actions) ==
-             [:long_shifts, :refunds_due, :in_review, :overdue_receivables, :low_stock]
+             [
+               :table_orders,
+               :long_shifts,
+               :refunds_due,
+               :in_review,
+               :overdue_receivables,
+               :low_stock
+             ]
   end
 end

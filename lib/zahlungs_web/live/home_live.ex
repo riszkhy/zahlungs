@@ -1,18 +1,23 @@
 defmodule ZahlungsWeb.HomeLive do
   @moduledoc """
-  Home: the first screen after logging in. A greeting, the cashier's shift (is
-  one open, and what it has sold), the store's figures for today, and shortcuts.
+  Home: the first screen after logging in, different per role. Both get a
+  greeting and their own shift (is one open, and what it has sold).
 
-  Every figure is a link to the screen behind it where the user may open that
-  screen — reports and category management are for admins.
+  An admin gets `Zahlungs.Home.admin_overview/2`: today's sales (per store on
+  "all stores"), "Perlu tindakan" (waiting table orders first), the open
+  shifts, small catalog cards and the lowest stock. A cashier gets big
+  shortcuts that fit their store and one line of the store's sales today.
+  Waiting table orders are kept current through `TableOrders.subscribe/1`.
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Catalog, Home, LocalTime, Sales, Shifts, Stores}
+  alias Zahlungs.{Catalog, Deposits, Home, LocalTime, Sales, Shifts, Stores, TableOrders}
 
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
   @low_stock_shown 5
+  # How often an admin's Home recounts the waiting table orders.
+  @table_orders_tick_ms 60_000
 
   @impl true
   def mount(_params, _session, socket) do
@@ -30,6 +35,8 @@ defmodule ZahlungsWeb.HomeLive do
      |> assign(:only_cash?, only_cash?(socket.assigns.current_user))
      |> assign(:overview, overview)
      |> assign_catalog(scope, overview)
+     |> assign_shortcuts(scope, admin?)
+     |> subscribe_table_orders(scope, admin?)
      |> assign(:sales_today_total, ZahlungsWeb.CoreComponents.format_money(summary.total))
      |> assign(:sales_today_count, summary.count)
      |> assign_shift()}
@@ -48,16 +55,80 @@ defmodule ZahlungsWeb.HomeLive do
     )
   end
 
-  defp cashier_shortcuts do
-    [
-      {"Kasir", ~p"/cashier"},
-      {"Layanan", ~p"/services"},
-      {"Riwayat layanan", ~p"/services/history"},
-      {"Komisi saya", ~p"/commissions"}
-    ]
+  # Home follows the table orders of the stores it shows: an admin's store, or
+  # every store of the organization (retail stores never broadcast); a
+  # cashier's store when it is a coffee store.
+  defp subscribe_table_orders(socket, scope, admin?) do
+    if connected?(socket) do
+      Enum.each(table_order_stores(socket, scope, admin?), &TableOrders.subscribe/1)
+
+      # The oldest wait grows without any order changing: an admin's page
+      # looks again every minute so "terlama" shows up on time.
+      if admin?, do: :timer.send_interval(@table_orders_tick_ms, :table_orders_tick)
+    end
+
+    socket
+  end
+
+  defp table_order_stores(_socket, %{store: nil}, true), do: Stores.store_ids()
+  defp table_order_stores(_socket, %{store: store}, true), do: [store.id]
+
+  defp table_order_stores(socket, %{store: store}, false),
+    do: if(socket.assigns.coffee?, do: [store.id], else: [])
+
+  @impl true
+  def handle_info(:table_orders_tick, socket), do: recount_table_orders(socket)
+
+  def handle_info({:table_orders_changed, _store_id}, %{assigns: %{admin?: true}} = socket),
+    do: recount_table_orders(socket)
+
+  def handle_info({:table_orders_changed, _store_id}, socket),
+    do: {:noreply, assign_shortcuts(socket, socket.assigns.current_scope, false)}
+
+  defp recount_table_orders(socket) do
+    scope = socket.assigns.current_scope
+    waiting = TableOrders.waiting(scope)
+
+    overview =
+      socket.assigns.overview
+      |> Map.update!(:actions, &Keyword.put(&1, :table_orders, waiting.count))
+      |> Map.put(:table_orders_oldest, waiting.oldest_seconds)
+
+    {:noreply, assign(socket, :overview, overview)}
+  end
+
+  # A cashier's shortcuts fit their store: table orders in a coffee store,
+  # services only where the store has a deposit account to sell them from.
+  defp assign_shortcuts(socket, _scope, true), do: socket
+
+  defp assign_shortcuts(socket, scope, false) do
+    store = scope.store
+    coffee? = store != nil and Stores.business_type(store) == "coffee"
+    waiting = if coffee?, do: TableOrders.waiting(scope).count, else: 0
+
+    socket
+    |> assign(:coffee?, coffee?)
+    |> assign(:table_orders_waiting, waiting)
+    |> assign(:shortcuts, cashier_shortcuts(store, coffee?, waiting))
+  end
+
+  defp cashier_shortcuts(store, coffee?, waiting) do
+    services? = store != nil and Deposits.active_account?(store.deposit_account_id)
+
+    [{"Kasir", ~p"/cashier"}] ++
+      if(coffee?, do: [{"Pesanan meja (#{waiting})", ~p"/cashier?pesanan=1"}], else: []) ++
+      if(services?,
+        do: [
+          {"Layanan", ~p"/services"},
+          {"Riwayat layanan", ~p"/services/history"},
+          {"Komisi saya", ~p"/commissions"}
+        ],
+        else: [{"Penjualan", ~p"/sales"}]
+      )
   end
 
   # What each "Perlu tindakan" count is called, and where it is dealt with.
+  defp action_row(:table_orders), do: {"Pesanan meja menunggu", ~p"/cashier?pesanan=1"}
   defp action_row(:long_shifts), do: {"Shift terbuka lebih dari 24 jam", ~p"/shifts"}
   defp action_row(:refunds_due), do: {"Layanan menunggu dikembalikan", ~p"/services"}
   defp action_row(:in_review), do: {"Layanan perlu keputusan admin", ~p"/admin/deposits"}
@@ -66,6 +137,9 @@ defmodule ZahlungsWeb.HomeLive do
     do: {"Pelanggan dengan piutang lewat jatuh tempo", ~p"/reports/receivables?overdue=true"}
 
   defp action_row(:low_stock), do: {"Produk stok menipis", ~p"/reports/stock"}
+
+  # A table order waiting longer than this is pointed out.
+  defp long_wait?(seconds), do: is_integer(seconds) and seconds > 600
 
   defp pending_actions(actions), do: Enum.filter(actions, fn {_key, count} -> count > 0 end)
 
@@ -214,7 +288,7 @@ defmodule ZahlungsWeb.HomeLive do
 
     <nav :if={!@admin?} id="cashier-shortcuts" class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Pintasan">
       <.link
-        :for={{label, path} <- cashier_shortcuts()}
+        :for={{label, path} <- @shortcuts}
         navigate={path}
         class="flex min-h-12 items-center justify-center rounded-lg border border-green-300 bg-white px-3 py-3 text-center font-medium text-green-800 shadow-sm hover:bg-green-50"
       >
@@ -319,7 +393,15 @@ defmodule ZahlungsWeb.HomeLive do
             <span class="min-w-8 rounded-full bg-amber-100 px-2 py-0.5 text-center font-semibold text-amber-800">
               {count}
             </span>
-            <span class="text-gray-800">{elem(action_row(key), 0)}</span>
+            <span class="text-gray-800">
+              {elem(action_row(key), 0)}
+              <span
+                :if={key == :table_orders and long_wait?(@overview.table_orders_oldest)}
+                class="text-amber-700"
+              >
+                · terlama {duration_label(@overview.table_orders_oldest)}
+              </span>
+            </span>
           </.link>
         </li>
       </ul>
