@@ -107,6 +107,18 @@ defmodule Zahlungs.ShiftReportTest do
     assert Decimal.equal?(report.voids.total, d("4000"))
   end
 
+  test "a void after the shift closed is flagged too", ctx do
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+    shift_fixture(admin)
+    sale = sell(ctx.cashier, product_fixture(price: d("4000"), stock: 5), %{amount_paid: "4000"})
+    {:ok, closed} = Shifts.close_shift(ctx.shift, "4000")
+    {:ok, _} = Sales.void_sale(sale, admin, "salah input")
+
+    report = Shifts.shift_report(closed)
+    assert report.voids.count == 1
+    assert report.voids.after_close == 1
+  end
+
   test "an empty shift reports zeros", ctx do
     report = Shifts.shift_report(ctx.shift)
     assert report.transactions == 0

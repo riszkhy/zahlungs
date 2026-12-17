@@ -56,7 +56,10 @@
     <div :if={Decimal.gt?(@report.credit_total, 0)} class="row sub">
       <span>uang muka tunai</span><span>{format_money(@report.credit_down_payment)}</span>
     </div>
-    <div :for={{account, total} <- @report.transfers} class="sub">
+
+    <h2 :if={@report.transfers != []}>Transfer per rekening</h2>
+    <p :if={@report.transfers != []} class="sub">penjualan, layanan, pelunasan</p>
+    <div :for={{account, total} <- @report.transfers}>
       <div>{account}</div>
       <div class="row"><span></span><span>{format_money(total)}</span></div>
     </div>
@@ -70,6 +73,9 @@
     </div>
     <div :if={@report.voids.count > 0} class="row">
       <span>Void ({@report.voids.count}x)</span><span>{format_money(@report.voids.total)}</span>
+    </div>
+    <div :if={@report.voids.after_close > 0} class="sub">
+      {@report.voids.after_close}x sesudah tutup shift (tetap dihitung di penjualan)
     </div>
 
     <h2 :if={Decimal.gt?(Decimal.add(@report.payments_cash, @report.payments_noncash), 0)}>

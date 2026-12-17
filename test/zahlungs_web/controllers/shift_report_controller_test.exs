@@ -79,6 +79,30 @@ defmodule ZahlungsWeb.ShiftReportControllerTest do
     assert html =~ "sesudah tutup"
   end
 
+  test "a void after the shift closed is marked", %{conn: conn} = ctx do
+    {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+    shift_fixture(admin)
+    sale = sell(ctx.cashier, %{amount_paid: "10000"})
+    {:ok, closed} = Shifts.close_shift(ctx.shift, "10000")
+    {:ok, _} = Sales.void_sale(sale, admin, "salah input")
+
+    html = conn |> print(ctx.cashier, closed) |> html_response(200)
+    assert html =~ ~r/Void \(1x\).*?1x sesudah tutup shift/s
+  end
+
+  test "transfer accounts have their own heading", %{conn: conn} = ctx do
+    account = transfer_account_fixture(%{account_number: "1234567890"})
+
+    sell(ctx.cashier, %{
+      payment_method: "transfer",
+      amount_paid: "10000",
+      transfer_account_id: account.id
+    })
+
+    html = conn |> print(ctx.cashier, ctx.shift) |> html_response(200)
+    assert html =~ ~r/Transfer per rekening.*Bank Contoh 1234567890/s
+  end
+
   test "only the shift's cashier or an admin", %{conn: conn} = ctx do
     assert conn |> get("/shifts/#{ctx.shift.id}/print") |> redirected_to() == "/users/log_in"
 

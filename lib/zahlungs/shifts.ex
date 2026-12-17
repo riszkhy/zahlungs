@@ -378,7 +378,7 @@ defmodule Zahlungs.Shifts do
   `promo_discount`, `manual_discount`, `tax`, `net`), `by_method`
   (`[{method, total}]`, non-zero, in a fixed order), `transfers`
   (`transfer_totals/1`), `returns` (`%{count, total, after_close}`) and
-  `voids` (`%{count, total}`) of the shift's sales, and `cash_out_by_category`
+  `voids` (`%{count, total, after_close}`) of the shift's sales, and `cash_out_by_category`
   (`[{category, total}]`, non-zero). Read only.
   """
   def shift_report(%Shift{} = shift) do
@@ -419,7 +419,7 @@ defmodule Zahlungs.Shifts do
       by_method: for(m <- @methods, total = methods[m], not zero?(total), do: {m, total}),
       transfers: transfer_totals(shift),
       returns: status_totals(shift.id, "returned"),
-      voids: shift.id |> status_totals("void") |> Map.delete(:after_close),
+      voids: status_totals(shift.id, "void"),
       cash_out_by_category: cash_out_by_category(shift.id)
     })
     |> then(&Map.put(&1, :net, &1.sales_total))
