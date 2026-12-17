@@ -606,6 +606,18 @@ defmodule Zahlungs.Shifts do
   end
 
   @doc """
+  The open shifts of the scope's store(s), oldest first, with cashier and store.
+  """
+  def list_open_shifts(%Scope{} = scope) do
+    Shift
+    |> for_store(scope)
+    |> where([s], s.status == "open")
+    |> order_by(asc: :opened_at, asc: :id)
+    |> preload([:user, :store])
+    |> Repo.all()
+  end
+
+  @doc """
   Lists the shifts of the scope's store (most recent first), preloading the
   cashier and store.
 
