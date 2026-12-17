@@ -3,6 +3,13 @@ defmodule ZahlungsWeb.ShiftReportHTML do
 
   embed_templates "shift_report_html/*"
 
+  @doc "The 58 mm stylesheet shared by the shift slip and the daily Z slip."
+  def slip_style(assigns)
+
+  @doc "The figures of a slip, Penjualan to the cash-out lines: a shift's report or a day's totals."
+  attr :report, :map, required: true
+  def figures(assigns)
+
   @cash_out_labels %{
     "cash_drop" => "Setor brankas",
     "expense" => "Pengeluaran",

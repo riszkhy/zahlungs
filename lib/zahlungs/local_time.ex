@@ -27,6 +27,18 @@ defmodule Zahlungs.LocalTime do
   @doc "The current shop-local date."
   def today(store \\ nil), do: NaiveDateTime.to_date(now(store))
 
+  @doc "An ISO date (`YYYY-MM-DD`) from a param; anything else is the store's today."
+  def parse_date(value, store \\ nil)
+
+  def parse_date(value, store) when is_binary(value) do
+    case Date.from_iso8601(String.trim(value)) do
+      {:ok, date} -> date
+      {:error, _} -> today(store)
+    end
+  end
+
+  def parse_date(_value, store), do: today(store)
+
   @doc "Converts a stored UTC timestamp to shop-local time, for display."
   def to_local(utc, store \\ nil)
   def to_local(nil, _store), do: nil

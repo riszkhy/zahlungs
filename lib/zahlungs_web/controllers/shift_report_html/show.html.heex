@@ -4,23 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{if @shift.status == "open", do: "Laporan X", else: "Laporan Z"} shift #{@shift.id}</title>
-    <style>
-      @page { size: 58mm auto; margin: 0; }
-      body { font-family: ui-monospace, "Courier New", monospace; width: 48mm; margin: 2mm auto; color: #000; font-size: 10px; line-height: 1.35; }
-      h1 { font-size: 12px; text-align: center; margin: 0; }
-      h2 { font-size: 10px; margin: 6px 0 2px; text-transform: uppercase; }
-      .c { text-align: center; }
-      .muted { text-align: center; margin: 0 0 4px; }
-      .row { display: flex; justify-content: space-between; gap: 4px; }
-      .row span:last-child { text-align: right; white-space: nowrap; }
-      .sub { padding-left: 6px; }
-      .b { font-weight: bold; }
-      .line { border-top: 1px dashed #000; margin: 4px 0; }
-      .sign { display: flex; justify-content: space-between; margin-top: 24px; }
-      .sign div { width: 45%; text-align: center; border-top: 1px solid #000; padding-top: 2px; }
-      .noprint { text-align: center; margin: 8px 0; }
-      @media print { .noprint { display: none; } body { margin: 0 auto; } }
-    </style>
+    <.slip_style />
   </head>
   <body>
     <div class="noprint"><button onclick="window.print()">Cetak</button></div>
@@ -41,79 +25,8 @@
     </div>
     <div class="row"><span>Dicetak</span><span>{Calendar.strftime(@printed_at, "%d/%m/%Y %H:%M")}</span></div>
 
-    <h2>Penjualan</h2>
-    <div class="row"><span>Transaksi</span><span>{@report.transactions}</span></div>
-    <div class="row"><span>Penjualan kotor</span><span>{format_money(@report.gross)}</span></div>
-    <div class="row"><span>Promo</span><span>-{format_money(@report.promo_discount)}</span></div>
-    <div class="row"><span>Diskon</span><span>-{format_money(@report.manual_discount)}</span></div>
-    <div class="row"><span>Pajak</span><span>+{format_money(@report.tax)}</span></div>
-    <div class="row b"><span>Penjualan bersih</span><span>{format_money(@report.net)}</span></div>
+    <.figures report={@report} />
 
-    <h2 :if={@report.by_method != []}>Per metode bayar</h2>
-    <div :for={{method, total} <- @report.by_method} class="row">
-      <span>{payment_method_label(method)}</span><span>{format_money(total)}</span>
-    </div>
-    <div :if={Decimal.gt?(@report.credit_total, 0)} class="row sub">
-      <span>uang muka tunai</span><span>{format_money(@report.credit_down_payment)}</span>
-    </div>
-
-    <h2 :if={@report.transfers != []}>Transfer per rekening</h2>
-    <p :if={@report.transfers != []} class="sub">penjualan, layanan, pelunasan</p>
-    <div :for={{account, total} <- @report.transfers}>
-      <div>{account}</div>
-      <div class="row"><span></span><span>{format_money(total)}</span></div>
-    </div>
-
-    <h2 :if={@report.returns.count > 0 or @report.voids.count > 0}>Retur / void</h2>
-    <div :if={@report.returns.count > 0} class="row">
-      <span>Retur ({@report.returns.count}x)</span><span>{format_money(@report.returns.total)}</span>
-    </div>
-    <div :if={@report.returns.after_close > 0} class="sub">
-      {@report.returns.after_close}x sesudah tutup shift (tetap dihitung di penjualan)
-    </div>
-    <div :if={@report.voids.count > 0} class="row">
-      <span>Void ({@report.voids.count}x)</span><span>{format_money(@report.voids.total)}</span>
-    </div>
-    <div :if={@report.voids.after_close > 0} class="sub">
-      {@report.voids.after_close}x sesudah tutup shift (tetap dihitung di penjualan)
-    </div>
-
-    <h2 :if={Decimal.gt?(Decimal.add(@report.payments_cash, @report.payments_noncash), 0)}>
-      Pelunasan piutang
-    </h2>
-    <div :if={Decimal.gt?(@report.payments_cash, 0)} class="row">
-      <span>Tunai</span><span>{format_money(@report.payments_cash)}</span>
-    </div>
-    <div :if={Decimal.gt?(@report.payments_noncash, 0)} class="row">
-      <span>Non-tunai</span><span>{format_money(@report.payments_noncash)}</span>
-    </div>
-
-    <h2 :if={@report.service_count > 0}>Layanan</h2>
-    <div :if={@report.service_count > 0} class="row">
-      <span>{@report.service_count} layanan</span><span>{format_money(@report.service_total)}</span>
-    </div>
-    <div :if={@report.service_count > 0} class="row sub">
-      <span>tunai</span><span>{format_money(@report.service_cash_total)}</span>
-    </div>
-
-    <h2>Kas</h2>
-    <div class="row"><span>Modal awal</span><span>{format_money(@report.opening_cash)}</span></div>
-    <div class="row"><span>+ Penjualan tunai</span><span>{format_money(@report.cash_total)}</span></div>
-    <div :if={Decimal.gt?(@report.credit_down_payment, 0)} class="row">
-      <span>+ Uang muka piutang</span><span>{format_money(@report.credit_down_payment)}</span>
-    </div>
-    <div :if={Decimal.gt?(@report.payments_cash, 0)} class="row">
-      <span>+ Pelunasan tunai</span><span>{format_money(@report.payments_cash)}</span>
-    </div>
-    <div :if={Decimal.gt?(@report.service_cash_total, 0)} class="row">
-      <span>+ Layanan tunai</span><span>{format_money(@report.service_cash_total)}</span>
-    </div>
-    <div :if={Decimal.gt?(@report.cash_in, 0)} class="row">
-      <span>+ Kas masuk</span><span>{format_money(@report.cash_in)}</span>
-    </div>
-    <div :for={{category, total} <- @report.cash_out_by_category} class="row">
-      <span>- {cash_out_label(category)}</span><span>{format_money(total)}</span>
-    </div>
     <div class="line"></div>
     <div class="row b"><span>Kas seharusnya</span><span>{format_money(@report.expected_cash)}</span></div>
     <div :if={@shift.status == "closed"} class="row">
