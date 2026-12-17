@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Laporan Z harian {Calendar.strftime(@report.date, "%d/%m/%Y")}</title>
+    <title>Rekap harian {Calendar.strftime(@report.date, "%d/%m/%Y")}</title>
     <.slip_style />
   </head>
   <body>
@@ -12,7 +12,7 @@
     <h1>{@report.store.name}</h1>
     <p :if={@report.store.address not in [nil, ""]} class="muted">{@report.store.address}</p>
     <p class="c b">
-      {if @report.final?, do: "LAPORAN Z HARIAN", else: "LAPORAN Z HARIAN (sementara)"}
+      {if @report.final?, do: "REKAP HARIAN", else: "REKAP HARIAN (sementara)"}
     </p>
     <p :if={!@report.final?} class="c">Bukan laporan akhir</p>
     <p :for={shift <- @report.open_shifts} class="c">Belum tutup: #{shift.id} {cashier(shift)}</p>

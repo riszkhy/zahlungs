@@ -15,7 +15,7 @@ defmodule ZahlungsWeb.ReportLive.DailyZ do
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, :page_title, "Laporan Z harian")}
+    {:ok, assign(socket, :page_title, "Rekap harian")}
   end
 
   @impl true
@@ -42,12 +42,12 @@ defmodule ZahlungsWeb.ReportLive.DailyZ do
   def render(assigns) do
     ~H"""
     <.header>
-      Laporan Z harian
+      Rekap harian
       <:subtitle>Semua shift satu toko pada satu tanggal (khusus admin)</:subtitle>
     </.header>
 
     <p :if={is_nil(@report)} class="mt-6 text-body-medium text-on-surface-variant">
-      Pilih satu toko di atas untuk melihat laporan Z harian.
+      Pilih satu toko di atas untuk melihat rekap harian.
     </p>
 
     <div :if={@report} class="mt-4 space-y-4">
@@ -61,7 +61,7 @@ defmodule ZahlungsWeb.ReportLive.DailyZ do
           target="_blank"
           rel="noopener"
         >
-          Cetak laporan Z harian
+          Cetak rekap harian
         </.md_button>
       </div>
 

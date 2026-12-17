@@ -155,7 +155,7 @@ defmodule ZahlungsWeb.ShiftLive.Index do
         rel="noopener"
         class="text-sm font-medium text-green-700 underline"
       >
-        {if @shift.status == "open", do: "Cetak laporan X", else: "Cetak laporan Z"}
+        {if @shift.status == "open", do: "Cetak laporan sementara", else: "Cetak laporan tutup shift"}
       </.link>
       <p class="text-sm text-gray-600">{cashier_name(@shift.user)}</p>
       <p class="text-xs text-gray-400">

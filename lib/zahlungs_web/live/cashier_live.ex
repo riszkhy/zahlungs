@@ -1391,7 +1391,7 @@ defmodule ZahlungsWeb.CashierLive do
           rel="noopener"
           class="mt-2"
         >
-          Cetak laporan Z
+          Cetak laporan tutup shift
         </.md_button>
         <p class="mt-1 text-body-md text-on-surface-variant">
           You must open a shift (enter the opening cash) before making sales.
@@ -2120,7 +2120,7 @@ defmodule ZahlungsWeb.CashierLive do
         rel="noopener"
         class="mt-3"
       >
-        Cetak laporan X
+        Cetak laporan sementara
       </.md_button>
 
       <p

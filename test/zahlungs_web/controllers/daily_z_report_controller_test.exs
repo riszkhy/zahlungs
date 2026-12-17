@@ -21,7 +21,7 @@ defmodule ZahlungsWeb.DailyZReportControllerTest do
 
     html = conn |> get("/reports/daily-z/print") |> html_response(200)
 
-    assert html =~ "LAPORAN Z HARIAN"
+    assert html =~ "REKAP HARIAN"
     refute html =~ "(sementara)"
     assert html =~ "58mm"
     assert html =~ "Total selisih"
@@ -36,7 +36,7 @@ defmodule ZahlungsWeb.DailyZReportControllerTest do
 
     html = conn |> get("/reports/daily-z/print") |> html_response(200)
 
-    assert html =~ "LAPORAN Z HARIAN (sementara)"
+    assert html =~ "REKAP HARIAN (sementara)"
     assert html =~ "Bukan laporan akhir"
     assert html =~ "Belum tutup: ##{shift.id} Sari"
     assert html =~ "masih buka"
@@ -68,6 +68,6 @@ defmodule ZahlungsWeb.DailyZReportControllerTest do
     assert redirected_to(conn) == "/reports/daily-z?date=2020-01-01"
 
     assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
-             "Pilih satu toko di atas untuk melihat laporan Z harian."
+             "Pilih satu toko di atas untuk melihat rekap harian."
   end
 end

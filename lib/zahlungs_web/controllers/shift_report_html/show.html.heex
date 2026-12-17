@@ -12,7 +12,7 @@
     <h1>{@shift.store.name}</h1>
     <p :if={@shift.store.address} class="muted">{@shift.store.address}</p>
     <p class="c b">
-      {if @shift.status == "open", do: "LAPORAN X (sementara)", else: "LAPORAN Z (tutup shift)"}
+      {if @shift.status == "open", do: "LAPORAN SEMENTARA (shift masih buka)", else: "LAPORAN TUTUP SHIFT"}
     </p>
     <p :if={@shift.status == "open"} class="c">Bukan laporan akhir</p>
 

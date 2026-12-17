@@ -63,7 +63,7 @@ defmodule ZahlungsWeb.DailyZLiveTest do
 
   test "all stores asks for one store", %{admin: admin} do
     page = mount_live(DailyZ, admin, store: "all") |> html()
-    assert page =~ "Pilih satu toko di atas untuk melihat laporan Z harian."
+    assert page =~ "Pilih satu toko di atas untuk melihat rekap harian."
   end
 
   test "a cashier is refused", %{conn: conn} do
@@ -74,5 +74,6 @@ defmodule ZahlungsWeb.DailyZLiveTest do
   test "admins reach it from the menu", %{conn: conn, admin: admin} do
     html = conn |> log_in_user(admin) |> get("/home") |> html_response(200)
     assert html =~ "/reports/daily-z"
+    assert html =~ "Rekap harian"
   end
 end

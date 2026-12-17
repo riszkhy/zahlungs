@@ -84,9 +84,9 @@ Aturan akses berlapis (router):
     ├── /reports/commissions    Komisi kasir per kasir + rincian transaksinya
     ├── /reports/receivables    Laporan piutang (utang per pelanggan, lewat jatuh tempo,
     │                           pelunasan per cara bayar dan per toko)
-    ├── /reports/daily-z        Laporan Z harian satu toko (semua shift yang dibuka pada
+    ├── /reports/daily-z        Rekap harian satu toko (semua shift yang dibuka pada
     │   │                       tanggal itu; toko dari navbar)
-    │   └── /reports/daily-z/print  Cetak laporan Z harian, kertas thermal 58 mm
+    │   └── /reports/daily-z/print  Cetak rekap harian, kertas thermal 58 mm
     └── /dashboard              Phoenix LiveDashboard (dev/test saja)
 ```
 

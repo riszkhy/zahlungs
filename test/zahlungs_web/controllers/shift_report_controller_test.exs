@@ -26,7 +26,7 @@ defmodule ZahlungsWeb.ShiftReportControllerTest do
   test "an open shift prints an X report", %{conn: conn} = ctx do
     html = conn |> print(ctx.cashier, ctx.shift) |> html_response(200)
 
-    assert html =~ "LAPORAN X (sementara)"
+    assert html =~ "LAPORAN SEMENTARA (shift masih buka)"
     assert html =~ "Bukan laporan akhir"
     assert html =~ "58mm"
     refute html =~ "Kas dihitung"
@@ -38,7 +38,7 @@ defmodule ZahlungsWeb.ShiftReportControllerTest do
 
     html = conn |> print(ctx.cashier, closed) |> html_response(200)
 
-    assert html =~ "LAPORAN Z (tutup shift)"
+    assert html =~ "LAPORAN TUTUP SHIFT"
     assert html =~ "Kas dihitung"
     assert html =~ "kurang"
     refute html =~ "Bukan laporan akhir"
@@ -111,6 +111,6 @@ defmodule ZahlungsWeb.ShiftReportControllerTest do
            |> response(404)
 
     {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
-    assert build_conn() |> print(admin, ctx.shift) |> html_response(200) =~ "LAPORAN X"
+    assert build_conn() |> print(admin, ctx.shift) |> html_response(200) =~ "LAPORAN SEMENTARA"
   end
 end

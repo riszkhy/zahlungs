@@ -8,7 +8,7 @@ defmodule ZahlungsWeb.DailyZReportController do
 
   alias Zahlungs.{LocalTime, Shifts}
 
-  @no_store "Pilih satu toko di atas untuk melihat laporan Z harian."
+  @no_store "Pilih satu toko di atas untuk melihat rekap harian."
 
   def show(conn, params) do
     scope = conn.assigns.current_scope

@@ -185,7 +185,7 @@ defmodule ZahlungsWeb.Layouts do
       {"Laporan layanan", ~p"/reports/services"},
       {"Komisi kasir", ~p"/reports/commissions"},
       {"Laporan piutang", ~p"/reports/receivables"},
-      {"Laporan Z harian", ~p"/reports/daily-z"}
+      {"Rekap harian", ~p"/reports/daily-z"}
     ]
   end
 end
