@@ -8,7 +8,7 @@ defmodule ZahlungsWeb.HomeLive do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Catalog, Home, LocalTime, Sales, Shifts, Stores}
+  alias Zahlungs.{Catalog, Deposits, Home, LocalTime, Sales, Shifts, Stores, TableOrders}
 
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
@@ -30,6 +30,7 @@ defmodule ZahlungsWeb.HomeLive do
      |> assign(:only_cash?, only_cash?(socket.assigns.current_user))
      |> assign(:overview, overview)
      |> assign_catalog(scope, overview)
+     |> assign_shortcuts(scope, admin?)
      |> assign(:sales_today_total, ZahlungsWeb.CoreComponents.format_money(summary.total))
      |> assign(:sales_today_count, summary.count)
      |> assign_shift()}
@@ -48,13 +49,33 @@ defmodule ZahlungsWeb.HomeLive do
     )
   end
 
-  defp cashier_shortcuts do
-    [
-      {"Kasir", ~p"/cashier"},
-      {"Layanan", ~p"/services"},
-      {"Riwayat layanan", ~p"/services/history"},
-      {"Komisi saya", ~p"/commissions"}
-    ]
+  # A cashier's shortcuts fit their store: table orders in a coffee store,
+  # services only where the store has a deposit account to sell them from.
+  defp assign_shortcuts(socket, _scope, true), do: socket
+
+  defp assign_shortcuts(socket, scope, false) do
+    store = scope.store
+    coffee? = store != nil and Stores.business_type(store) == "coffee"
+    waiting = if coffee?, do: TableOrders.waiting(scope).count, else: 0
+
+    socket
+    |> assign(:table_orders_waiting, waiting)
+    |> assign(:shortcuts, cashier_shortcuts(store, coffee?, waiting))
+  end
+
+  defp cashier_shortcuts(store, coffee?, waiting) do
+    services? = store != nil and Deposits.active_account?(store.deposit_account_id)
+
+    [{"Kasir", ~p"/cashier"}] ++
+      if(coffee?, do: [{"Pesanan meja (#{waiting})", ~p"/cashier?pesanan=1"}], else: []) ++
+      if(services?,
+        do: [
+          {"Layanan", ~p"/services"},
+          {"Riwayat layanan", ~p"/services/history"},
+          {"Komisi saya", ~p"/commissions"}
+        ],
+        else: [{"Penjualan", ~p"/sales"}]
+      )
   end
 
   # What each "Perlu tindakan" count is called, and where it is dealt with.
@@ -214,7 +235,7 @@ defmodule ZahlungsWeb.HomeLive do
 
     <nav :if={!@admin?} id="cashier-shortcuts" class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Pintasan">
       <.link
-        :for={{label, path} <- cashier_shortcuts()}
+        :for={{label, path} <- @shortcuts}
         navigate={path}
         class="flex min-h-12 items-center justify-center rounded-lg border border-green-300 bg-white px-3 py-3 text-center font-medium text-green-800 shadow-sm hover:bg-green-50"
       >

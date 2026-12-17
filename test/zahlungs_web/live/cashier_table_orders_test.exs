@@ -174,4 +174,15 @@ defmodule ZahlungsWeb.CashierTableOrdersTest do
 
     assert html =~ "Meja 2 · Budi"
   end
+
+  test "?pesanan=1 opens the table orders panel", ctx do
+    socket = mount_live(CashierLive, ctx.cashier, params: %{"pesanan" => "1"})
+    assert socket.assigns.table_orders_open
+    assert html(socket) =~ "Meja 2 · Budi"
+  end
+
+  test "?pesanan=1 on a retail store does nothing" do
+    socket = mount_live(CashierLive, user_on_shift_fixture(), params: %{"pesanan" => "1"})
+    refute socket.assigns.table_orders_open
+  end
 end

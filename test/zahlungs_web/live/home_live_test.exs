@@ -193,7 +193,7 @@ defmodule ZahlungsWeb.HomeLiveTest do
 
       [nav] = Regex.run(~r{<nav[^>]*id="cashier-shortcuts".*?</nav>}s, response)
 
-      for path <- ~w(/cashier /services /services/history /commissions) do
+      for path <- ~w(/cashier /sales) do
         assert nav =~ ~s(href="#{path}")
       end
 

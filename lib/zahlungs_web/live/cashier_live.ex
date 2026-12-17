@@ -22,7 +22,7 @@ defmodule ZahlungsWeb.CashierLive do
   @transfer_refusals TransferRefusal.reasons()
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     {:ok,
      socket
      |> assign(page_title: "Cashier", last_sale: nil, last_sale_balance: nil, scanning: false)
@@ -62,8 +62,18 @@ defmodule ZahlungsWeb.CashierLive do
      |> assign(table_orders: [], table_orders_open: false, table_order: nil)
      |> load_table_orders()
      |> subscribe_table_orders()
+     |> open_table_orders(params)
      |> reset_cart()}
   end
+
+  # `?pesanan=1` (from Home) opens the table orders panel; only where there is one.
+  defp open_table_orders(
+         %{assigns: %{shift: %Shifts.Shift{}, business_type: "coffee"}} = socket,
+         %{"pesanan" => "1"}
+       ),
+       do: assign(socket, :table_orders_open, true)
+
+  defp open_table_orders(socket, _params), do: socket
 
   # The payment methods the organization takes, as {value, label}. Piutang's
   # panel also stays for an organization with customers: what they owe is
