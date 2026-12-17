@@ -369,6 +369,98 @@ defmodule Zahlungs.Shifts do
     |> Enum.sort_by(&elem(&1, 0))
   end
 
+  @methods ~w(cash qris card transfer credit)
+  @cash_out_order ~w(cash_drop expense consignment_payment refund deposit_topup customer_refund)
+
+  @doc """
+  The X/Z report of a shift: everything `shift_summary/1` gives, plus the money
+  of its counted sales (`gross` before promotions and discounts,
+  `promo_discount`, `manual_discount`, `tax`, `net`), `by_method`
+  (`[{method, total}]`, non-zero, in a fixed order), `transfers`
+  (`transfer_totals/1`), `returns` (`%{count, total, after_close}`) and
+  `voids` (`%{count, total}`) of the shift's sales, and `cash_out_by_category`
+  (`[{category, total}]`, non-zero). Read only.
+  """
+  def shift_report(%Shift{} = shift) do
+    money =
+      Repo.one(
+        from s in counted_sales(shift.id),
+          select: %{
+            subtotal: coalesce(sum(s.subtotal), 0),
+            discount: coalesce(sum(s.discount), 0),
+            tax: coalesce(sum(s.tax), 0)
+          }
+      )
+
+    promo =
+      Repo.one(
+        from i in Zahlungs.Sales.SaleItem,
+          join: s in subquery(counted_sales(shift.id)),
+          on: s.id == i.sale_id,
+          select: coalesce(sum(i.discount), 0)
+      )
+      |> to_decimal()
+
+    methods =
+      Repo.all(
+        from s in counted_sales(shift.id),
+          group_by: s.payment_method,
+          select: {s.payment_method, sum(s.total)}
+      )
+      |> Map.new(fn {method, total} -> {method, to_decimal(total)} end)
+
+    shift
+    |> shift_summary()
+    |> Map.merge(%{
+      gross: money.subtotal |> to_decimal() |> Decimal.add(promo),
+      promo_discount: promo,
+      manual_discount: to_decimal(money.discount),
+      tax: to_decimal(money.tax),
+      by_method: for(m <- @methods, total = methods[m], not zero?(total), do: {m, total}),
+      transfers: transfer_totals(shift),
+      returns: status_totals(shift.id, "returned"),
+      voids: shift.id |> status_totals("void") |> Map.delete(:after_close),
+      cash_out_by_category: cash_out_by_category(shift.id)
+    })
+    |> then(&Map.put(&1, :net, &1.sales_total))
+  end
+
+  defp status_totals(shift_id, status) do
+    Repo.one(
+      from s in Sale,
+        where: s.shift_id == ^shift_id and s.status == ^status,
+        select: %{
+          count: count(s.id),
+          total: coalesce(sum(s.total), 0),
+          after_close:
+            coalesce(
+              sum(fragment("CASE WHEN ? THEN 1 ELSE 0 END", s.adjusted_after_shift_close)),
+              0
+            )
+        }
+    )
+    |> Map.update!(:total, &to_decimal/1)
+    |> Map.update!(:after_close, &to_integer/1)
+  end
+
+  defp cash_out_by_category(shift_id) do
+    totals =
+      Repo.all(
+        from m in CashMovement,
+          where: m.shift_id == ^shift_id and m.direction == "out",
+          group_by: m.category,
+          select: {m.category, sum(m.amount)}
+      )
+      |> Map.new(fn {category, total} -> {category, to_decimal(total)} end)
+
+    for c <- @cash_out_order, total = totals[c], not zero?(total), do: {c, total}
+  end
+
+  defp zero?(%Decimal{} = d), do: Decimal.equal?(d, 0)
+
+  defp to_integer(%Decimal{} = d), do: Decimal.to_integer(d)
+  defp to_integer(n) when is_integer(n), do: n
+
   defp counted_sales(shift_id) do
     from s in Sale,
       where:
