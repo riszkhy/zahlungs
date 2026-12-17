@@ -55,8 +55,8 @@ defmodule ZahlungsWeb.HomeLiveTest do
       assert response =~ "Budi Santoso"
       assert response =~ "Produk aktif"
       assert response =~ "Stok menipis"
-      assert response =~ "Kategori"
       assert response =~ "Penjualan toko hari ini"
+      assert response =~ ~r/<title[^>]*>\s*Beranda/
 
       # The screen is in Indonesian throughout.
       refute response =~ "Active Products"
@@ -78,12 +78,12 @@ defmodule ZahlungsWeb.HomeLiveTest do
       assert card_tag(cashier, "card-products") =~ ~s(href="/catalog")
       assert card_tag(cashier, "card-sales") =~ ~s(href="/sales")
 
-      # Reports and category management are for admins: plain cards.
-      for id <- ["card-low-stock", "card-categories"] do
-        tag = card_tag(cashier, id)
-        assert String.starts_with?(tag, "<div")
-        refute tag =~ "href"
-      end
+      # The stock report is for admins: a plain card. Categories are an
+      # admin's business, so a cashier doesn't get that card at all.
+      tag = card_tag(cashier, "card-low-stock")
+      assert String.starts_with?(tag, "<div")
+      refute tag =~ "href"
+      refute cashier =~ ~s(id="card-categories")
 
       admin = build_conn() |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
 
@@ -91,6 +91,37 @@ defmodule ZahlungsWeb.HomeLiveTest do
       assert card_tag(admin, "card-low-stock") =~ ~s(href="/reports/stock")
       assert card_tag(admin, "card-categories") =~ ~s(href="/categories")
       assert card_tag(admin, "card-sales") =~ ~s(href="/sales")
+    end
+
+    test "the low stock card counts every product, the list shows the lowest five",
+         %{conn: conn} do
+      for stock <- [0, 1, 2, 3, 4, 5, 5] do
+        product_fixture(
+          name: "Barang tipis #{stock}-#{System.unique_integer([:positive])}",
+          stock: stock
+        )
+      end
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      [card] = Regex.run(~r{<(?:a|div)[^>]*id="card-low-stock".*?</(?:a|div)>}s, response)
+      assert card =~ ~r/>\s*7\s*</
+
+      [list] = Regex.run(~r{<div[^>]*id="low-stock-list".*?</div>}s, response)
+      assert length(Regex.scan(~r/<li/, list)) == 5
+      assert list =~ "Barang tipis 0-"
+      refute list =~ "Barang tipis 5-"
+      assert list =~ ~s(href="/reports/stock")
+      assert list =~ "Lihat semua (7)"
+    end
+
+    test "five or fewer low stock products need no 'see all' link", %{conn: conn} do
+      product_fixture(stock: 1)
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      [list] = Regex.run(~r{<div[^>]*id="low-stock-list".*?</div>}s, response)
+      refute list =~ "Lihat semua"
     end
 
     test "shows admin shortcuts only for admins", %{conn: conn} do

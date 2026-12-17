@@ -65,8 +65,8 @@ defmodule ZahlungsWeb.UserSessionControllerTest do
       conn = get(conn, "/home")
       response = html_response(conn, 200)
       assert response =~ user.email
-      assert response =~ "Profile"
-      assert response =~ "Log out"
+      assert response =~ "Profil"
+      assert response =~ "Keluar"
     end
 
     test "logs the user in with remember me", %{conn: conn, user: user} do
