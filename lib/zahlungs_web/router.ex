@@ -169,6 +169,7 @@ defmodule ZahlungsWeb.Router do
       live "/reports/services", ReportLive.Services, :index
       live "/reports/commissions", ReportLive.Commissions, :index
       live "/reports/receivables", ReportLive.Receivables, :index
+      live "/reports/daily-z", ReportLive.DailyZ, :index
     end
   end
 

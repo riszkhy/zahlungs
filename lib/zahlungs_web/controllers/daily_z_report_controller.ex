@@ -24,7 +24,7 @@ defmodule ZahlungsWeb.DailyZReportController do
       {:error, :no_store} ->
         conn
         |> put_flash(:error, @no_store)
-        |> redirect(to: "/reports/daily-z?" <> URI.encode_query(date: Date.to_iso8601(date)))
+        |> redirect(to: ~p"/reports/daily-z?#{[date: Date.to_iso8601(date)]}")
     end
   end
 end
