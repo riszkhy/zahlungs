@@ -8,6 +8,8 @@ defmodule Zahlungs.TableOrdersTest do
   import Zahlungs.ShiftsFixtures
   import Zahlungs.StoresFixtures
 
+  import Ecto.Query, only: [from: 2]
+
   alias Zahlungs.{Tables, TableOrders}
 
   setup do
@@ -242,6 +244,62 @@ defmodule Zahlungs.TableOrdersTest do
       closed = Zahlungs.Repo.get!(Zahlungs.TableOrders.Order, order.id)
       assert closed.status == "cancelled"
       assert closed.cancel_reason == "kasir tutup"
+    end
+  end
+
+  describe "waiting/2" do
+    # An order waiting in `store`, written directly (the table is only a
+    # reference here).
+    defp waiting_in(store, table) do
+      Zahlungs.Repo.insert!(%Zahlungs.TableOrders.Order{
+        store_id: store.id,
+        dining_table_id: table.id,
+        table_number: table.number,
+        customer_name: "Sari"
+      })
+    end
+
+    defp now, do: NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+    test "counts the new orders of the scope's store and the oldest wait", ctx do
+      now = now()
+      {:ok, first} = TableOrders.place(ctx.one.token, "Budi", %{"#{ctx.menu.id}" => 1})
+      {:ok, _} = TableOrders.place(ctx.two.token, "Sari", %{"#{ctx.menu.id}" => 1})
+
+      Zahlungs.Repo.update_all(
+        from(o in Zahlungs.TableOrders.Order, where: o.id == ^first.id),
+        set: [inserted_at: NaiveDateTime.add(now, -900)]
+      )
+
+      assert %{count: 2, oldest_seconds: 900} =
+               TableOrders.waiting(store_scope(ctx.store), now)
+    end
+
+    test "a taken order no longer waits", ctx do
+      {:ok, order} = TableOrders.place(ctx.one.token, "Budi", %{"#{ctx.menu.id}" => 1})
+      {:ok, _} = TableOrders.take(ctx.cashier, order.id)
+
+      assert %{count: 0, oldest_seconds: nil} =
+               TableOrders.waiting(store_scope(ctx.store), now())
+    end
+
+    test "all stores counts every store of the organization, not another's", ctx do
+      waiting_in(ctx.store, ctx.one)
+      waiting_in(coffee_store_fixture(), ctx.one)
+      other = organization_fixture()
+      in_org(other, fn -> waiting_in(coffee_store_fixture(), ctx.one) end)
+
+      assert %{count: 2} = TableOrders.waiting(Zahlungs.Scope.for_user(ctx.admin, "all"), now())
+    end
+
+    test "the admin overview lists table orders first", ctx do
+      {:ok, _} = TableOrders.place(ctx.one.token, "Budi", %{"#{ctx.menu.id}" => 1})
+
+      overview =
+        Zahlungs.Home.admin_overview(Zahlungs.Scope.for_user(ctx.admin, ctx.store.id), now())
+
+      assert hd(overview.actions) == {:table_orders, 1}
+      assert is_integer(overview.table_orders_oldest)
     end
   end
 end

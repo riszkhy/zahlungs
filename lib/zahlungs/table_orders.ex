@@ -75,7 +75,7 @@ defmodule Zahlungs.TableOrders do
     # Serializes orders of one table, so the waiting limit holds.
     Repo.one!(from t in Tables.Table, where: t.id == ^table.id, lock: "FOR UPDATE")
 
-    if waiting(table.id) >= @max_waiting, do: Repo.rollback(:too_many_waiting)
+    if waiting_at_table(table.id) >= @max_waiting, do: Repo.rollback(:too_many_waiting)
 
     order =
       Repo.insert!(%Order{
@@ -103,7 +103,7 @@ defmodule Zahlungs.TableOrders do
     :ok
   end
 
-  defp waiting(table_id) do
+  defp waiting_at_table(table_id) do
     Repo.aggregate(
       from(o in Order, where: o.dining_table_id == ^table_id and o.status == "new"),
       :count
@@ -189,6 +189,26 @@ defmodule Zahlungs.TableOrders do
   end
 
   ## At the till
+
+  @doc """
+  The orders waiting for a cashier (`new`) in the scope's store, or in every
+  store of the organization when it has none: how many, and how long the
+  oldest has waited at `now` (UTC), in seconds (`nil` when none wait).
+  """
+  def waiting(%Scope{} = scope, now \\ NaiveDateTime.utc_now()) do
+    query =
+      case Scope.store_id(scope) do
+        nil -> from o in Order, where: o.store_id in ^Zahlungs.Stores.store_ids()
+        store_id -> from o in Order, where: o.store_id == ^store_id
+      end
+
+    {count, oldest} =
+      Repo.one(
+        from o in query, where: o.status == "new", select: {count(o.id), min(o.inserted_at)}
+      )
+
+    %{count: count, oldest_seconds: oldest && max(NaiveDateTime.diff(now, oldest), 0)}
+  end
 
   @doc """
   The orders a cashier sees: `new` ones of their open shift's store and those

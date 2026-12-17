@@ -7,7 +7,7 @@ defmodule Zahlungs.Home do
   whatever the number of stores. A cashier's home doesn't use it.
   """
 
-  alias Zahlungs.{Catalog, Customers, Sales, Scope, Services, Shifts}
+  alias Zahlungs.{Catalog, Customers, Sales, Scope, Services, Shifts, TableOrders}
 
   # An open shift older than this needs closing.
   @long_shift_seconds 24 * 3600
@@ -19,12 +19,15 @@ defmodule Zahlungs.Home do
     * `sales_today` — `%{total, count}` of the scope's store(s);
     * `sales_by_store` — `Sales.sales_today_by_store/1` for all stores, `nil`
       when the scope has one store;
-    * `actions` — counts, in this order: `long_shifts`, `refunds_due`,
+    * `actions` — counts, in this order: `table_orders` (waiting, `new`),
+      `long_shifts`, `refunds_due`,
       `in_review`, `overdue_receivables` (customers; the organization's, not
       a store's), `low_stock`. Zero counts are kept: the page hides them;
+    * `table_orders_oldest` — seconds the oldest waiting table order has
+      waited, `nil` when none;
     * `open_shifts` — `%{shift, seconds, long?}`, oldest first.
 
-  `now` (UTC) is when the shifts' age is measured.
+  `now` (UTC) is when the shifts' and table orders' age is measured.
   """
   def admin_overview(%Scope{} = scope, now \\ NaiveDateTime.utc_now()) do
     open_shifts =
@@ -35,16 +38,20 @@ defmodule Zahlungs.Home do
         %{shift: shift, seconds: seconds, long?: seconds > @long_shift_seconds}
       end)
 
+    table_orders = TableOrders.waiting(scope, now)
+
     %{
       sales_today: Sales.sales_summary_today(scope),
       sales_by_store: if(scope.store, do: nil, else: Sales.sales_today_by_store(scope)),
       actions: [
+        table_orders: table_orders.count,
         long_shifts: Enum.count(open_shifts, & &1.long?),
         refunds_due: length(Services.list_refunds_due(scope)),
         in_review: Services.count_in_review(scope),
         overdue_receivables: Customers.count_overdue(),
         low_stock: Catalog.count_low_stock_products(scope, @low_stock_threshold)
       ],
+      table_orders_oldest: table_orders.oldest_seconds,
       open_shifts: open_shifts
     }
   end
