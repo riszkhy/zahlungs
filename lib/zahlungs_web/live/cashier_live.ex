@@ -44,6 +44,7 @@ defmodule ZahlungsWeb.CashierLive do
      |> assign(category_id: nil, cart_open: false, held_open: false, held: [])
      |> assign(:category_options, Zahlungs.Catalog.category_options())
      |> assign(opening_cash: "", closing: false, counted_cash: "", close_note: "", summary: nil)
+     |> assign(:closed_shift_id, nil)
      |> assign(:services_processing, 0)
      |> assign(
        movement_open: false,
@@ -341,6 +342,7 @@ defmodule ZahlungsWeb.CashierLive do
         {:noreply,
          socket
          |> assign_shift(shift)
+         |> assign(:closed_shift_id, nil)
          |> load_movements()
          |> load_products()
          |> load_held_count()
@@ -385,7 +387,7 @@ defmodule ZahlungsWeb.CashierLive do
       {:ok, closed} ->
         {:noreply,
          socket
-         |> assign(closing: false, movements: [])
+         |> assign(closing: false, movements: [], closed_shift_id: closed.id)
          |> assign_shift(nil)
          |> drop_stale_table_order()
          |> put_flash(:info, "Shift closed. Variance: #{format_price(closed.variance)}.")}
@@ -1381,6 +1383,16 @@ defmodule ZahlungsWeb.CashierLive do
 
       <.md_card :if={is_nil(@shift)} variant="outlined" class="mt-6 max-w-sm p-6">
         <h3 class="text-title-lg">Open shift</h3>
+        <.md_button
+          :if={@closed_shift_id}
+          variant="tonal"
+          href={~p"/shifts/#{@closed_shift_id}/print"}
+          target="_blank"
+          rel="noopener"
+          class="mt-2"
+        >
+          Cetak laporan Z
+        </.md_button>
         <p class="mt-1 text-body-md text-on-surface-variant">
           You must open a shift (enter the opening cash) before making sales.
         </p>
@@ -2101,6 +2113,15 @@ defmodule ZahlungsWeb.CashierLive do
 
     <.md_dialog :if={@closing and @summary} id="close-shift-modal" show on_cancel={JS.push("toggle_close")}>
       <:title>Close shift</:title>
+      <.md_button
+        variant="outlined"
+        href={~p"/shifts/#{@shift.id}/print"}
+        target="_blank"
+        rel="noopener"
+        class="mt-3"
+      >
+        Cetak laporan X
+      </.md_button>
 
       <p
         :if={@services_processing > 0}
