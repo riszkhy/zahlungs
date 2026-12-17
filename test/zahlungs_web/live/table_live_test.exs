@@ -141,6 +141,55 @@ defmodule ZahlungsWeb.TableLiveTest do
     assert one =~ "Meja 2"
   end
 
+  test "Unduh PDF downloads the tables' QR codes, or one table's", %{conn: conn} do
+    store = coffee_store_fixture(%{name: "Kedai Contoh"})
+    admin = admin_fixture()
+    {:ok, _} = Tables.set_count(admin, store, 3)
+
+    conn = conn |> log_in_user(admin) |> get("/admin/stores/#{store.id}/tables/pdf")
+
+    assert conn.status == 200
+    assert hd(get_resp_header(conn, "content-type")) =~ "application/pdf"
+
+    assert hd(get_resp_header(conn, "content-disposition")) =~
+             ~s(attachment; filename="qr-meja-kedai-contoh.pdf")
+
+    assert conn.resp_body =~ "%PDF-1.4"
+    assert conn.resp_body =~ "(Meja 3)"
+
+    one =
+      build_conn()
+      |> log_in_user(admin)
+      |> get("/admin/stores/#{store.id}/tables/pdf?meja=2")
+
+    assert one.resp_body =~ "(Meja 2)"
+    refute one.resp_body =~ "(Meja 3)"
+    assert hd(get_resp_header(one, "content-disposition")) =~ "qr-meja-kedai-contoh-2.pdf"
+
+    assert build_conn()
+           |> log_in_user(user_fixture())
+           |> get("/admin/stores/#{store.id}/tables/pdf")
+           |> redirected_to() == "/"
+  end
+
+  test "the tables page and the print page offer the PDF", %{conn: conn} do
+    store = coffee_store_fixture()
+    admin = admin_fixture()
+    {:ok, _} = Tables.set_count(admin, store, 1)
+
+    html = TableLive.Index |> mount_live(admin, params: %{"id" => "#{store.id}"}) |> html()
+    assert html =~ "Unduh PDF"
+    assert html =~ "/admin/stores/#{store.id}/tables/pdf"
+
+    print =
+      conn
+      |> log_in_user(admin)
+      |> get("/admin/stores/#{store.id}/tables/print")
+      |> html_response(200)
+
+    assert print =~ "/admin/stores/#{store.id}/tables/pdf"
+  end
+
   test "the print page of a store without tables says so", %{conn: conn} do
     store = coffee_store_fixture()
 

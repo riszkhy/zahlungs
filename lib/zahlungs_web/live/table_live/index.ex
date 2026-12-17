@@ -120,8 +120,11 @@ defmodule ZahlungsWeb.TableLive.Index do
 
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h1 class="text-title-lg">Meja · {@store.name}</h1>
+          <div :if={@coffee? and @tables != []} class="flex flex-wrap gap-2">
+          <.md_button variant="tonal" href={~p"/admin/stores/#{@store.id}/tables/pdf"}>
+            Unduh PDF
+          </.md_button>
           <.md_button
-            :if={@coffee? and @tables != []}
             variant="outlined"
             href={~p"/admin/stores/#{@store.id}/tables/print"}
             target="_blank"
@@ -130,6 +133,7 @@ defmodule ZahlungsWeb.TableLive.Index do
             <:icon><.md_icon name="open_in_new" /></:icon>
             Cetak QR <span class="sr-only">(tab baru)</span>
           </.md_button>
+          </div>
         </div>
 
         <p :if={not @coffee?} class="text-body-md text-on-surface-variant">{@not_coffee}</p>
