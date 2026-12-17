@@ -27,6 +27,7 @@
       <a href={~p"/admin/stores/#{@store.id}/tables"}>← Kembali</a>
       <span>{length(@tables)} meja · {@store.name}</span>
       <button :if={@tables != []} onclick="window.print()">Cetak</button>
+      <a :if={@tables != []} href={~p"/admin/stores/#{@store.id}/tables/pdf"}>Unduh PDF</a>
     </div>
     <p :if={@tables == []} class="empty">Belum ada meja untuk dicetak.</p>
     <div class="grid">

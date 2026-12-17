@@ -115,6 +115,7 @@ defmodule ZahlungsWeb.Router do
     post "/stores/select", StoreSelectionController, :update
     get "/admin/services/export.xlsx", ServiceProductExportController, :show
     get "/admin/stores/:id/tables/print", TablePrintController, :show
+    get "/admin/stores/:id/tables/pdf", TablePrintController, :pdf
 
     live_session :require_admin_user,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_admin}] do
