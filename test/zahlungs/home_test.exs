@@ -230,4 +230,36 @@ defmodule Zahlungs.HomeTest do
                :low_stock
              ]
   end
+
+  describe "top_today" do
+    test "top_today is nil outside a coffee store" do
+      assert Home.admin_overview(store_scope()).top_today == nil
+    end
+
+    test "top_today lists a coffee store's best sellers of today, most sold first" do
+      kedai = coffee_store_fixture()
+      {cashier, a} = cashier_in(kedai)
+      {_, b} = cashier_in(kedai)
+      sell(cashier, a, 3)
+      sell(cashier, b, 1)
+
+      {other_cashier, c} = cashier_in(coffee_store_fixture())
+      sell(other_cashier, c, 9)
+
+      top = Home.admin_overview(store_scope(kedai)).top_today
+
+      assert Enum.map(top, &{&1.name, Decimal.to_integer(&1.quantity)}) == [
+               {a.name, 3},
+               {b.name, 1}
+             ]
+    end
+
+    test "a returned sale doesn't count" do
+      kedai = coffee_store_fixture()
+      {cashier, product} = cashier_in(kedai)
+      {:ok, _} = cashier |> sell(product, 2) |> Sales.return_sale()
+
+      assert Home.admin_overview(store_scope(kedai)).top_today == []
+    end
+  end
 end

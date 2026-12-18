@@ -135,6 +135,9 @@ Urutan link disesuaikan peran:
    jatuh tempo (`/reports/receivables?overdue=true`), produk stok menipis
    (`/reports/stock`); kosong → "Tidak ada yang perlu diurus."
 4. **Shift yang masih buka** — kasir, sejak kapan, lama; > 24 jam ditandai
+   - **Terlaris hari ini** (kedai saja; "Semua toko" bila organisasinya kedai)
+     — 5 teratas menurut jumlah terjual, nilai penjualan, tautan laporan
+     penjualan; kosong → "Belum ada penjualan hari ini."
 5. Kartu kecil Produk aktif dan Kategori, daftar 5 stok terendah, pintasan
 
 **Kasir:** kartu shift, pintasan besar sesuai tokonya — Kasir; Pesanan meja (N)

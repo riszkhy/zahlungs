@@ -430,6 +430,32 @@ defmodule ZahlungsWeb.HomeLive do
         </li>
       </ul>
     </section>
+
+    <section
+      :if={is_list(@overview.top_today)}
+      id="top-today"
+      class="mt-6 rounded-lg border border-gray-200 p-5"
+    >
+      <h3 class="font-semibold text-gray-700">Terlaris hari ini</h3>
+      <p :if={@overview.top_today == []} class="mt-2 text-sm text-gray-600">
+        Belum ada penjualan hari ini.
+      </p>
+      <ul :if={@overview.top_today != []} class="mt-2 divide-y divide-gray-100">
+        <li
+          :for={row <- @overview.top_today}
+          class="flex items-center justify-between gap-3 py-2 text-sm"
+        >
+          <span class="text-gray-800">{row.name || "-"}</span>
+          <span class="text-gray-600">
+            <span class="font-semibold text-gray-800">{row.quantity}×</span>
+            · {format_money(row.revenue)}
+          </span>
+        </li>
+      </ul>
+      <.link navigate={~p"/reports/sales"} class="mt-3 inline-block text-sm text-green-700 hover:underline">
+        Lihat laporan →
+      </.link>
+    </section>
     """
   end
 
