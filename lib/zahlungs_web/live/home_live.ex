@@ -46,12 +46,33 @@ defmodule ZahlungsWeb.HomeLive do
   defp assign_catalog(socket, _scope, nil), do: socket
 
   defp assign_catalog(socket, scope, overview) do
-    assign(socket,
-      active_products: Catalog.count_products(scope, active: true),
+    socket
+    |> assign_products_card(scope, overview.coffee?)
+    |> assign(
       low_stock: overview.actions[:low_stock],
       low_stock_products:
         Catalog.list_low_stock_products(scope, @low_stock_threshold, limit: @low_stock_shown),
       categories: Catalog.count_categories()
+    )
+  end
+
+  # A coffee shop thinks in menu items: its card counts those and notes the
+  # goods it also sells. A retail store counts every active product.
+  defp assign_products_card(socket, scope, true = _coffee?) do
+    goods = Catalog.count_products(scope, active: true, kind: "goods")
+
+    assign(socket,
+      products_label: "Menu aktif",
+      active_products: Catalog.count_products(scope, active: true, kind: "menu"),
+      products_hint: if(goods > 0, do: "+ #{goods} barang")
+    )
+  end
+
+  defp assign_products_card(socket, scope, false = _coffee?) do
+    assign(socket,
+      products_label: "Produk aktif",
+      active_products: Catalog.count_products(scope, active: true),
+      products_hint: nil
     )
   end
 
@@ -286,8 +307,9 @@ defmodule ZahlungsWeb.HomeLive do
     <div :if={@admin?} class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
       <.stat_card
         id="card-products"
-        label="Produk aktif"
+        label={@products_label}
         value={@active_products}
+        hint={@products_hint}
         accent="text-blue-600"
         navigate={~p"/products"}
       />

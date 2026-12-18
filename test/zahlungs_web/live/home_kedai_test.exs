@@ -242,4 +242,43 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       refute response =~ ~s(id="table-setup")
     end
   end
+
+  describe "Menu aktif" do
+    import ZahlungsWeb.LiveDriver
+    alias ZahlungsWeb.HomeLive
+
+    # The card's own markup, from its id to its closing tag.
+    defp card(page) do
+      [card] = Regex.run(~r{<a[^>]*id="card-products".*?</a>}s, page)
+      card
+    end
+
+    test "a coffee admin counts the menu and notes the goods", ctx do
+      product_fixture(%{kind: "goods", name: "Gelas Contoh"})
+      scope = Zahlungs.Scope.for_user(ctx.admin, ctx.store.id)
+      menu = Zahlungs.Catalog.count_products(scope, active: true, kind: "menu")
+      goods = Zahlungs.Catalog.count_products(scope, active: true, kind: "goods")
+      assert goods > 0
+
+      card = card(html(mount_live(HomeLive, ctx.admin, store: ctx.store.id)))
+
+      assert card =~ "Menu aktif"
+      refute card =~ "Produk aktif"
+      assert card =~ ~r{>\s*#{menu}\s*<}
+      assert card =~ "+ #{goods} barang"
+      assert card =~ ~s(href="/products")
+    end
+
+    test "a retail admin still sees every active product", ctx do
+      scope = Zahlungs.Scope.for_user(ctx.admin, default_store().id)
+      all = Zahlungs.Catalog.count_products(scope, active: true)
+
+      card = card(html(mount_live(HomeLive, ctx.admin, store: default_store().id)))
+
+      assert card =~ "Produk aktif"
+      refute card =~ "Menu aktif"
+      refute card =~ "barang"
+      assert card =~ ~r{>\s*#{all}\s*<}
+    end
+  end
 end

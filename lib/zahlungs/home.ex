@@ -37,6 +37,8 @@ defmodule Zahlungs.Home do
     * `table_orders_oldest` — seconds the oldest waiting table order has
       waited, `nil` when none;
     * `open_shifts` — `%{shift, seconds, long?}`, oldest first.
+    * `coffee?` — whether the page speaks to a coffee shop: a coffee store, or
+      on all stores a coffee organization;
     * `top_today` — `Sales.top_products/4` of today, at most 5, in a coffee
       store (on all stores: a coffee organization); `nil` elsewhere;
     * `table_setup` — `Tables.needing_setup/1`: the coffee stores with no
@@ -68,6 +70,7 @@ defmodule Zahlungs.Home do
       ],
       table_orders_oldest: table_orders.oldest_seconds,
       open_shifts: open_shifts,
+      coffee?: coffee?(scope),
       top_today: top_today(scope),
       table_setup: Tables.needing_setup(scope)
     }
