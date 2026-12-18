@@ -7,7 +7,17 @@ defmodule Zahlungs.Home do
   whatever the number of stores. A cashier's home doesn't use it.
   """
 
-  alias Zahlungs.{Catalog, Customers, Sales, Scope, Services, Shifts, TableOrders}
+  alias Zahlungs.{
+    Catalog,
+    Customers,
+    LocalTime,
+    Sales,
+    Scope,
+    Services,
+    Shifts,
+    Stores,
+    TableOrders
+  }
 
   # An open shift older than this needs closing.
   @long_shift_seconds 24 * 3600
@@ -26,6 +36,8 @@ defmodule Zahlungs.Home do
     * `table_orders_oldest` — seconds the oldest waiting table order has
       waited, `nil` when none;
     * `open_shifts` — `%{shift, seconds, long?}`, oldest first.
+    * `top_today` — `Sales.top_products/4` of today, at most 5, in a coffee
+      store (on all stores: a coffee organization); `nil` elsewhere.
 
   `now` (UTC) is when the shifts' and table orders' age is measured.
   """
@@ -52,7 +64,22 @@ defmodule Zahlungs.Home do
         low_stock: Catalog.count_low_stock_products(scope, @low_stock_threshold)
       ],
       table_orders_oldest: table_orders.oldest_seconds,
-      open_shifts: open_shifts
+      open_shifts: open_shifts,
+      top_today: top_today(scope)
     }
   end
+
+  # Best sellers matter to a coffee shop preparing its ingredients.
+  @top_today 5
+
+  defp top_today(scope) do
+    if coffee?(scope) do
+      today = LocalTime.today(scope.store)
+      Sales.top_products(scope, today, today, @top_today)
+    end
+  end
+
+  defp coffee?(%Scope{store: nil, organization: %{business_type: type}}), do: type == "coffee"
+  defp coffee?(%Scope{store: nil}), do: false
+  defp coffee?(%Scope{store: store}), do: Stores.business_type(store) == "coffee"
 end
