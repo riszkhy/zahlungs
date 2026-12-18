@@ -18,6 +18,9 @@ defmodule Zahlungs.Stores.Store do
     field :business_type, :string
     # Set only by Zahlungs.Tables.set_count/3, never cast.
     field :table_count, :integer, default: 0
+    # Set only by Zahlungs.Tables.skip_setup/2, never cast: the admin said
+    # this coffee store takes no table orders, so Home stops suggesting it.
+    field :table_setup_skipped, :boolean, default: false
 
     belongs_to :organization, Zahlungs.Organizations.Organization
     # The deposit account the store sells PPOB services from (see Zahlungs.Deposits).

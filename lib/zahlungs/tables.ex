@@ -10,6 +10,7 @@ defmodule Zahlungs.Tables do
 
   alias Zahlungs.Accounts.User
   alias Zahlungs.Repo
+  alias Zahlungs.Scope
   alias Zahlungs.Stores
   alias Zahlungs.Stores.Store
   alias Zahlungs.Tables.Table
@@ -87,6 +88,50 @@ defmodule Zahlungs.Tables do
       set: [active: false, updated_at: now]
     )
   end
+
+  @doc """
+  The active coffee stores of the scope (its store, or the organization's on
+  all stores) that have no tables and weren't skipped, by name: Home suggests
+  setting them up. One query.
+  """
+  def needing_setup(%Scope{store: store}) do
+    query =
+      from s in Store,
+        join: o in assoc(s, :organization),
+        where:
+          s.active and s.table_count == 0 and not s.table_setup_skipped and
+            coalesce(s.business_type, o.business_type) == "coffee",
+        order_by: s.name
+
+    query = if store, do: where(query, [s], s.id == ^store.id), else: query
+    Repo.all(query)
+  end
+
+  @doc """
+  Marks a store of the admin's organization as taking no table orders, so Home
+  stops suggesting its tables. The role is read from the database.
+  """
+  def skip_setup(%User{} = admin, store_id) do
+    as_admin(admin, fn ->
+      with {:ok, id} <- parse_id(store_id),
+           %Store{} = store <- Repo.get(Store, id) do
+        store |> Ecto.Changeset.change(table_setup_skipped: true) |> Repo.update()
+      else
+        _ -> {:error, :not_found}
+      end
+    end)
+  end
+
+  defp parse_id(id) when is_integer(id), do: {:ok, id}
+
+  defp parse_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {n, ""} -> {:ok, n}
+      _ -> :error
+    end
+  end
+
+  defp parse_id(_), do: :error
 
   @doc "A new token for the table: its old QR code stops working."
   def regenerate(%User{} = admin, %Table{} = table) do
