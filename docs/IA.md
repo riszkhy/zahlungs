@@ -134,6 +134,9 @@ Urutan link disesuaikan peran:
    perlu keputusan admin (`/admin/deposits`), pelanggan dengan piutang lewat
    jatuh tempo (`/reports/receivables?overdue=true`), produk stok menipis
    (`/reports/stock`); kosong → "Tidak ada yang perlu diurus."
+   - **Siapkan pesan meja** (kedai aktif tanpa meja, per kedai) — "Atur meja &
+     QR" ke `/admin/stores/:id/tables`, atau "Tidak pakai pesan meja" yang
+     menyembunyikannya untuk kedai itu selamanya
 4. **Shift yang masih buka** — kasir, sejak kapan, lama; > 24 jam ditandai
    - **Terlaris hari ini** (kedai saja; "Semua toko" bila organisasinya kedai)
      — 5 teratas menurut jumlah terjual, nilai penjualan, tautan laporan

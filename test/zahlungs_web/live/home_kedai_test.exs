@@ -200,4 +200,46 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       assert top_today(conn, ctx.admin) == nil
     end
   end
+
+  describe "Siapkan pesan meja" do
+    import ZahlungsWeb.LiveDriver
+    alias ZahlungsWeb.HomeLive
+
+    test "a coffee admin sees the card for a store without tables", ctx do
+      fresh = coffee_store_fixture(%{name: "Kedai Baru"})
+      page = html(mount_live(HomeLive, ctx.admin, store: fresh.id))
+
+      assert page =~ ~s(id="table-setup")
+      assert page =~ "Siapkan pesan meja"
+      assert page =~ "Kedai Baru belum punya meja"
+      assert page =~ ~s(href="/admin/stores/#{fresh.id}/tables")
+      assert page =~ "Tidak pakai pesan meja"
+    end
+
+    test "no card once the store has tables", ctx do
+      refute html(mount_live(HomeLive, ctx.admin, store: ctx.store.id)) =~ ~s(id="table-setup")
+    end
+
+    test "Tidak pakai pesan meja hides it for good", ctx do
+      for id_of <- [&"#{&1.id}", & &1.id] do
+        fresh = coffee_store_fixture()
+        view = mount_live(HomeLive, ctx.admin, store: fresh.id)
+        assert html(view) =~ ~s(id="table-setup")
+
+        view = event(view, "skip_table_setup", %{"id" => id_of.(fresh)})
+        refute html(view) =~ ~s(id="table-setup")
+        refute html(mount_live(HomeLive, ctx.admin, store: fresh.id)) =~ ~s(id="table-setup")
+      end
+    end
+
+    test "a cashier's home has no card", %{conn: conn} = ctx do
+      Zahlungs.Repo.update_all(
+        from(s in Zahlungs.Stores.Store, where: s.id == ^ctx.store.id),
+        set: [table_count: 0]
+      )
+
+      response = conn |> log_in_user(ctx.cashier) |> get("/home") |> html_response(200)
+      refute response =~ ~s(id="table-setup")
+    end
+  end
 end

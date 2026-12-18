@@ -99,4 +99,72 @@ defmodule Zahlungs.TablesTest do
     assert ZahlungsWeb.TableQr.svg("abc") =~ ~r/^<svg/
     assert ZahlungsWeb.TableQr.url("abc") =~ ~r{/m/abc$}
   end
+
+  describe "setup reminder" do
+    alias Zahlungs.Scope
+    alias Zahlungs.Stores.Store
+
+    defp ids(stores), do: Enum.map(stores, & &1.id)
+
+    test "a coffee store with no tables needs setup, until it has tables" do
+      admin = admin()
+      store = coffee_store_fixture(%{name: "Kedai Contoh"})
+      assert store.id in ids(Tables.needing_setup(Scope.for_user(admin, "all")))
+
+      {:ok, _} = Tables.set_count(admin, store, 2)
+      refute store.id in ids(Tables.needing_setup(Scope.for_user(admin, "all")))
+    end
+
+    test "a skipped store doesn't" do
+      admin = admin()
+      store = coffee_store_fixture()
+
+      assert {:ok, %{table_setup_skipped: true}} = Tables.skip_setup(admin, store.id)
+      refute store.id in ids(Tables.needing_setup(Scope.for_user(admin, "all")))
+      assert {:ok, _} = Tables.skip_setup(admin, "#{store.id}")
+    end
+
+    test "retail, inactive and one store chosen" do
+      admin = admin()
+      store = coffee_store_fixture()
+      retail = store_fixture(%{business_type: "retail"})
+      inactive = coffee_store_fixture()
+      {:ok, _} = Zahlungs.Stores.set_store_active(inactive, false)
+      other = coffee_store_fixture()
+
+      all = ids(Tables.needing_setup(Scope.for_user(admin, "all")))
+      assert store.id in all
+      refute retail.id in all
+      refute inactive.id in all
+
+      assert ids(Tables.needing_setup(Scope.for_user(admin, other.id))) == [other.id]
+    end
+
+    test "a store following a coffee organization" do
+      admin = admin()
+
+      Repo.update_all(
+        from(o in Zahlungs.Organizations.Organization, where: o.id == ^default_org().id),
+        set: [business_type: "coffee"]
+      )
+
+      store = store_fixture()
+      assert is_nil(store.business_type)
+      assert store.id in ids(Tables.needing_setup(Scope.for_user(admin, "all")))
+    end
+
+    test "only an admin, only the organization's stores" do
+      admin = admin()
+      store = coffee_store_fixture()
+      foreign = in_org(organization_fixture(), fn -> coffee_store_fixture() end)
+
+      assert Tables.skip_setup(user_fixture(), store.id) == {:error, :not_admin}
+      assert Tables.skip_setup(admin, foreign.id) == {:error, :not_found}
+      assert Tables.skip_setup(admin, "nope") == {:error, :not_found}
+
+      for id <- [store.id, foreign.id] do
+        refute Repo.get!(Store, id, skip_org_id: true).table_setup_skipped
+      end
+    end
+  end
 end

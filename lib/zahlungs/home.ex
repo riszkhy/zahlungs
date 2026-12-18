@@ -16,7 +16,8 @@ defmodule Zahlungs.Home do
     Services,
     Shifts,
     Stores,
-    TableOrders
+    TableOrders,
+    Tables
   }
 
   # An open shift older than this needs closing.
@@ -37,7 +38,9 @@ defmodule Zahlungs.Home do
       waited, `nil` when none;
     * `open_shifts` — `%{shift, seconds, long?}`, oldest first.
     * `top_today` — `Sales.top_products/4` of today, at most 5, in a coffee
-      store (on all stores: a coffee organization); `nil` elsewhere.
+      store (on all stores: a coffee organization); `nil` elsewhere;
+    * `table_setup` — `Tables.needing_setup/1`: the coffee stores with no
+      tables that weren't skipped; Home suggests setting them up.
 
   `now` (UTC) is when the shifts' and table orders' age is measured.
   """
@@ -65,7 +68,8 @@ defmodule Zahlungs.Home do
       ],
       table_orders_oldest: table_orders.oldest_seconds,
       open_shifts: open_shifts,
-      top_today: top_today(scope)
+      top_today: top_today(scope),
+      table_setup: Tables.needing_setup(scope)
     }
   end
 

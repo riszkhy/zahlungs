@@ -262,4 +262,12 @@ defmodule Zahlungs.HomeTest do
       assert Home.admin_overview(store_scope(kedai)).top_today == []
     end
   end
+
+  describe "table_setup" do
+    test "table_setup lists the coffee stores without tables" do
+      kedai = coffee_store_fixture()
+      assert kedai.id in Enum.map(Home.admin_overview(store_scope(kedai)).table_setup, & &1.id)
+      assert Home.admin_overview(store_scope()).table_setup == []
+    end
+  end
 end
