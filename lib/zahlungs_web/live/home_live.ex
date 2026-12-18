@@ -11,7 +11,7 @@ defmodule ZahlungsWeb.HomeLive do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Catalog, Deposits, Home, LocalTime, Sales, Shifts, Stores, TableOrders}
+  alias Zahlungs.{Catalog, Deposits, Home, LocalTime, Sales, Shifts, Stores, TableOrders, Tables}
 
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
@@ -75,6 +75,20 @@ defmodule ZahlungsWeb.HomeLive do
 
   defp table_order_stores(socket, %{store: store}, false),
     do: if(socket.assigns.coffee?, do: [store.id], else: [])
+
+  # "Tidak pakai pesan meja": the store takes no table orders; the context
+  # checks the role again. Whatever the answer, the card shows what is true now.
+  @impl true
+  def handle_event("skip_table_setup", %{"id" => id}, %{assigns: %{admin?: true}} = socket) do
+    socket =
+      case Tables.skip_setup(socket.assigns.current_user, id) do
+        {:ok, _store} -> socket
+        {:error, _reason} -> put_flash(socket, :error, "Tidak bisa diubah.")
+      end
+
+    table_setup = Tables.needing_setup(socket.assigns.current_scope)
+    {:noreply, assign(socket, :overview, %{socket.assigns.overview | table_setup: table_setup})}
+  end
 
   @impl true
   def handle_info(:table_orders_tick, socket), do: recount_table_orders(socket)
@@ -403,6 +417,36 @@ defmodule ZahlungsWeb.HomeLive do
               </span>
             </span>
           </.link>
+        </li>
+      </ul>
+    </section>
+    <section
+      :if={@overview.table_setup != []}
+      id="table-setup"
+      class="mt-6 rounded-lg border border-green-200 bg-green-50 p-5"
+    >
+      <h3 class="font-semibold text-gray-700">Siapkan pesan meja</h3>
+      <ul class="mt-2 divide-y divide-green-100">
+        <li :for={store <- @overview.table_setup} class="py-3 text-sm">
+          <p class="text-gray-800">
+            {store.name} belum punya meja. Pelanggan bisa memesan sendiri lewat QR di meja.
+          </p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <.link
+              navigate={~p"/admin/stores/#{store.id}/tables"}
+              class="rounded-full bg-green-700 px-4 py-2 font-medium text-white hover:bg-green-800"
+            >
+              Atur meja & QR
+            </.link>
+            <button
+              type="button"
+              phx-click="skip_table_setup"
+              phx-value-id={store.id}
+              class="rounded-full border border-gray-300 px-4 py-2 text-gray-700 hover:bg-white"
+            >
+              Tidak pakai pesan meja
+            </button>
+          </div>
         </li>
       </ul>
     </section>
