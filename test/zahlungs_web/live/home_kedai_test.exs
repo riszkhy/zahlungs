@@ -167,4 +167,37 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       assert html(info(admin_home, :table_orders_tick)) =~ "terlama 15 mnt"
     end
   end
+
+  describe "Terlaris hari ini" do
+    defp top_today(conn, admin) do
+      response = conn |> log_in_user(admin) |> get("/home") |> html_response(200)
+
+      case Regex.run(~r{<section[^>]*id="top-today".*?</section>}s, response) do
+        [section] -> section
+        nil -> nil
+      end
+    end
+
+    test "a coffee admin sees today's best sellers", %{conn: conn} = ctx do
+      {:ok, _} =
+        Zahlungs.Sales.create_sale(ctx.cashier, [%{product_id: ctx.menu.id, quantity: 2}], %{
+          amount_paid: "100000"
+        })
+
+      section = top_today(conn, coffee_admin(ctx))
+
+      assert section =~ "Terlaris hari ini"
+      assert section =~ "Kopi Susu"
+      assert section =~ "2×"
+      assert section =~ ~s(href="/reports/sales")
+    end
+
+    test "no sale yet", %{conn: conn} = ctx do
+      assert top_today(conn, coffee_admin(ctx)) =~ "Belum ada penjualan hari ini."
+    end
+
+    test "a retail admin has no such section", %{conn: conn} = ctx do
+      assert top_today(conn, ctx.admin) == nil
+    end
+  end
 end
