@@ -238,6 +238,7 @@ defmodule ZahlungsWeb.DepositLive.Index do
       Deposit
       <:subtitle>Saldo di penyedia PPOB; perkiraan dari isi ulang dikurangi modal layanan</:subtitle>
       <:actions>
+        <.link navigate={~p"/admin/service-balance"} class="chip">Saldo layanan</.link>
         <.link patch={~p"/admin/deposits/new"}><.button>Akun baru</.button></.link>
       </:actions>
     </.header>

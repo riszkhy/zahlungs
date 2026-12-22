@@ -28,7 +28,7 @@ Status: diimplementasikan di branch `feat/saas-multi-owner`.
 
 | Role | Milik | Bisa apa |
 | --- | --- | --- |
-| `superadmin` | tidak ada organisasi | Hanya `/platform`: meninjau organisasi, mencatat tagihan, memantau keadaan toko |
+| `superadmin` | tidak ada organisasi | Hanya `/platform`: meninjau organisasi, mencatat tagihan, memantau keadaan toko, mengisi saldo usaha |
 | `admin` | satu organisasi | Semua toko organisasinya (pendaftar pertama = pemilik) |
 | `cashier` | satu toko | Berjualan di tokonya |
 
@@ -73,6 +73,15 @@ rincian login tidak dibaca.
 Halaman publik belum punya ketentuan atau kebijakan privasi yang menyebutkan bahwa
 operator melihat omzet toko. Sebaiknya pemilik toko diberi tahu sebelum fitur ini
 dipakai di produksi.
+
+## Saldo usaha
+
+Setiap usaha punya saldo layanan yang dibayar di muka ke pengelola
+(`Zahlungs.ServiceWallets`). Super admin menambah dan mengoreksinya di
+`/platform/balances`; admin usaha hanya melihat saldo dan mutasi usahanya sendiri
+di `/admin/service-balance`. Mutasi tidak bisa diubah atau dihapus; kesalahan
+dibetulkan dengan koreksi beralasan. Penjualan layanan **belum** memotong saldo
+ini: akun deposit milik usaha masih dipakai sampai tahap 3.
 
 ## Menjalankan
 
