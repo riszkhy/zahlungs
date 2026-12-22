@@ -242,18 +242,18 @@ Hooks.MoneyInput = {
 
 // Store form: "use my current location" fills the latitude/longitude inputs.
 // Product photo: the picked image is drawn on a canvas, its longest side at
-// most 800 px (never enlarged), saved as JPEG quality 0.85 and handed to the
+// most 800 px, or the hook element's data-max-side (never enlarged), saved as JPEG quality 0.85 and handed to the
 // LiveView upload named in data-upload. If anything fails the original file
 // goes instead; the server checks size and type either way.
 const PHOTO_MAX_SIDE = 800
 
-const shrinkPhoto = file => new Promise((resolve, reject) => {
+const shrinkPhoto = (file, maxSide) => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(file)
   const img = new Image()
 
   img.onload = () => {
     URL.revokeObjectURL(url)
-    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(img.width, img.height))
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
     const canvas = document.createElement("canvas")
     canvas.width = Math.round(img.width * scale)
     canvas.height = Math.round(img.height * scale)
@@ -285,7 +285,7 @@ Hooks.PhotoResize = {
       const file = this.picker.files && this.picker.files[0]
       if (!file) return
 
-      shrinkPhoto(file)
+      shrinkPhoto(file, Number(this.el.dataset.maxSide) || PHOTO_MAX_SIDE)
         .catch(() => file)
         .then(photo => this.upload(this.el.dataset.upload, [photo]))
         .finally(() => { this.picker.value = "" })

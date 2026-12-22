@@ -83,6 +83,11 @@ di `/admin/service-balance`. Mutasi tidak bisa diubah atau dihapus; kesalahan
 dibetulkan dengan koreksi beralasan. Penjualan layanan **belum** memotong saldo
 ini: akun deposit milik usaha masih dipakai sampai tahap 3.
 
+Admin usaha bisa mengajukan isi saldo dengan foto bukti transfer
+(`Zahlungs.TopupRequests`); saldo baru bertambah setelah super admin menyetujui.
+Pengajuan tertutup selama tidak ada rekening aktif di `/platform/balances/account`.
+Bukti hanya bisa dibuka admin usaha itu dan super admin.
+
 ## Menjalankan
 
 - Super admin dibuat lewat seeds: di production set

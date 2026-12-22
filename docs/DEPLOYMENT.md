@@ -21,7 +21,7 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | `HTTPS_PORT`           |       | `4001`                                    | Aktifkan listener HTTPS di app sendiri (LAN tanpa proxy) — perlu cert + key |
 | `SSL_CERT_PATH`        |       | `/app/priv/cert/selfsigned.pem`           | Path absolut sertifikat (wajib bila `HTTPS_PORT` diset) |
 | `SSL_KEY_PATH`         |       | `/app/priv/cert/selfsigned_key.pem`       | Path absolut private key                                |
-| `UPLOADS_DIR`          |  ⚠️   | `/app/uploads` (Docker), `/srv/zahlungs/uploads` | Folder foto produk yang diunggah. Harus **di luar** folder rilis dan **dipertahankan** (volume Docker) serta ikut **backup** — lihat bagian "Foto produk" di bawah |
+| `UPLOADS_DIR`          |  ⚠️   | `/app/uploads` (Docker), `/srv/zahlungs/uploads` | Folder foto produk dan bukti transfer yang diunggah. Harus **di luar** folder rilis dan **dipertahankan** (volume Docker) serta ikut **backup** — lihat bagian "Foto produk" di bawah |
 | `SEED_ADMIN_EMAIL`     |       | `owner@tokosaya.id`                       | Dipakai `Release.seed` — tanpa ini admin TIDAK dibuat   |
 | `SEED_ADMIN_PASSWORD`  |       | (min 12 karakter)                         | Password admin awal                                     |
 | `SEED_ADMIN_NAME`      |       | `Administrator`                           | Nama tampilan admin                                     |
@@ -65,6 +65,11 @@ bisa ditulis olehnya:
 sudo mkdir -p /srv/zahlungs/uploads
 sudo chown 65534:65534 /srv/zahlungs/uploads   # nobody
 ```
+
+Folder yang sama menyimpan **bukti transfer** pengajuan isi saldo
+(`topup_proofs/`): catatan keuangan berisi nama dan nomor rekening. Masukkan ke
+backup, dan **jangan** sajikan `UPLOADS_DIR` langsung lewat nginx/caddy; hanya
+aplikasi yang boleh membukanya. Reverse proxy harus menerima unggahan 2 MB.
 
 Perintah di dalam kontainer: `/app/bin/server` (start), `/app/bin/migrate`,
 `/app/bin/seed`. Untuk pemisahan ketat, jalankan `bin/migrate` sebagai langkah

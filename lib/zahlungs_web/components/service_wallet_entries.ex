@@ -13,7 +13,7 @@ defmodule ZahlungsWeb.ServiceWalletEntries do
   @doc "Assigns `page` (kept within what there is), `total` and its `entries`."
   def assign_page(socket, organization_id, page) do
     total = ServiceWallets.count_entries(organization_id)
-    page = page |> to_page() |> min(max(1, ceil(total / @per_page)))
+    page = clamp_page(page, total, @per_page)
     offset = (page - 1) * @per_page
 
     assign(socket,
@@ -23,7 +23,10 @@ defmodule ZahlungsWeb.ServiceWalletEntries do
     )
   end
 
-  # A page number as the client sends it, integer or text.
+  @doc "A page number as the client sends it, integer or text, kept within what there is."
+  def clamp_page(page, total, per_page),
+    do: page |> to_page() |> min(max(1, ceil(total / per_page)))
+
   defp to_page(page) when is_integer(page), do: max(1, page)
 
   defp to_page(page) when is_binary(page) do

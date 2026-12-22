@@ -15,6 +15,8 @@ defmodule Zahlungs.Catalog.Photos do
 
   require Logger
 
+  alias Zahlungs.Images
+
   @max_bytes 1_000_000
   @address ~r"^/uploads/products/(\d+)/([0-9a-f]{32}\.(?:jpg|png|webp))$"
 
@@ -25,33 +27,19 @@ defmodule Zahlungs.Catalog.Photos do
   def uploads_dir, do: Path.expand(Application.fetch_env!(:zahlungs, :uploads_dir))
 
   @doc "The image type of the bytes, judged by their signature only."
-  def detect_type(<<0xFF, 0xD8, 0xFF, _::binary>>), do: {:ok, "jpg"}
-  def detect_type(<<0x89, "PNG", 0x0D, 0x0A, 0x1A, 0x0A, _::binary>>), do: {:ok, "png"}
-  def detect_type(<<"RIFF", _size::binary-size(4), "WEBP", _::binary>>), do: {:ok, "webp"}
-  def detect_type(_bytes), do: :error
+  defdelegate detect_type(bytes), to: Images
 
   @doc """
   Stores the photo for an organization. Returns `{:ok, address}`, or
   `{:error, :invalid_image | :too_large}` without writing anything.
   """
   def store(organization_id, bytes) when is_integer(organization_id) and is_binary(bytes) do
-    with :ok <- check_size(bytes),
-         {:ok, ext} <- check_type(bytes) do
-      name = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower) <> "." <> ext
+    with {:ok, ext} <- Images.check(bytes, @max_bytes) do
+      name = Images.random_name(ext)
       dir = Path.join([uploads_dir(), "products", Integer.to_string(organization_id)])
       File.mkdir_p!(dir)
       File.write!(Path.join(dir, name), bytes)
       {:ok, "/uploads/products/#{organization_id}/#{name}"}
-    end
-  end
-
-  defp check_size(bytes) when byte_size(bytes) > @max_bytes, do: {:error, :too_large}
-  defp check_size(_bytes), do: :ok
-
-  defp check_type(bytes) do
-    case detect_type(bytes) do
-      {:ok, ext} -> {:ok, ext}
-      :error -> {:error, :invalid_image}
     end
   end
 
