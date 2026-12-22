@@ -44,6 +44,17 @@ defmodule Zahlungs.TopupRequests do
     )
   end
 
+  @doc "Whether the organization has as many requests waiting as it may."
+  def full?(organization_id), do: count_pending(organization_id) >= @max_pending
+
+  defp count_pending(organization_id) do
+    Repo.aggregate(
+      from(r in Request, where: r.organization_id == ^organization_id and r.status == "pending"),
+      :count,
+      skip_org_id: true
+    )
+  end
+
   @doc "How many requests the organization has made."
   def count_for(organization_id) do
     Repo.aggregate(
@@ -122,10 +133,13 @@ defmodule Zahlungs.TopupRequests do
   request}` or `{:error, reason}`: `:not_admin`, `:no_account`, a changeset,
   `:proof_required`, `:invalid_image`, `:too_large`, `:not_active` or
   `:too_many` (#{@max_pending} already waiting). A refusal leaves no file.
+
+  `shown` is the operator's account the admin was told to transfer to: the
+  request names it even when another was set since, because the money went there.
   """
-  def submit(%User{} = admin, attrs, proof) do
+  def submit(%User{} = admin, attrs, proof, shown \\ nil) do
     with {:ok, organization_id} <- admin_organization(admin),
-         {:ok, transfer_to} <- transfer_to(),
+         {:ok, transfer_to} <- transfer_to(shown),
          {:ok, _request} <- attrs |> Request.changeset() |> Ecto.Changeset.apply_action(:insert),
          {:ok, name} <- Proofs.name_for(proof) do
       changeset =
@@ -142,10 +156,10 @@ defmodule Zahlungs.TopupRequests do
     end
   end
 
-  defp transfer_to do
-    case PlatformSettings.topup_account_label() do
+  defp transfer_to(shown) do
+    case PlatformSettings.topup_account() do
       nil -> {:error, :no_account}
-      label -> {:ok, label}
+      account -> {:ok, PlatformSettings.account_label(shown || account)}
     end
   end
 
@@ -170,15 +184,7 @@ defmodule Zahlungs.TopupRequests do
       Repo.one!(from o in Organization, where: o.id == ^organization_id, lock: "FOR UPDATE")
 
     if organization.status != "active", do: Repo.rollback(:not_active)
-
-    pending =
-      Repo.aggregate(
-        from(r in Request, where: r.organization_id == ^organization_id and r.status == "pending"),
-        :count,
-        skip_org_id: true
-      )
-
-    if pending >= @max_pending, do: Repo.rollback(:too_many)
+    if full?(organization_id), do: Repo.rollback(:too_many)
   end
 
   @doc """
@@ -208,29 +214,30 @@ defmodule Zahlungs.TopupRequests do
            "topup"
            |> ServiceWallets.change_entry(%{"amount" => amount})
            |> Ecto.Changeset.apply_action(:insert) do
-      result =
-        decide(from(r in Request, where: r.id == ^id), fn request ->
-          if blank?(reason) and not Decimal.equal?(amount, request.amount),
-            do: Repo.rollback(:reason_required)
-
-          approved = request |> Request.decision_changeset("approved", operator.id, reason)
-          note = entry_note(request, Ecto.Changeset.get_field(approved, :decision_note))
-          valid!(approved)
-
-          entry =
-            ServiceWallets.add_topup(operator, request.organization_id, %{
-              "amount" => amount,
-              "note" => note
-            })
-
-          approved |> Ecto.Changeset.change(entry_id: entry.id) |> save()
-        end)
+      result = decide(by_id(id), &approve_locked(&1, operator, amount, reason))
 
       with {:ok, request} <- result do
         ServiceWallets.announce_change(request.organization_id)
         {:ok, request}
       end
     end
+  end
+
+  defp approve_locked(request, operator, amount, reason) do
+    if blank?(reason) and not Decimal.equal?(amount, request.amount),
+      do: Repo.rollback(:reason_required)
+
+    approved = Request.decision_changeset(request, "approved", operator.id, reason)
+    valid!(approved)
+    note = entry_note(request, Ecto.Changeset.get_field(approved, :decision_note))
+
+    entry =
+      ServiceWallets.add_topup(operator, request.organization_id, %{
+        "amount" => amount,
+        "note" => note
+      })
+
+    approved |> Ecto.Changeset.change(entry_id: entry.id) |> save()
   end
 
   defp entry_note(request, nil), do: "Pengajuan ##{request.id}"
@@ -240,12 +247,16 @@ defmodule Zahlungs.TopupRequests do
   def reject(%User{} = operator, id, reason) do
     with :ok <- check_operator(operator),
          {:ok, id} <- parse_id(id) do
-      decide(from(r in Request, where: r.id == ^id), fn request ->
-        if blank?(reason), do: Repo.rollback(:reason_required)
-        request |> Request.decision_changeset("rejected", operator.id, reason) |> save()
-      end)
+      decide(by_id(id), &reject_locked(&1, operator, reason))
     end
   end
+
+  defp reject_locked(request, operator, reason) do
+    if blank?(reason), do: Repo.rollback(:reason_required)
+    request |> Request.decision_changeset("rejected", operator.id, reason) |> save()
+  end
+
+  defp by_id(id), do: from(r in Request, where: r.id == ^id)
 
   # Runs `fun` on the locked request, if it is still waiting.
   defp decide(query, fun) do

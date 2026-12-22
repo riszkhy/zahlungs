@@ -15,11 +15,9 @@ defmodule Zahlungs.PlatformSettings do
   @doc "The account to transfer to (`bank_name`, `account_number`, `account_holder`), or nil."
   def topup_account, do: Settings |> Repo.get(1) |> account()
 
-  @doc "The account in one line, \"Bank Contoh 1234567890 a.n. Pengelola Contoh\", or nil."
-  def topup_account_label do
-    if account = topup_account(),
-      do: "#{account.bank_name} #{account.account_number} a.n. #{account.account_holder}"
-  end
+  @doc "An account in one line, \"Bank Contoh 1234567890 a.n. Pengelola Contoh\"."
+  def account_label(account),
+    do: "#{account.bank_name} #{account.account_number} a.n. #{account.account_holder}"
 
   @doc """
   Sets the account; all three fields blank clears it. Platform operator only,

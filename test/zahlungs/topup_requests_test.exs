@@ -120,6 +120,18 @@ defmodule Zahlungs.TopupRequestsTest do
       assert length(files(ctx.org)) == 1
     end
 
+    test "names the account the admin was shown, not the one set since", ctx do
+      shown = PlatformSettings.topup_account()
+
+      {:ok, _} =
+        PlatformSettings.set_topup_account(ctx.operator, %{@account | "bank_name" => "Bank Lain"})
+
+      assert {:ok, request} =
+               TopupRequests.submit(ctx.admin, %{"amount" => "1000"}, <<0xFF, 0xD8, 0xFF>>, shown)
+
+      assert request.transfer_to == "Bank Contoh 1234567890 a.n. Pengelola Contoh"
+    end
+
     test "at most three wait at a time", ctx do
       [first, _, _] = for _ <- 1..3, do: submit!(ctx.admin)
       assert submit(ctx.admin) == {:error, :too_many}

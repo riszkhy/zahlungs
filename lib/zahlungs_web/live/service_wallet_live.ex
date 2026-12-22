@@ -50,17 +50,29 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     do: {:noreply, assign_requests(socket, socket.assigns.organization_id, to)}
 
   def handle_event("open_request", _params, socket) do
-    case PlatformSettings.topup_account() do
-      nil -> {:noreply, closed(socket)}
-      account -> {:noreply, assign(socket, account: account, asking: asking(%{}))}
+    account = PlatformSettings.topup_account()
+
+    cond do
+      is_nil(account) ->
+        {:noreply, closed(socket)}
+
+      # Said before the popup tells anyone to transfer.
+      TopupRequests.full?(socket.assigns.organization_id) ->
+        {:noreply, put_flash(socket, :error, error_message(:too_many))}
+
+      true ->
+        {:noreply, assign(socket, account: account, asking: asking(%{}))}
     end
   end
 
   def handle_event("close_request", _params, socket), do: {:noreply, close(socket)}
 
-  # Also what a picked photo sends; it keeps what was typed.
-  def handle_event("change_request", %{"request" => params}, %{assigns: %{asking: %{}}} = socket),
-    do: {:noreply, assign(socket, :asking, %{socket.assigns.asking | params: params})}
+  # Also what a picked photo sends: it keeps what was typed, and the last try's
+  # word on the photo goes.
+  def handle_event("change_request", %{"request" => params}, %{assigns: %{asking: %{}}} = socket) do
+    errors = Map.delete(socket.assigns.asking.errors, :proof)
+    {:noreply, assign(socket, :asking, asking(params, errors))}
+  end
 
   def handle_event("submit_request", %{"request" => params}, %{assigns: %{asking: %{}}} = socket) do
     case take_proof(socket) do
@@ -130,7 +142,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
         attrs = %{"amount" => amount, "note" => params["note"]}
 
         socket.assigns.current_user
-        |> TopupRequests.submit(attrs, socket.assigns.pending_proof)
+        |> TopupRequests.submit(attrs, socket.assigns.pending_proof, socket.assigns.account)
         |> submitted(socket, params)
 
       {:error, message} ->
@@ -159,6 +171,10 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     errors = %{proof: [error_message(reason)]}
     assign(socket, asking: asking(params, errors), pending_proof: nil)
   end
+
+  # Sent from elsewhere meanwhile. The money may be on its way: nothing is lost.
+  defp submitted({:error, :too_many}, socket, params),
+    do: assign(socket, :asking, asking(params, %{base: [error_message(:too_many)]}))
 
   defp submitted({:error, :no_account}, socket, _params), do: closed(socket)
 
@@ -197,7 +213,9 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   defp error_message(:not_found), do: "Pengajuan tidak ditemukan."
 
   defp error_message(:too_many),
-    do: "Masih ada #{TopupRequests.max_pending()} pengajuan yang menunggu."
+    do:
+      "Masih ada #{TopupRequests.max_pending()} pengajuan yang menunggu. " <>
+        "Tunggu keputusannya atau batalkan salah satu."
 
   @impl true
   def render(assigns) do
@@ -323,6 +341,13 @@ defmodule ZahlungsWeb.ServiceWalletLive do
           autocomplete="off"
           errors={@asking.errors[:note] || []}
         />
+        <p
+          :for={message <- @asking.errors[:base] || []}
+          role="alert"
+          class="text-body-md text-error"
+        >
+          {message}
+        </p>
       </form>
       <:actions>
         <.md_button variant="text" type="button" phx-click="close_request">Batal</.md_button>

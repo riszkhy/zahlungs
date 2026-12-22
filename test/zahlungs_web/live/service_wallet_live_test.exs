@@ -179,18 +179,46 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
       refute html(socket) =~ "Ajukan isi saldo"
     end
 
-    test "a fourth one waits", ctx do
+    test "keeps the account that was shown when another is set meanwhile", ctx do
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+      topup_account_fixture(ctx.operator, {"Bank Lain", "9876543210", "Pengelola Contoh"})
+      socket |> with_proof() |> ask("1.000")
+      assert [%{transfer_to: "Bank Contoh 1234567890" <> _}] = requests()
+    end
+
+    test "with three waiting, says so before anyone transfers", ctx do
       for _ <- 1..3, do: topup_request_fixture(ctx.admin)
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+      assert flash(socket, :error) =~ "Masih ada 3 pengajuan yang menunggu."
+      refute html(socket) =~ "request-form"
+    end
 
-      socket =
-        ServiceWalletLive
-        |> mount_live(ctx.admin)
-        |> event("open_request")
-        |> with_proof()
-        |> ask("1.000")
+    test "a third one sent from another tab loses nothing typed or picked", ctx do
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+      [first | _] = for _ <- 1..3, do: topup_request_fixture(ctx.admin)
 
-      assert flash(socket, :error) == "Masih ada 3 pengajuan yang menunggu."
+      socket = socket |> with_proof() |> ask("1.000", "dari kas")
+      page = html(socket)
+      assert page =~ "request-form"
+      assert page =~ "Masih ada 3 pengajuan yang menunggu."
+      assert page =~ "dari kas"
+      assert page =~ "Foto bukti sudah dipilih."
       assert length(requests()) == 3
+
+      {:ok, _} = TopupRequests.cancel(ctx.admin, first.id)
+      ask(socket, "1.000", "dari kas")
+      assert length(requests()) == 4
+    end
+
+    test "the photo's error goes once something changes", ctx do
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request") |> ask("1.000")
+      assert html(socket) =~ "Pilih foto bukti transfer."
+
+      # What a newly picked photo sends.
+      socket =
+        event(socket, "change_request", %{"request" => %{"amount" => "1.000", "note" => ""}})
+
+      refute html(socket) =~ "Pilih foto bukti transfer."
     end
 
     test "can be taken back until it is decided", ctx do

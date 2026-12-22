@@ -22,7 +22,7 @@ defmodule Zahlungs.PlatformSettingsTest do
 
   test "is saved trimmed, changed, and cleared", %{operator: operator} do
     assert PlatformSettings.topup_account() == nil
-    assert PlatformSettings.topup_account_label() == nil
+    assert PlatformSettings.topup_account() == nil
 
     saved = %{
       bank_name: "Bank Contoh",
@@ -33,7 +33,7 @@ defmodule Zahlungs.PlatformSettingsTest do
     assert PlatformSettings.set_topup_account(operator, @account) == {:ok, saved}
     assert PlatformSettings.topup_account() == saved
 
-    assert PlatformSettings.topup_account_label() ==
+    assert PlatformSettings.account_label(PlatformSettings.topup_account()) ==
              "Bank Contoh 1234567890 a.n. Pengelola Contoh"
 
     changed = %{@account | "bank_name" => "Bank Lain"}
