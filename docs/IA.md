@@ -345,7 +345,8 @@ Kelola user (admin):
   Disetujui, Ditolak (dengan alasan), atau Dibatalkan, paling banyak 3 yang
   menunggu. `superadmin` memeriksanya di `/platform/balances` ("Pengajuan (N)",
   juga di judul tab): Setujui dengan jumlah yang masuk, atau Tolak. Rekening
-  tujuan diatur di `/platform/balances/account`; selama kosong, pengajuan tertutup.
+  tujuan (boleh beberapa, dipilih admin di popup) diatur di
+  `/platform/balances/account`; tanpa yang aktif, pengajuan tertutup.
 - **/platform/brands** (hanya `superadmin`): "Awalan nomor", empat angka
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu

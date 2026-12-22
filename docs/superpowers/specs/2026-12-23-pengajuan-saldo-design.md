@@ -67,8 +67,12 @@ Di **Saldo usaha** (`/platform/balances`):
     alasan wajib. Dilanjutkan konfirmasi dengan saldo sebelum dan sesudah,
     seperti Tambah saldo.
   - **Tolak**: alasan wajib.
-- **Rekening tujuan** (`/platform/balances/account`): bank, nomor, atas nama,
-  satu untuk semua usaha. Mengosongkan ketiganya menutup pengajuan baru.
+- **Rekening tujuan** (`/platform/balances/account`): daftar rekening
+  untuk semua usaha (diubah 2026-12-23, semula satu rekening). Formulir (bank,
+  nomor, atas nama) menambah rekening lalu kosong lagi; di daftar ada Ubah dan
+  Nonaktifkan/Aktifkan, tanpa hapus. Tanpa rekening aktif, pengajuan baru
+  tertutup. Bila lebih dari satu yang aktif, admin usaha memilih di popup
+  rekening yang ia transfer.
 
 Halaman satu usaha juga menampilkan pengajuannya, termasuk yang sudah
 diputuskan.
@@ -91,8 +95,8 @@ diputuskan.
   tepat sekali walau disetujui dari dua tab.
 - Usaha yang ditangguhkan setelah mengajukan: tidak bisa disetujui (aturan
   Tambah saldo), tetap bisa ditolak.
-- Rekening tujuan disalin ke pengajuan saat dikirim, jadi perubahan rekening
-  tidak mengubah riwayat.
+- Rekening tujuan disalin ke pengajuan seperti yang tampil di popup, jadi
+  perubahan rekening, juga selagi admin mentransfer, tidak mengubah riwayat.
 
 ## Bukti transfer bersifat pribadi
 
@@ -125,9 +129,8 @@ nama dan rekening orang, jadi:
 persetujuan, unik), waktu. Indeks `(organization_id, id)` dan `(status, id)`.
 Jumlah yang disetujui dibaca dari mutasinya.
 
-`platform_settings`: satu baris untuk pengelola, `topup_bank_name`,
-`topup_account_number` (5-20 angka), `topup_account_holder`. Tanpa
-`organization_id`. `transfer_accounts` tidak dipakai karena itu rekening milik
+`topup_accounts`: `bank_name`, `account_number` (5-20 angka, unik per bank),
+`account_holder`, `active`. Tanpa `organization_id`. `transfer_accounts` tidak dipakai karena itu rekening milik
 usaha untuk pelanggannya.
 
 ### Modul

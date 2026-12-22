@@ -21,7 +21,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
-  alias Zahlungs.{PlatformSettings, ServiceWallets, TopupRequests}
+  alias Zahlungs.{ServiceWallets, TopupAccounts, TopupRequests}
   alias ZahlungsWeb.{AmountInput, TopupRequestList, TopupReview}
 
   @kinds ~w(topup correction)
@@ -39,7 +39,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   defp apply_action(socket, :index, _params) do
     socket
-    |> assign(:account?, PlatformSettings.topup_account() != nil)
+    |> assign(:account?, TopupAccounts.any_active?())
     |> load_list()
     |> load_requests()
   end

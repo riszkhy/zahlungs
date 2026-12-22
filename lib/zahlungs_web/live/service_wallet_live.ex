@@ -7,7 +7,8 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   (`PlatformLive.Balances`).
 
   "Ajukan isi saldo" opens a popup, `asking`: nil, or what was typed with its
-  errors. Sending closes it, so a second click sends nothing. A photo taken
+  errors. It keeps showing the `accounts` there were when it opened; with
+  several, the admin chooses the one transferred to. Sending closes it, so a second click sends nothing. A photo taken
   out of the upload by a try that failed waits in `pending_proof` for the next.
   """
   use ZahlungsWeb, :live_view
@@ -15,7 +16,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   import ZahlungsWeb.ServiceWalletEntries, only: [assign_page: 3, entries: 1]
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
-  alias Zahlungs.{PlatformSettings, ServiceWallets, TopupRequests}
+  alias Zahlungs.{ServiceWallets, TopupAccounts, TopupRequests}
   alias Zahlungs.TopupRequests.Proofs
   alias ZahlungsWeb.AmountInput
 
@@ -32,7 +33,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
      socket
      |> assign(page_title: "Saldo layanan", organization_id: organization_id)
      |> assign(page: 1, requests_page: 1, asking: nil, pending_proof: nil)
-     |> assign(:account, PlatformSettings.topup_account())
+     |> assign(:accounts, TopupAccounts.list(active_only: true))
      |> allow_upload(:proof,
        accept: ~w(.jpg .jpeg .png .webp),
        max_entries: 1,
@@ -50,10 +51,10 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     do: {:noreply, assign_requests(socket, socket.assigns.organization_id, to)}
 
   def handle_event("open_request", _params, socket) do
-    account = PlatformSettings.topup_account()
+    accounts = TopupAccounts.list(active_only: true)
 
     cond do
-      is_nil(account) ->
+      accounts == [] ->
         {:noreply, closed(socket)}
 
       # Said before the popup tells anyone to transfer.
@@ -61,16 +62,16 @@ defmodule ZahlungsWeb.ServiceWalletLive do
         {:noreply, put_flash(socket, :error, error_message(:too_many))}
 
       true ->
-        {:noreply, assign(socket, account: account, asking: asking(%{}))}
+        {:noreply, assign(socket, accounts: accounts, asking: asking(%{}))}
     end
   end
 
   def handle_event("close_request", _params, socket), do: {:noreply, close(socket)}
 
   # Also what a picked photo sends: it keeps what was typed, and the last try's
-  # word on the photo goes.
+  # word on the photo and the account goes.
   def handle_event("change_request", %{"request" => params}, %{assigns: %{asking: %{}}} = socket) do
-    errors = Map.delete(socket.assigns.asking.errors, :proof)
+    errors = Map.drop(socket.assigns.asking.errors, [:proof, :account])
     {:noreply, assign(socket, :asking, asking(params, errors))}
   end
 
@@ -136,13 +137,20 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     end
   end
 
+  # Only one of those the popup shows; the only one needs no choice.
+  defp chosen([account], _params), do: account
+
+  defp chosen(accounts, params),
+    do: Enum.find(accounts, &(to_string(&1.id) == params["account_id"]))
+
   defp submit(socket, params) do
     case AmountInput.strict(params["amount"]) do
       {:ok, amount} ->
         attrs = %{"amount" => amount, "note" => params["note"]}
+        account = chosen(socket.assigns.accounts, params)
 
         socket.assigns.current_user
-        |> TopupRequests.submit(attrs, socket.assigns.pending_proof, socket.assigns.account)
+        |> TopupRequests.submit(attrs, socket.assigns.pending_proof, account)
         |> submitted(socket, params)
 
       {:error, message} ->
@@ -172,6 +180,11 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     assign(socket, asking: asking(params, errors), pending_proof: nil)
   end
 
+  defp submitted({:error, :account_required}, socket, params) do
+    errors = %{account: ["Pilih rekening yang Anda transfer."]}
+    assign(socket, :asking, asking(params, errors))
+  end
+
   # Sent from elsewhere meanwhile. The money may be on its way: nothing is lost.
   defp submitted({:error, :too_many}, socket, params),
     do: assign(socket, :asking, asking(params, %{base: [error_message(:too_many)]}))
@@ -183,7 +196,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
 
   defp closed(socket),
     do:
-      socket |> close() |> assign(:account, nil) |> put_flash(:error, error_message(:no_account))
+      socket |> close() |> assign(:accounts, []) |> put_flash(:error, error_message(:no_account))
 
   defp close(socket) do
     socket.assigns.uploads.proof.entries
@@ -236,7 +249,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
             {format_price(@balance)}
           </p>
         </div>
-        <.md_button :if={@account} type="button" phx-click="open_request">Ajukan isi saldo</.md_button>
+        <.md_button :if={@accounts != []} type="button" phx-click="open_request">Ajukan isi saldo</.md_button>
       </div>
       <p class="mt-3 max-w-xl rounded-md3-md bg-surface-container-highest px-4 py-2 text-body-md text-on-surface-variant">
         Saldo ini belum dipakai untuk layanan. Layanan masih memotong akun deposit Anda sendiri.
@@ -272,7 +285,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
       <.request_dialog
         :if={@asking}
         asking={@asking}
-        account={@account}
+        accounts={@accounts}
         upload={@uploads.proof}
         kept?={@pending_proof != nil}
       />
@@ -281,7 +294,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   end
 
   attr :asking, :map, required: true
-  attr :account, :map, required: true
+  attr :accounts, :list, required: true
   attr :upload, :any, required: true
   attr :kept?, :boolean, required: true
 
@@ -289,16 +302,44 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     ~H"""
     <.md_dialog id="request-dialog" show on_cancel={JS.push("close_request")}>
       <:title>Ajukan isi saldo</:title>
-      <div class="mt-4 rounded-md3-md bg-surface-container-highest px-4 py-3">
-        <p class="text-body-sm text-on-surface-variant">Transfer dulu ke</p>
-        <p class="text-title-sm">{@account.bank_name}</p>
-        <p class="flex items-center gap-1 text-title-md tabular-nums">
-          {@account.account_number} <.md_copy_button value={@account.account_number} />
-        </p>
-        <p class="text-body-sm text-on-surface-variant">a.n. {@account.account_holder}</p>
-      </div>
-
       <form id="request-form" phx-change="change_request" phx-submit="submit_request" class="mt-4 space-y-3">
+        <fieldset class="rounded-md3-md bg-surface-container-highest px-4 py-3">
+          <legend class="sr-only">Rekening tujuan</legend>
+          <p class="text-body-sm text-on-surface-variant">
+            {if match?([_], @accounts),
+              do: "Transfer dulu ke",
+              else: "Transfer dulu ke salah satu, lalu pilih yang Anda transfer"}
+          </p>
+          <div :for={account <- @accounts} class="mt-1 flex items-center gap-2">
+            <label class="flex min-w-0 flex-1 items-center gap-3">
+              <input
+                :if={not match?([_], @accounts)}
+                type="radio"
+                id={"request-account-#{account.id}"}
+                name="request[account_id]"
+                value={account.id}
+                checked={@asking.params["account_id"] == to_string(account.id)}
+                class="size-5 shrink-0 text-primary focus:ring-primary"
+              />
+              <span class="min-w-0">
+                <span class="block break-words text-title-sm">{account.bank_name}</span>
+                <span class="block text-title-md tabular-nums">{account.account_number}</span>
+                <span class="block break-words text-body-sm text-on-surface-variant">
+                  a.n. {account.account_holder}
+                </span>
+              </span>
+            </label>
+            <.md_copy_button value={account.account_number} />
+          </div>
+          <p
+            :for={message <- @asking.errors[:account] || []}
+            role="alert"
+            class="mt-1 text-body-sm text-error"
+          >
+            {message}
+          </p>
+        </fieldset>
+
         <.md_text_field
           id="request-amount"
           name="request[amount]"

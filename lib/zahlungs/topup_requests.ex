@@ -2,7 +2,7 @@ defmodule Zahlungs.TopupRequests do
   @moduledoc """
   Requests to add to an organization's service balance (spec
   `docs/superpowers/specs/2026-12-23-pengajuan-saldo-design.md`). An admin
-  transfers to the operator's account (`Zahlungs.PlatformSettings`) and sends
+  transfers to one of the operator's accounts (`Zahlungs.TopupAccounts`) and sends
   the proof; the platform operator approves or rejects.
 
   The balance itself is written only by `Zahlungs.ServiceWallets`, in the
@@ -12,7 +12,7 @@ defmodule Zahlungs.TopupRequests do
   """
   import Ecto.Query
 
-  alias Zahlungs.{Accounts, PlatformSettings, Repo, ServiceWallets}
+  alias Zahlungs.{Accounts, Repo, ServiceWallets, TopupAccounts}
   alias Zahlungs.Accounts.User
   alias Zahlungs.Organizations.Organization
   alias Zahlungs.TopupRequests.{Proofs, Request}
@@ -130,17 +130,20 @@ defmodule Zahlungs.TopupRequests do
   @doc """
   Asks for a top-up of the admin's own organization: `"amount"` (whole
   rupiah), an optional `"note"`, and the proof's bytes. Returns `{:ok,
-  request}` or `{:error, reason}`: `:not_admin`, `:no_account`, a changeset,
+  request}` or `{:error, reason}`: `:not_admin`, `:no_account` (none is active),
+  a changeset, `:account_required`,
   `:proof_required`, `:invalid_image`, `:too_large`, `:not_active` or
   `:too_many` (#{@max_pending} already waiting). A refusal leaves no file.
 
-  `shown` is the operator's account the admin was told to transfer to: the
-  request names it even when another was set since, because the money went there.
+  `account` is the operator's account the admin transferred to, as the popup
+  showed it: the request names it as it was, even when it was changed or turned
+  off since, because the money went there.
   """
-  def submit(%User{} = admin, attrs, proof, shown \\ nil) do
+  def submit(%User{} = admin, attrs, proof, account) do
     with {:ok, organization_id} <- admin_organization(admin),
-         {:ok, transfer_to} <- transfer_to(shown),
+         :ok <- check_open(),
          {:ok, _request} <- attrs |> Request.changeset() |> Ecto.Changeset.apply_action(:insert),
+         {:ok, transfer_to} <- transfer_to(account),
          {:ok, name} <- Proofs.name_for(proof) do
       changeset =
         attrs
@@ -156,12 +159,10 @@ defmodule Zahlungs.TopupRequests do
     end
   end
 
-  defp transfer_to(shown) do
-    case PlatformSettings.topup_account() do
-      nil -> {:error, :no_account}
-      account -> {:ok, PlatformSettings.account_label(shown || account)}
-    end
-  end
+  defp check_open, do: if(TopupAccounts.any_active?(), do: :ok, else: {:error, :no_account})
+
+  defp transfer_to(nil), do: {:error, :account_required}
+  defp transfer_to(account), do: {:ok, TopupAccounts.label(account)}
 
   # The file is written last, so only a commit that fails can leave one.
   defp insert_with_proof(organization_id, changeset, name, proof) do

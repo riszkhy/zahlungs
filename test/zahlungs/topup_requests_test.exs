@@ -1,11 +1,12 @@
 defmodule Zahlungs.TopupRequestsTest do
-  # Not async: the operator's account is one row for the whole platform.
+  # Not async: the operator's accounts are one list for the whole platform.
   use Zahlungs.DataCase, async: false
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.StoresFixtures
+  import Zahlungs.TopupRequestsFixtures
 
-  alias Zahlungs.{Accounts, PlatformSettings, Repo, ServiceWallets, TopupRequests}
+  alias Zahlungs.{Accounts, Repo, ServiceWallets, TopupAccounts, TopupRequests}
   alias Zahlungs.TopupRequests.Proofs
 
   @jpeg <<0xFF, 0xD8, 0xFF, 0xE0>> <> "bukti"
@@ -18,7 +19,7 @@ defmodule Zahlungs.TopupRequestsTest do
   setup do
     org = default_org()
     operator = superadmin_fixture()
-    {:ok, _} = PlatformSettings.set_topup_account(operator, @account)
+    topup_account_fixture(operator)
     %{org: org, operator: operator, admin: admin()}
   end
 
@@ -38,7 +39,7 @@ defmodule Zahlungs.TopupRequestsTest do
   end
 
   defp submit(admin, amount \\ "1000000", note \\ nil, proof \\ @jpeg),
-    do: TopupRequests.submit(admin, %{"amount" => amount, "note" => note}, proof)
+    do: TopupRequests.submit(admin, %{"amount" => amount, "note" => note}, proof, shown_account())
 
   defp submit!(admin, amount \\ "1000000") do
     {:ok, request} = submit(admin, amount)
@@ -58,7 +59,7 @@ defmodule Zahlungs.TopupRequestsTest do
     Enum.find(TopupRequests.list_for(org.id), &(&1.id == request.id)).status
   end
 
-  describe "submit/3" do
+  describe "submit/4" do
     test "keeps the request, the account as it was, and the proof", ctx do
       {:ok, request} = submit(ctx.admin, "1000000", "  dari kas  ")
 
@@ -69,8 +70,8 @@ defmodule Zahlungs.TopupRequestsTest do
       assert Decimal.equal?(request.amount, 1_000_000)
       assert File.read!(Proofs.path(ctx.org.id, request.proof)) == @jpeg
 
-      {:ok, _} =
-        PlatformSettings.set_topup_account(ctx.operator, %{@account | "bank_name" => "Bank Lain"})
+      changed = %{@account | "bank_name" => "Bank Lain"}
+      {:ok, _} = TopupAccounts.update(ctx.operator, shown_account().id, changed)
 
       assert [%{transfer_to: "Bank Contoh 1234567890 a.n. Pengelola Contoh"}] =
                TopupRequests.list_for(ctx.org.id)
@@ -98,9 +99,14 @@ defmodule Zahlungs.TopupRequestsTest do
     end
 
     test "is refused while there is no account to transfer to", ctx do
-      blank = Map.new(@account, fn {key, _} -> {key, ""} end)
-      {:ok, nil} = PlatformSettings.set_topup_account(ctx.operator, blank)
-      assert submit(ctx.admin) == {:error, :no_account}
+      shown = shown_account()
+      {:ok, _} = TopupAccounts.set_active(ctx.operator, shown.id, false)
+
+      for account <- [nil, shown] do
+        assert TopupRequests.submit(ctx.admin, %{"amount" => "1000"}, @jpeg, account) ==
+                 {:error, :no_account}
+      end
+
       assert files(ctx.org) == []
     end
 
@@ -120,11 +126,17 @@ defmodule Zahlungs.TopupRequestsTest do
       assert length(files(ctx.org)) == 1
     end
 
-    test "names the account the admin was shown, not the one set since", ctx do
-      shown = PlatformSettings.topup_account()
+    test "needs the account that was transferred to", ctx do
+      assert TopupRequests.submit(ctx.admin, %{"amount" => "1000"}, @jpeg, nil) ==
+               {:error, :account_required}
 
-      {:ok, _} =
-        PlatformSettings.set_topup_account(ctx.operator, %{@account | "bank_name" => "Bank Lain"})
+      assert files(ctx.org) == []
+    end
+
+    test "names the account the admin was shown, also one turned off since", ctx do
+      shown = shown_account()
+      another_topup_account_fixture(ctx.operator)
+      {:ok, _} = TopupAccounts.set_active(ctx.operator, shown.id, false)
 
       assert {:ok, request} =
                TopupRequests.submit(ctx.admin, %{"amount" => "1000"}, <<0xFF, 0xD8, 0xFF>>, shown)

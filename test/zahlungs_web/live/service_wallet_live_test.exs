@@ -186,6 +186,44 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
       assert [%{transfer_to: "Bank Contoh 1234567890" <> _}] = requests()
     end
 
+    test "with several accounts, the one transferred to is chosen", ctx do
+      other = another_topup_account_fixture(ctx.operator)
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+      page = html(socket)
+      assert page =~ "Bank Contoh"
+      assert page =~ "Bank Lain"
+      assert page =~ ~s(data-copy="9876543210")
+      refute page =~ ~r/<input[^>]* checked/
+
+      socket = socket |> with_proof() |> ask("1.000", "dari kas")
+      page = html(socket)
+      assert page =~ "Pilih rekening yang Anda transfer."
+      assert page =~ "Foto bukti sudah dipilih."
+      assert page =~ "dari kas"
+      assert requests() == []
+
+      params = %{"amount" => "1.000", "note" => "", "account_id" => "#{other.id}"}
+      socket = event(socket, "change_request", %{"request" => params})
+      assert html(socket) =~ ~r/<input[^>]* checked/
+      refute html(socket) =~ "Pilih rekening yang Anda transfer."
+
+      event(socket, "submit_request", %{"request" => params})
+      assert [%{transfer_to: "Bank Lain 9876543210" <> _}] = requests()
+    end
+
+    test "an account that wasn't shown can't be chosen", ctx do
+      another_topup_account_fixture(ctx.operator)
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+
+      late =
+        another_topup_account_fixture(ctx.operator, {"Bank Baru", "55555", "Pengelola Contoh"})
+
+      params = %{"amount" => "1.000", "note" => "", "account_id" => "#{late.id}"}
+      socket = socket |> with_proof() |> event("submit_request", %{"request" => params})
+      assert html(socket) =~ "Pilih rekening yang Anda transfer."
+      assert requests() == []
+    end
+
     test "with three waiting, says so before anyone transfers", ctx do
       for _ <- 1..3, do: topup_request_fixture(ctx.admin)
       socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
