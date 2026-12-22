@@ -210,17 +210,30 @@ Hooks.CurrencyInput = {
 // Thousands-separator formatting for a form money field (integer Rupiah). The
 // field keeps its form name, so the formatted value is submitted and the server
 // strips the separators. Server-computed values are pushed back via "money_set".
+// With data-strict, text that dropping non-digits would turn into another amount
+// (a pasted "1.500.000,00" or "1500000.00", a minus) is left for the server to
+// read or refuse.
 Hooks.MoneyInput = {
   mounted() {
     this.fmt()
-    this.el.addEventListener("input", () => this.fmt())
+    this.el.addEventListener("input", e => this.fmt(e.inputType))
     this.handleEvent("money_set", ({ id, value }) => {
       if (id === this.el.id) this.el.value = this.group(String(value).replace(/\D/g, ""))
     })
   },
-  fmt() {
+  fmt(inputType) {
+    if (this.el.dataset.strict !== undefined && this.keep(inputType)) return
     const digits = this.el.value.replace(/\D/g, "")
     this.el.value = digits === "" ? "" : this.group(digits)
+  },
+  // Dots out of place are normal while typing, but not in pasted text; once
+  // kept, that text stays as it is until it reads as an amount again.
+  keep(inputType) {
+    const value = this.el.value.trim()
+    const grouped = /^(\d*|\d{1,3}(\.\d{3})+)$/.test(value)
+    const pasted = inputType === "insertFromPaste" || inputType === "insertFromDrop"
+    this.kept = !grouped && (this.kept || pasted)
+    return this.kept || /[-,]/.test(value)
   },
   group(digits) {
     return digits === "" ? "" : digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".")

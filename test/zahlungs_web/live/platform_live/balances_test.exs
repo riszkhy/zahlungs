@@ -127,7 +127,7 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       assert html(back) =~ ~s(value="1.000")
       event(back, "confirm")
 
-      socket |> event("cancel") |> event("confirm")
+      socket |> event("cancel", %{"step" => "review"}) |> event("confirm")
       assert balance?(org, 0)
     end
 
@@ -139,6 +139,8 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
             {"-5.000", "isi tanpa tanda minus"},
             {"", "isi jumlahnya"},
             {"0", "harus lebih dari 0"},
+            {"1500000.00", "tulis seperti 1.500.000"},
+            {"1,500,000", "tulis seperti 1.500.000"},
             {"1.000.000.001", "paling banyak Rp 1.000.000.000"}
           ] do
         socket =
@@ -152,6 +154,33 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       end
 
       assert ServiceWallets.count_entries(org.id) == 0
+    end
+
+    test "an amount with zero cents is read as whole rupiah" do
+      socket = organization_fixture() |> show() |> open("topup") |> review("1.500.000,00")
+      assert text(socket) =~ "Saldo sesudah Rp 1.500.000 "
+    end
+
+    test "the second click of a double click on Lanjut neither confirms nor closes the popup" do
+      Application.put_env(:zahlungs, :confirm_pause_ms, 60_000)
+      on_exit(fn -> Application.put_env(:zahlungs, :confirm_pause_ms, 0) end)
+      org = organization_fixture()
+
+      # The form's dialog is still fading out, and takes the click as one outside it.
+      socket =
+        org
+        |> show()
+        |> open("topup")
+        |> review("1.000")
+        |> event("confirm")
+        |> event("cancel", %{"step" => "form"})
+
+      assert balance?(org, 0)
+      assert text(socket) =~ "Saldo sesudah Rp 1.000"
+
+      Application.put_env(:zahlungs, :confirm_pause_ms, 0)
+      event(socket, "confirm")
+      assert balance?(org, 1000)
     end
 
     test "an organization suspended meanwhile is refused" do

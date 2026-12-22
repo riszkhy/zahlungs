@@ -7,7 +7,9 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   Both go through a popup of two steps, the form and then a confirmation with
   the balance before and after. Its state is one assign, `popup`: nil, or a map
   with its `step` (`:form` or `:review`). Only a popup in review can be
-  confirmed, and confirming closes it, so a second click records nothing.
+  confirmed, and confirming closes it, so a second click records nothing. A
+  confirmation right after the review appears (`:confirm_pause_ms`) is the
+  second click of a double click on "Lanjut", and does nothing either.
   """
   use ZahlungsWeb, :live_view
 
@@ -68,9 +70,32 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   def handle_event("back", _params, %{assigns: %{popup: %{step: :review} = popup}} = socket),
     do: {:noreply, assign(socket, :popup, form_step(popup.kind, popup.params))}
 
-  def handle_event("cancel", _params, socket), do: {:noreply, assign(socket, :popup, nil)}
+  # Only the step on screen is cancelled: the other one's dialog, still fading
+  # out, takes a click as one outside it.
+  def handle_event("cancel", %{"step" => step}, socket) do
+    popup = socket.assigns.popup
+
+    if popup && to_string(popup.step) == step,
+      do: {:noreply, assign(socket, :popup, nil)},
+      else: {:noreply, socket}
+  end
 
   def handle_event("confirm", _params, %{assigns: %{popup: %{step: :review} = popup}} = socket) do
+    if now_ms() - popup.shown_at < Application.get_env(:zahlungs, :confirm_pause_ms, 500),
+      do: {:noreply, socket},
+      else: confirm(socket, popup)
+  end
+
+  # An event for a popup that is closed, or on its other step.
+  def handle_event(event, _params, socket) when event in ~w(change review back confirm),
+    do: {:noreply, socket}
+
+  # Also with the popup open: its before and after follow the balance.
+  @impl true
+  def handle_info({:service_wallet_changed, _organization_id}, socket),
+    do: {:noreply, load(socket)}
+
+  defp confirm(socket, popup) do
     attrs = %{"amount" => popup.amount, "note" => popup.note}
     result = record(popup.kind, socket.assigns.current_user, socket.assigns.organization, attrs)
     socket = assign(socket, :popup, nil)
@@ -87,15 +112,6 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
     end
   end
-
-  # An event for a popup that is closed, or on its other step.
-  def handle_event(event, _params, socket) when event in ~w(change review back confirm),
-    do: {:noreply, socket}
-
-  # Also with the popup open: its before and after follow the balance.
-  @impl true
-  def handle_info({:service_wallet_changed, _organization_id}, socket),
-    do: {:noreply, load(socket)}
 
   defp load_list(socket) do
     {:ok, rows} =
@@ -140,11 +156,15 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       String.starts_with?(typed, "-") ->
         form_step(kind, params, %{errors(changeset) | amount: ["isi tanpa tanda minus"]})
 
+      not rupiah_format?(params["amount"]) ->
+        form_step(kind, params, %{errors(changeset) | amount: ["tulis seperti 1.500.000"]})
+
       changeset.valid? ->
         %{
           step: :review,
           kind: kind,
           params: params,
+          shown_at: now_ms(),
           amount: Ecto.Changeset.get_field(changeset, :amount),
           note: Ecto.Changeset.get_field(changeset, :note)
         }
@@ -153,6 +173,15 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         form_step(kind, params, errors(changeset))
     end
   end
+
+  # Blank, or digits with dots only between thousands and at most two after a
+  # comma. A pasted "1500000.00" or "1,500,000" would be read as another number.
+  defp rupiah_format?(amount) do
+    amount = amount |> to_string() |> String.replace(~r/^\s*Rp|\s/i, "")
+    amount == "" or amount =~ ~r/^(\d+|\d{1,3}(\.\d{3})+)(,\d{0,2})?$/
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp subtract?(kind, params), do: kind == "correction" and params["direction"] == "subtract"
 
@@ -296,7 +325,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   defp form_dialog(assigns) do
     ~H"""
-    <.md_dialog id="wallet-form-dialog" show on_cancel={JS.push("cancel")}>
+    <.md_dialog id="wallet-form-dialog" show on_cancel={JS.push("cancel", value: %{step: "form"})}>
       <:title>
         {if @popup.kind == "topup", do: "Tambah saldo", else: "Koreksi saldo"} {@organization.name}
       </:title>
@@ -315,6 +344,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
           inputmode="numeric"
           autocomplete="off"
           phx-hook="MoneyInput"
+          data-strict
           errors={@popup.errors[:amount] || []}
         />
         <.md_text_field
@@ -328,7 +358,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         />
       </form>
       <:actions>
-        <.md_button variant="text" type="button" phx-click="cancel">Batal</.md_button>
+        <.md_button variant="text" type="button" phx-click="cancel" phx-value-step="form">Batal</.md_button>
         <.md_button type="submit" form="wallet-form">Lanjut</.md_button>
       </:actions>
     </.md_dialog>
@@ -343,7 +373,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     assigns = assign(assigns, :balance_after, Decimal.add(assigns.balance, assigns.popup.amount))
 
     ~H"""
-    <.md_dialog id="wallet-review-dialog" show on_cancel={JS.push("cancel")}>
+    <.md_dialog id="wallet-review-dialog" show on_cancel={JS.push("cancel", value: %{step: "review"})}>
       <:title>
         {if @popup.kind == "topup", do: "Tambah saldo", else: "Koreksi saldo"} {@organization.name}?
       </:title>
@@ -373,7 +403,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       </p>
       <%!-- Batal comes first: the popup focuses it, so a stray Enter records nothing. --%>
       <:actions>
-        <.md_button variant="text" type="button" phx-click="cancel">Batal</.md_button>
+        <.md_button variant="text" type="button" phx-click="cancel" phx-value-step="review">Batal</.md_button>
         <.md_button variant="text" type="button" phx-click="back">Ubah</.md_button>
         <.md_button type="button" phx-click="confirm" phx-disable-with="Mencatat...">
           {if @popup.kind == "topup", do: "Tambah saldo", else: "Catat koreksi"}
