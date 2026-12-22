@@ -4,9 +4,10 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.StoresFixtures
+  import Zahlungs.TopupRequestsFixtures
   import ZahlungsWeb.LiveDriver
 
-  alias Zahlungs.{Accounts, ServiceWallets}
+  alias Zahlungs.{Accounts, ServiceWallets, TopupRequests}
   alias ZahlungsWeb.ServiceWalletLive
 
   defp admin do
@@ -88,5 +89,152 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
     socket = mount_live(ServiceWalletLive, admin)
     refute html(socket) =~ "catatan-1."
     assert socket |> event("page", %{"to" => 2}) |> html() =~ "catatan-1."
+  end
+
+  describe "asking for a top-up" do
+    setup do
+      default_org()
+      operator = superadmin_fixture()
+      topup_account_fixture(operator)
+      %{operator: operator, admin: admin()}
+    end
+
+    # As after a picked photo was uploaded: LiveDriver has no uploads.
+    defp with_proof(socket), do: Phoenix.Component.assign(socket, :pending_proof, proof())
+
+    defp ask(socket, amount, note \\ "") do
+      event(socket, "submit_request", %{"request" => %{"amount" => amount, "note" => note}})
+    end
+
+    defp requests, do: TopupRequests.list_for(default_org().id)
+
+    test "is closed without an account to transfer to", ctx do
+      topup_account_fixture(ctx.operator, nil)
+      socket = mount_live(ServiceWalletLive, ctx.admin)
+      refute html(socket) =~ "Ajukan isi saldo"
+
+      socket = event(socket, "open_request")
+      assert flash(socket, :error) == "Pengajuan isi saldo sedang ditutup pengelola."
+      refute html(socket) =~ "request-form"
+    end
+
+    test "shows where to transfer to, records the request once, and lists it", ctx do
+      socket = mount_live(ServiceWalletLive, ctx.admin)
+      assert html(socket) =~ "Ajukan isi saldo"
+
+      socket = event(socket, "open_request")
+      page = html(socket)
+      assert page =~ "Bank Contoh"
+      assert page =~ ~s(data-copy="1234567890")
+      assert page =~ "a.n. Pengelola Contoh"
+
+      socket = socket |> with_proof() |> ask("1.000.000", "dari kas")
+
+      assert flash(socket, :info) ==
+               "Pengajuan Rp 1.000.000 dikirim. Saldo bertambah setelah disetujui."
+
+      page = html(socket)
+      refute page =~ "request-form"
+      assert page =~ "Menunggu"
+      assert page =~ "dari kas"
+
+      assert [request] = requests()
+      assert page =~ "/admin/service-balance/requests/#{request.id}/proof"
+
+      socket |> with_proof() |> ask("1.000.000")
+      assert length(requests()) == 1
+    end
+
+    test "what is wrong is shown, and nothing typed or picked is lost", ctx do
+      open = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+
+      socket = ask(open, "1.000", "dari kas")
+      assert html(socket) =~ "Pilih foto bukti transfer."
+
+      for {amount, error} <- [
+            {"", "isi jumlahnya"},
+            {"1500000.00", "tulis seperti 1.500.000"},
+            {"-5.000", "isi tanpa tanda minus"}
+          ] do
+        socket = open |> with_proof() |> ask(amount, "dari kas")
+        page = html(socket)
+        assert page =~ error
+        assert page =~ "dari kas"
+        assert page =~ "Foto bukti sudah dipilih."
+        assert socket.assigns.pending_proof == proof()
+      end
+
+      socket = open |> Phoenix.Component.assign(:pending_proof, "%PDF") |> ask("1.000")
+      assert html(socket) =~ "Bukti harus foto JPG, PNG atau WebP."
+      assert is_nil(socket.assigns.pending_proof)
+      assert requests() == []
+    end
+
+    test "the account cleared meanwhile closes the form", ctx do
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+      topup_account_fixture(ctx.operator, nil)
+      socket = socket |> with_proof() |> ask("1.000")
+      assert flash(socket, :error) == "Pengajuan isi saldo sedang ditutup pengelola."
+      refute html(socket) =~ "request-form"
+      refute html(socket) =~ "Ajukan isi saldo"
+    end
+
+    test "a fourth one waits", ctx do
+      for _ <- 1..3, do: topup_request_fixture(ctx.admin)
+
+      socket =
+        ServiceWalletLive
+        |> mount_live(ctx.admin)
+        |> event("open_request")
+        |> with_proof()
+        |> ask("1.000")
+
+      assert flash(socket, :error) == "Masih ada 3 pengajuan yang menunggu."
+      assert length(requests()) == 3
+    end
+
+    test "can be taken back until it is decided", ctx do
+      [a, b, c] = for _ <- 1..3, do: topup_request_fixture(ctx.admin)
+      socket = mount_live(ServiceWalletLive, ctx.admin)
+
+      socket = event(socket, "cancel_request", %{"id" => a.id})
+      assert flash(socket, :info) == "Pengajuan dibatalkan."
+      socket = event(socket, "cancel_request", %{"id" => "#{b.id}"})
+      assert html(socket) =~ "Dibatalkan"
+
+      {:ok, _} = TopupRequests.reject(ctx.operator, c.id, "uang belum masuk")
+      socket = event(socket, "cancel_request", %{"id" => c.id})
+      assert flash(socket, :error) == "Pengajuan ini sudah diputuskan."
+      assert html(socket) =~ "uang belum masuk"
+    end
+
+    test "a decision shows by itself, without the operator's email", ctx do
+      request = topup_request_fixture(ctx.admin)
+      socket = mount_live(ServiceWalletLive, ctx.admin, connected: true)
+
+      {:ok, _} = TopupRequests.approve(ctx.operator, request.id, "450000", "yang masuk segitu")
+      id = default_org().id
+      assert_received {:topup_requests_changed, ^id}
+
+      page = socket |> info({:topup_requests_changed, id}) |> html()
+      assert page =~ "Rp 1.000.000"
+      assert page =~ "Disetujui Rp 450.000"
+      assert page =~ "yang masuk segitu"
+      assert page =~ "Pengelola Zahlungs"
+      refute page =~ ctx.operator.email
+    end
+
+    test "requests are paged by 25", ctx do
+      for n <- 1..26 do
+        request = topup_request_fixture(ctx.admin, "1000", "catatan-#{n}.")
+        {:ok, _} = TopupRequests.cancel(ctx.admin, request.id)
+      end
+
+      socket = mount_live(ServiceWalletLive, ctx.admin)
+      refute html(socket) =~ "catatan-1."
+
+      for to <- [2, "2", 99],
+          do: assert(socket |> event("requests_page", %{"to" => to}) |> html() =~ "catatan-1.")
+    end
   end
 end

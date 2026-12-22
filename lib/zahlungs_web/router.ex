@@ -100,6 +100,8 @@ defmodule ZahlungsWeb.Router do
   scope "/platform", ZahlungsWeb do
     pipe_through [:browser, :require_platform_admin]
 
+    get "/balance-requests/:id/proof", TopupProofController, :show
+
     live_session :require_platform_admin,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_platform_admin}] do
       live "/organizations", PlatformLive.Organizations, :index
@@ -121,6 +123,8 @@ defmodule ZahlungsWeb.Router do
     get "/admin/stores/:id/tables/print", TablePrintController, :show
     get "/admin/stores/:id/tables/pdf", TablePrintController, :pdf
     get "/reports/daily-z/print", DailyZReportController, :show
+
+    get "/admin/service-balance/requests/:id/proof", TopupProofController, :show
 
     live_session :require_admin_user,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_admin}] do
