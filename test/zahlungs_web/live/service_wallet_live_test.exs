@@ -186,6 +186,23 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
       assert [%{transfer_to: "Bank Contoh 1234567890" <> _}] = requests()
     end
 
+    # Its upload process has ended by then, but the entry is still listed.
+    test "closing after the photo was uploaded doesn't crash", ctx do
+      socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+      {ended, ref} = spawn_monitor(fn -> :ok end)
+      assert_receive {:DOWN, ^ref, :process, ^ended, _}
+
+      uploaded = %{
+        socket.assigns.uploads.proof
+        | entries: [%Phoenix.LiveView.UploadEntry{ref: "0", done?: true, progress: 100}],
+          entry_refs_to_pids: %{"0" => ended}
+      }
+
+      socket = put_in(socket.assigns.uploads.proof, uploaded)
+
+      refute socket |> event("close_request") |> html() =~ "request-form"
+    end
+
     test "with several accounts, the one transferred to is chosen", ctx do
       other = another_topup_account_fixture(ctx.operator)
       socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")

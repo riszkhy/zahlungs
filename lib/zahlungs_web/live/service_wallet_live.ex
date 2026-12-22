@@ -198,8 +198,11 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     do:
       socket |> close() |> assign(:accounts, []) |> put_flash(:error, error_message(:no_account))
 
+  # An uploaded photo was taken by `take_proof/1`: its upload has ended, and
+  # LiveView drops the entry by itself. Cancelling it would crash the page.
   defp close(socket) do
     socket.assigns.uploads.proof.entries
+    |> Enum.reject(& &1.done?)
     |> Enum.reduce(socket, &cancel_upload(&2, :proof, &1.ref))
     |> assign(asking: nil, pending_proof: nil)
   end
