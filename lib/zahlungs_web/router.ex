@@ -104,6 +104,7 @@ defmodule ZahlungsWeb.Router do
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_platform_admin}] do
       live "/organizations", PlatformLive.Organizations, :index
       live "/balances", PlatformLive.Balances, :index
+      live "/balances/account", PlatformLive.TopupAccount, :index
       live "/balances/:id", PlatformLive.Balances, :show
       live "/monitoring", PlatformLive.Monitoring, :index
       live "/brands", PlatformLive.Brands, :index

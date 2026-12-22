@@ -55,4 +55,21 @@ defmodule ZahlungsWeb.AmountInputTest do
     assert AmountInput.show_whole("1500.5") == "1.500"
     assert AmountInput.show_whole("") == ""
   end
+
+  test "strict refuses what would be read as another amount" do
+    for {typed, plain} <- [
+          {"1.500.000", "1500000"},
+          {"1500000", "1500000"},
+          {"Rp 1.500.000,00", "1500000.00"},
+          {"1.500,50", "1500.50"},
+          {"", ""},
+          {nil, ""}
+        ],
+        do: assert(AmountInput.strict(typed) == {:ok, plain})
+
+    assert AmountInput.strict("-5.000") == {:error, "isi tanpa tanda minus"}
+
+    for typed <- ["1500000.00", "1,500,000", "1.50", "abc"],
+        do: assert(AmountInput.strict(typed) == {:error, "tulis seperti 1.500.000"})
+  end
 end

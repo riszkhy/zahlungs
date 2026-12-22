@@ -147,39 +147,32 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   # The review step when what was typed is right, else the form with its errors.
   defp review(kind, params) do
-    typed = AmountInput.typed(params["amount"])
-    amount = if subtract?(kind, params) and typed != "", do: "-" <> typed, else: typed
-    changeset = ServiceWallets.change_entry(kind, %{"amount" => amount, "note" => params["note"]})
+    case AmountInput.strict(params["amount"]) do
+      {:ok, plain} ->
+        amount = if subtract?(kind, params) and plain != "", do: "-" <> plain, else: plain
+        review(kind, params, change(kind, amount, params))
 
-    cond do
-      # The direction says it; "-5.000" could mean either.
-      String.starts_with?(typed, "-") ->
-        form_step(kind, params, %{errors(changeset) | amount: ["isi tanpa tanda minus"]})
-
-      not rupiah_format?(params["amount"]) ->
-        form_step(kind, params, %{errors(changeset) | amount: ["tulis seperti 1.500.000"]})
-
-      changeset.valid? ->
-        %{
-          step: :review,
-          kind: kind,
-          params: params,
-          shown_at: now_ms(),
-          amount: Ecto.Changeset.get_field(changeset, :amount),
-          note: Ecto.Changeset.get_field(changeset, :note)
-        }
-
-      true ->
-        form_step(kind, params, errors(changeset))
+      {:error, message} ->
+        errors = kind |> change("", params) |> errors()
+        form_step(kind, params, %{errors | amount: [message]})
     end
   end
 
-  # Blank, or digits with dots only between thousands and at most two after a
-  # comma. A pasted "1500000.00" or "1,500,000" would be read as another number.
-  defp rupiah_format?(amount) do
-    amount = amount |> to_string() |> String.replace(~r/^\s*Rp|\s/i, "")
-    amount == "" or amount =~ ~r/^(\d+|\d{1,3}(\.\d{3})+)(,\d{0,2})?$/
+  defp review(kind, params, %{valid?: true} = changeset) do
+    %{
+      step: :review,
+      kind: kind,
+      params: params,
+      shown_at: now_ms(),
+      amount: Ecto.Changeset.get_field(changeset, :amount),
+      note: Ecto.Changeset.get_field(changeset, :note)
+    }
   end
+
+  defp review(kind, params, changeset), do: form_step(kind, params, errors(changeset))
+
+  defp change(kind, amount, params),
+    do: ServiceWallets.change_entry(kind, %{"amount" => amount, "note" => params["note"]})
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 

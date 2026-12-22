@@ -15,6 +15,7 @@ defmodule Zahlungs.ServiceWallets do
   """
   import Ecto.Query
 
+  alias Zahlungs.Accounts
   alias Zahlungs.Accounts.User
   alias Zahlungs.Organizations.Organization
   alias Zahlungs.Repo
@@ -179,14 +180,8 @@ defmodule Zahlungs.ServiceWallets do
     )
   end
 
-  # The role as the database has it: a session may hold an old one.
   defp check_operator(user) do
-    operator? =
-      Repo.exists?(from(u in User, where: u.id == ^user.id and u.role == "superadmin"),
-        skip_org_id: true
-      )
-
-    if operator?, do: :ok, else: {:error, :not_platform_admin}
+    if Accounts.platform_admin?(user), do: :ok, else: {:error, :not_platform_admin}
   end
 
   ## Announcing changes

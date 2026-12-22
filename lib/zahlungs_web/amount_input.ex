@@ -34,6 +34,27 @@ defmodule ZahlungsWeb.AmountInput do
   end
 
   @doc """
+  `typed/1` for an amount that can't be put right later: `{:ok, plain}` only
+  for digits with dots just between thousands and at most two digits after a
+  comma (or blank), else `{:error, message}`. A pasted "1500000.00" or
+  "1,500,000" would otherwise be read as another amount.
+  """
+  def strict(value) do
+    amount = value |> to_string() |> String.replace(~r/^\s*Rp|\s/i, "")
+
+    cond do
+      String.starts_with?(typed(amount), "-") ->
+        {:error, "isi tanpa tanda minus"}
+
+      amount == "" or amount =~ ~r/^(\d+|\d{1,3}(\.\d{3})+)(,\d{0,2})?$/ ->
+        {:ok, parse(amount)}
+
+      true ->
+        {:error, "tulis seperti 1.500.000"}
+    end
+  end
+
+  @doc """
   `typed/1` for a field that holds a percent or rupiah, by the kind picked next
   to it. A percent's dot or comma is its decimal point ("2.5" or "2,5").
   """
