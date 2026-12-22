@@ -88,6 +88,7 @@ defmodule ZahlungsWeb.Layouts do
   defp platform_links,
     do: [
       {"Organisasi", ~p"/platform/organizations"},
+      {"Saldo usaha", ~p"/platform/balances"},
       {"Monitoring", ~p"/platform/monitoring"},
       {"Awalan nomor", ~p"/platform/brands"}
     ]

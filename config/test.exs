@@ -48,6 +48,9 @@ config :zahlungs, :prune_login_log, false
 config :zahlungs, :service_dispatch, :inline
 config :zahlungs, :service_status_checker, false
 
+# Tests confirm a balance change right after its review.
+config :zahlungs, :confirm_pause_ms, 0
+
 # A provider whose status check raises, beside the fake one (test/support),
 # and SBI on a stub client: no test ever calls Smart Biller Indonesia.
 config :zahlungs, :provider_adapters, %{

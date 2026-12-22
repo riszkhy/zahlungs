@@ -103,6 +103,8 @@ defmodule ZahlungsWeb.Router do
     live_session :require_platform_admin,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_platform_admin}] do
       live "/organizations", PlatformLive.Organizations, :index
+      live "/balances", PlatformLive.Balances, :index
+      live "/balances/:id", PlatformLive.Balances, :show
       live "/monitoring", PlatformLive.Monitoring, :index
       live "/brands", PlatformLive.Brands, :index
     end
@@ -162,6 +164,7 @@ defmodule ZahlungsWeb.Router do
       live "/admin/deposits/:id", DepositLive.Index, :show
       live "/admin/deposits/:id/edit", DepositLive.Index, :edit
       live "/admin/deposits/:id/reconcile", DepositLive.Reconcile, :index
+      live "/admin/service-balance", ServiceWalletLive, :index
 
       live "/reports/sales", ReportLive.Index, :index
       live "/reports/stock", ReportLive.Stock, :index

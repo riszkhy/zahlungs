@@ -74,6 +74,7 @@ Aturan akses berlapis (router):
     ├── /admin/deposits         Akun deposit: perkiraan saldo, isi ulang, pencocokan
     │                           (+ /new, /:id, /:id/edit)
     │     └── /admin/deposits/:id/reconcile   Rekonsiliasi per tanggal dengan riwayat SBI (akun api)
+    ├── /admin/service-balance  Saldo layanan di pengelola (hanya baca, lewat tautan di /admin/deposits)
     ├── /reports/sales          Laporan penjualan (ringkasan, harian, per kasir,
     │                           per kategori, produk terlaris)
     ├── /reports/stock          Laporan stok (nilai persediaan, stok rendah/habis)
@@ -334,6 +335,12 @@ Kelola user (admin):
   perlu dikembalikan, menunggu keputusan, dan saldo deposit minus; rincian per
   cabang bisa dibuka. Operator melihat total omzet tiap toko, tidak isi transaksi
   atau data pelanggan.
+- **/platform/balances** (hanya `superadmin`): "Saldo usaha", saldo layanan yang
+  dibayar di muka tiap usaha, dengan pencarian nama. `/platform/balances/:id`:
+  mutasi, Tambah saldo (usaha aktif), dan Koreksi (alasan wajib, boleh sampai
+  minus), masing-masing dengan konfirmasi saldo sebelum dan sesudah. Admin usaha
+  hanya membaca miliknya di `/admin/service-balance`. Belum dipakai penjualan
+  layanan.
 - **/platform/brands** (hanya `superadmin`): "Awalan nomor", empat angka
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu

@@ -1,0 +1,210 @@
+defmodule Zahlungs.ServiceWallets do
+  @moduledoc """
+  The prepaid balance each organization keeps with the platform operator for
+  services (spec `docs/superpowers/specs/2026-12-22-saldo-usaha-design.md`).
+  The operator tops it up and corrects it; the organization's admin reads it.
+  No service sale uses it yet.
+
+  The balance is stored and every change of it is an entry. Both are written
+  by `record/2` alone, under a lock on the wallet, so they always agree.
+
+  Writers and the lists across organizations are the platform operator's, by
+  the role in the database. `balance/1`, `list_entries/2` and
+  `count_entries/1` check no role: the caller gives an organization it may
+  read (an admin's page: the one of its own scope).
+  """
+  import Ecto.Query
+
+  alias Zahlungs.Accounts.User
+  alias Zahlungs.Organizations.Organization
+  alias Zahlungs.Repo
+  alias Zahlungs.ServiceWallets.{Entry, Wallet}
+
+  @max_id 9_223_372_036_854_775_807
+
+  ## Reading
+
+  @doc "The organization's balance; 0 before its first entry."
+  def balance(organization_id) do
+    Repo.one(
+      from(w in Wallet, where: w.organization_id == ^organization_id, select: w.balance),
+      skip_org_id: true
+    ) || Decimal.new(0)
+  end
+
+  @doc """
+  The organization's entries, newest first, with who recorded them.
+  Options: `:limit` (default 25) and `:offset`.
+  """
+  def list_entries(organization_id, opts \\ []) do
+    Repo.all(
+      from(e in Entry,
+        where: e.organization_id == ^organization_id,
+        left_join: u in assoc(e, :recorded_by),
+        preload: [recorded_by: u],
+        order_by: [desc: e.id],
+        limit: ^Keyword.get(opts, :limit, 25),
+        offset: ^Keyword.get(opts, :offset, 0)
+      ),
+      skip_org_id: true
+    )
+  end
+
+  @doc "How many entries the organization has."
+  def count_entries(organization_id) do
+    Repo.aggregate(
+      from(e in Entry, where: e.organization_id == ^organization_id),
+      :count,
+      skip_org_id: true
+    )
+  end
+
+  @doc """
+  For the platform operator: `{:ok, [%{organization: org, balance: decimal}]}`
+  by name, the active organizations and any other that has entries. Option
+  `:search` is part of the name.
+  """
+  def list_wallets(%User{} = operator, opts \\ []) do
+    with :ok <- check_operator(operator) do
+      {:ok,
+       Repo.all(
+         from o in Organization,
+           left_join: w in Wallet,
+           on: w.organization_id == o.id,
+           where: o.status == "active" or not is_nil(w.id),
+           where: like(o.name, ^like_pattern(opts[:search])),
+           order_by: [o.name, o.id],
+           select: %{organization: o, balance: coalesce(w.balance, 0)}
+       )}
+    end
+  end
+
+  # `%` and `_` in the search are text.
+  defp like_pattern(search) do
+    text = (search || "") |> String.trim() |> String.replace(~r/[\\%_]/, "\\\\\\0")
+    "%" <> text <> "%"
+  end
+
+  @doc "An organization, for the platform operator; `id` as an integer or its text."
+  def get_organization(%User{} = operator, id) do
+    with :ok <- check_operator(operator),
+         {:ok, id} <- parse_id(id),
+         %Organization{} = organization <- Repo.get(Organization, id) do
+      {:ok, organization}
+    else
+      {:error, reason} -> {:error, reason}
+      nil -> {:error, :not_found}
+    end
+  end
+
+  defp parse_id(id) when is_integer(id) and id > 0 and id <= @max_id, do: {:ok, id}
+
+  defp parse_id(id) when is_binary(id) do
+    case Integer.parse(id) do
+      {n, ""} -> parse_id(n)
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp parse_id(_id), do: {:error, :not_found}
+
+  ## Writing
+
+  @doc """
+  Adds to an active organization's balance: `"amount"` (whole rupiah, from 1)
+  and an optional `"note"`. Returns `{:ok, entry}` or `{:error, reason}`:
+  `:not_platform_admin`, `:not_found`, `:not_active` or a changeset.
+  """
+  def top_up(%User{} = operator, organization_id, attrs),
+    do: write(operator, organization_id, "topup", attrs)
+
+  @doc """
+  Corrects an organization's balance, whatever its status: a signed
+  `"amount"` and the reason in `"note"`. The balance may go below zero: the
+  organization then owes the operator. Returns as `top_up/3`, never
+  `:not_active`.
+  """
+  def correct(%User{} = operator, organization_id, attrs),
+    do: write(operator, organization_id, "correction", attrs)
+
+  @doc "The checked changeset of a `\"topup\"` or `\"correction\"`, before it is recorded."
+  def change_entry(kind, attrs), do: Entry.changeset(kind, attrs)
+
+  defp write(operator, organization_id, kind, attrs) do
+    with {:ok, organization} <- get_organization(operator, organization_id) do
+      changeset =
+        kind
+        |> Entry.changeset(attrs)
+        |> Ecto.Changeset.change(
+          organization_id: organization.id,
+          recorded_by_id: operator.id
+        )
+
+      fn -> record_checked(organization.id, changeset) end
+      |> Repo.transaction()
+      |> announce()
+    end
+  end
+
+  defp record_checked(organization_id, changeset) do
+    if Ecto.Changeset.get_field(changeset, :kind) == "topup" and not active?(organization_id),
+      do: Repo.rollback(:not_active)
+
+    record(organization_id, changeset)
+  end
+
+  defp active?(organization_id) do
+    Repo.exists?(from o in Organization, where: o.id == ^organization_id and o.status == "active")
+  end
+
+  # The one place that changes a balance. Runs inside a transaction.
+  defp record(_organization_id, %Ecto.Changeset{valid?: false} = changeset),
+    do: Repo.rollback(%{changeset | action: :insert})
+
+  defp record(organization_id, changeset) do
+    wallet = lock_wallet(organization_id)
+    balance = Decimal.add(wallet.balance, Ecto.Changeset.get_field(changeset, :amount))
+
+    entry = changeset |> Ecto.Changeset.change(balance_after: balance) |> Repo.insert!()
+    wallet |> Ecto.Changeset.change(balance: balance) |> Repo.update!()
+    entry
+  end
+
+  defp lock_wallet(organization_id) do
+    Repo.insert!(%Wallet{organization_id: organization_id}, on_conflict: :nothing)
+
+    Repo.one!(
+      from(w in Wallet, where: w.organization_id == ^organization_id, lock: "FOR UPDATE"),
+      skip_org_id: true
+    )
+  end
+
+  # The role as the database has it: a session may hold an old one.
+  defp check_operator(user) do
+    operator? =
+      Repo.exists?(from(u in User, where: u.id == ^user.id and u.role == "superadmin"),
+        skip_org_id: true
+      )
+
+    if operator?, do: :ok, else: {:error, :not_platform_admin}
+  end
+
+  ## Announcing changes
+
+  @doc """
+  Subscribes the calling process to `{:service_wallet_changed,
+  organization_id}`, sent after each change of the organization's balance.
+  """
+  def subscribe(organization_id),
+    do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(organization_id))
+
+  defp announce({:ok, entry}) do
+    id = entry.organization_id
+    Phoenix.PubSub.broadcast(Zahlungs.PubSub, topic(id), {:service_wallet_changed, id})
+    {:ok, entry}
+  end
+
+  defp announce(error), do: error
+
+  defp topic(organization_id), do: "service_wallet:#{organization_id}"
+end
