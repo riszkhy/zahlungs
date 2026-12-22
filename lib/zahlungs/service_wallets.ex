@@ -132,19 +132,35 @@ defmodule Zahlungs.ServiceWallets do
   def change_entry(kind, attrs), do: Entry.changeset(kind, attrs)
 
   defp write(operator, organization_id, kind, attrs) do
-    with {:ok, organization} <- get_organization(operator, organization_id) do
-      changeset =
-        kind
-        |> Entry.changeset(attrs)
-        |> Ecto.Changeset.change(
-          organization_id: organization.id,
-          recorded_by_id: operator.id
-        )
-
-      fn -> record_checked(organization.id, changeset) end
-      |> Repo.transaction()
-      |> announce()
+    with {:ok, organization} <- get_organization(operator, organization_id),
+         {:ok, entry} <-
+           Repo.transaction(fn ->
+             record_checked(organization.id, entry(operator, organization, kind, attrs))
+           end) do
+      announce_change(organization.id)
+      {:ok, entry}
     end
+  end
+
+  @doc """
+  `top_up/3` inside the caller's own transaction: returns the entry, or rolls
+  that transaction back with the reason. The caller calls `announce_change/1`
+  after its commit.
+  """
+  def add_topup(%User{} = operator, organization_id, attrs) do
+    case get_organization(operator, organization_id) do
+      {:ok, organization} ->
+        record_checked(organization.id, entry(operator, organization, "topup", attrs))
+
+      {:error, reason} ->
+        Repo.rollback(reason)
+    end
+  end
+
+  defp entry(operator, organization, kind, attrs) do
+    kind
+    |> Entry.changeset(attrs)
+    |> Ecto.Changeset.change(organization_id: organization.id, recorded_by_id: operator.id)
   end
 
   defp record_checked(organization_id, changeset) do
@@ -193,13 +209,11 @@ defmodule Zahlungs.ServiceWallets do
   def subscribe(organization_id),
     do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(organization_id))
 
-  defp announce({:ok, entry}) do
-    id = entry.organization_id
-    Phoenix.PubSub.broadcast(Zahlungs.PubSub, topic(id), {:service_wallet_changed, id})
-    {:ok, entry}
+  @doc "Tells subscribers that the organization's balance changed, after the commit."
+  def announce_change(organization_id) do
+    message = {:service_wallet_changed, organization_id}
+    Phoenix.PubSub.broadcast(Zahlungs.PubSub, topic(organization_id), message)
   end
-
-  defp announce(error), do: error
 
   defp topic(organization_id), do: "service_wallet:#{organization_id}"
 end
