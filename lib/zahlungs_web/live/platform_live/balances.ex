@@ -1,0 +1,385 @@
+defmodule ZahlungsWeb.PlatformLive.Balances do
+  @moduledoc """
+  The platform operator's "Saldo usaha" pages: every organization's prepaid
+  service balance (`:index`), and one organization's (`:show`) with its
+  entries, "Tambah saldo" and "Koreksi".
+
+  Both go through a popup of two steps, the form and then a confirmation with
+  the balance before and after. Its state is one assign, `popup`: nil, or a map
+  with its `step` (`:form` or `:review`). Only a popup in review can be
+  confirmed, and confirming closes it, so a second click records nothing.
+  """
+  use ZahlungsWeb, :live_view
+
+  import ZahlungsWeb.ServiceWalletEntries, only: [assign_page: 3, entries: 1, signed: 1]
+
+  alias Zahlungs.ServiceWallets
+  alias ZahlungsWeb.AmountInput
+
+  @kinds ~w(topup correction)
+
+  @impl true
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, page_title: "Saldo usaha", search: "", popup: nil)}
+  end
+
+  @impl true
+  def handle_params(params, _url, socket),
+    do: {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+
+  defp apply_action(socket, :index, _params), do: load_list(socket)
+
+  defp apply_action(socket, :show, %{"id" => id}) do
+    case ServiceWallets.get_organization(socket.assigns.current_user, id) do
+      {:ok, organization} ->
+        if connected?(socket), do: ServiceWallets.subscribe(organization.id)
+        socket |> assign(popup: nil, organization: organization, page: 1) |> load()
+
+      {:error, _reason} ->
+        not_found(socket)
+    end
+  end
+
+  @impl true
+  def handle_event("search", %{"q" => search}, socket),
+    do: {:noreply, socket |> assign(:search, search) |> load_list()}
+
+  def handle_event("page", %{"to" => to}, socket),
+    do: {:noreply, assign_page(socket, socket.assigns.organization.id, to)}
+
+  def handle_event("open", %{"kind" => kind}, socket) when kind in @kinds do
+    if kind == "topup" and not active?(socket.assigns.organization) do
+      {:noreply, put_flash(socket, :error, error_message(:not_active))}
+    else
+      params = %{"direction" => "add", "amount" => "", "note" => ""}
+      {:noreply, assign(socket, :popup, form_step(kind, params))}
+    end
+  end
+
+  # Keeps the chosen direction marked while the form is filled in.
+  def handle_event("change", %{"entry" => params}, %{assigns: %{popup: %{step: :form}}} = socket),
+    do: {:noreply, update(socket, :popup, &%{&1 | params: params})}
+
+  def handle_event("review", %{"entry" => params}, %{assigns: %{popup: %{step: :form}}} = socket) do
+    kind = socket.assigns.popup.kind
+    {:noreply, assign(socket, :popup, review(kind, params))}
+  end
+
+  def handle_event("back", _params, %{assigns: %{popup: %{step: :review} = popup}} = socket),
+    do: {:noreply, assign(socket, :popup, form_step(popup.kind, popup.params))}
+
+  def handle_event("cancel", _params, socket), do: {:noreply, assign(socket, :popup, nil)}
+
+  def handle_event("confirm", _params, %{assigns: %{popup: %{step: :review} = popup}} = socket) do
+    attrs = %{"amount" => popup.amount, "note" => popup.note}
+    result = record(popup.kind, socket.assigns.current_user, socket.assigns.organization, attrs)
+    socket = assign(socket, :popup, nil)
+
+    case result do
+      {:ok, entry} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, done_message(entry, socket.assigns.organization))
+         |> assign(:page, 1)
+         |> load()}
+
+      {:error, reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> load()}
+    end
+  end
+
+  # An event for a popup that is closed, or on its other step.
+  def handle_event(event, _params, socket) when event in ~w(change review back confirm),
+    do: {:noreply, socket}
+
+  # Also with the popup open: its before and after follow the balance.
+  @impl true
+  def handle_info({:service_wallet_changed, _organization_id}, socket),
+    do: {:noreply, load(socket)}
+
+  defp load_list(socket) do
+    {:ok, rows} =
+      ServiceWallets.list_wallets(socket.assigns.current_user, search: socket.assigns.search)
+
+    assign(socket, :rows, rows)
+  end
+
+  defp load(socket) do
+    id = socket.assigns.organization.id
+
+    case ServiceWallets.get_organization(socket.assigns.current_user, id) do
+      {:ok, organization} ->
+        socket
+        |> assign(organization: organization, balance: ServiceWallets.balance(id))
+        |> assign_page(id, socket.assigns.page)
+
+      {:error, _reason} ->
+        not_found(socket)
+    end
+  end
+
+  defp not_found(socket) do
+    socket
+    |> put_flash(:error, error_message(:not_found))
+    |> push_navigate(to: ~p"/platform/balances")
+  end
+
+  ## The popup
+
+  defp form_step(kind, params, errors \\ %{}),
+    do: %{step: :form, kind: kind, params: params, errors: errors}
+
+  # The review step when what was typed is right, else the form with its errors.
+  defp review(kind, params) do
+    typed = AmountInput.typed(params["amount"])
+    amount = if subtract?(kind, params) and typed != "", do: "-" <> typed, else: typed
+    changeset = ServiceWallets.change_entry(kind, %{"amount" => amount, "note" => params["note"]})
+
+    cond do
+      # The direction says it; "-5.000" could mean either.
+      String.starts_with?(typed, "-") ->
+        form_step(kind, params, %{errors(changeset) | amount: ["isi tanpa tanda minus"]})
+
+      changeset.valid? ->
+        %{
+          step: :review,
+          kind: kind,
+          params: params,
+          amount: Ecto.Changeset.get_field(changeset, :amount),
+          note: Ecto.Changeset.get_field(changeset, :note)
+        }
+
+      true ->
+        form_step(kind, params, errors(changeset))
+    end
+  end
+
+  defp subtract?(kind, params), do: kind == "correction" and params["direction"] == "subtract"
+
+  defp errors(changeset) do
+    %{
+      amount: translate_errors(changeset.errors, :amount),
+      note: translate_errors(changeset.errors, :note)
+    }
+  end
+
+  defp record("topup", operator, organization, attrs),
+    do: ServiceWallets.top_up(operator, organization.id, attrs)
+
+  defp record("correction", operator, organization, attrs),
+    do: ServiceWallets.correct(operator, organization.id, attrs)
+
+  defp done_message(%{kind: "topup"} = entry, organization),
+    do: "Saldo #{organization.name} ditambah #{format_price(entry.amount)}."
+
+  defp done_message(entry, organization),
+    do: "Saldo #{organization.name} dikoreksi #{signed(entry.amount)}."
+
+  defp error_message(:not_active), do: "Usaha ini tidak aktif, saldonya tidak bisa ditambah."
+  defp error_message(:not_found), do: "Usaha tidak ditemukan."
+  defp error_message(:not_platform_admin), do: "Hanya pengelola yang bisa mengubah saldo."
+  defp error_message(%Ecto.Changeset{}), do: "Belum dicatat. Periksa jumlah dan catatannya."
+
+  defp active?(organization), do: organization.status == "active"
+
+  defp status_label("pending"), do: "Menunggu"
+  defp status_label("active"), do: "Aktif"
+  defp status_label("suspended"), do: "Ditangguhkan"
+  defp status_label("rejected"), do: "Ditolak"
+
+  defp status_tone("active"), do: "success"
+  defp status_tone("pending"), do: "warning"
+  defp status_tone("suspended"), do: "error"
+  defp status_tone(_rejected), do: "neutral"
+
+  @impl true
+  def render(%{live_action: :index} = assigns) do
+    ~H"""
+    <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
+      <h1 class="text-title-lg">Saldo usaha</h1>
+      <p class="mt-1 text-body-md text-on-surface-variant">
+        Saldo layanan yang dibayar di muka oleh setiap usaha.
+      </p>
+
+      <form id="wallet-search" phx-change="search" phx-submit="search" class="mt-4 max-w-xl">
+        <.md_search
+          id="wallet-search-q"
+          name="q"
+          value={@search}
+          placeholder="Cari usaha..."
+          aria-label="Cari usaha"
+          autocomplete="off"
+          phx-debounce="300"
+        />
+      </form>
+
+      <p :if={@rows == []} class="mt-6 text-body-md text-on-surface-variant">
+        {if String.trim(@search) == "", do: "Belum ada usaha aktif.", else: "Tidak ada usaha dengan nama itu."}
+      </p>
+      <ul
+        :if={@rows != []}
+        id="wallets"
+        class="mt-4 divide-y divide-outline-variant rounded-md3-lg bg-surface-container-lowest"
+      >
+        <li :for={row <- @rows} id={"wallet-#{row.organization.id}"}>
+          <.link
+            navigate={~p"/platform/balances/#{row.organization.id}"}
+            class="md-state flex min-h-[56px] items-center gap-3 px-4 py-3"
+          >
+            <span class="min-w-0 flex-1 break-words text-title-sm">{row.organization.name}</span>
+            <.md_badge tone={status_tone(row.organization.status)}>
+              {status_label(row.organization.status)}
+            </.md_badge>
+            <span class={[
+              "shrink-0 text-right text-title-sm tabular-nums sm:w-40",
+              Decimal.negative?(row.balance) && "text-error"
+            ]}>
+              {format_price(row.balance)}
+            </span>
+          </.link>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  def render(%{live_action: :show} = assigns) do
+    ~H"""
+    <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
+      <.md_button variant="text" navigate={~p"/platform/balances"} class="-ml-3">
+        <:icon><.md_icon name="arrow_back" class="size-5" /></:icon>
+        Saldo usaha
+      </.md_button>
+
+      <div class="mt-2 flex flex-wrap items-end justify-between gap-4">
+        <div class="min-w-0">
+          <h1 class="break-words text-title-lg">
+            {@organization.name}
+            <.md_badge tone={status_tone(@organization.status)}>
+              {status_label(@organization.status)}
+            </.md_badge>
+          </h1>
+          <p
+            id="wallet-balance"
+            class={["mt-1 text-headline-sm tabular-nums", Decimal.negative?(@balance) && "text-error"]}
+          >
+            {format_price(@balance)}
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <.md_button :if={active?(@organization)} type="button" phx-click="open" phx-value-kind="topup">
+            Tambah saldo
+          </.md_button>
+          <.md_button variant="outlined" type="button" phx-click="open" phx-value-kind="correction">
+            Koreksi
+          </.md_button>
+        </div>
+      </div>
+
+      <h2 class="mt-6 text-title-md">Mutasi</h2>
+      <p :if={@total == 0} class="mt-2 text-body-md text-on-surface-variant">Belum ada mutasi.</p>
+      <.entries entries={@entries} page={@page} total={@total} show_recorder />
+
+      <.form_dialog :if={@popup && @popup.step == :form} popup={@popup} organization={@organization} />
+      <.review_dialog
+        :if={@popup && @popup.step == :review}
+        popup={@popup}
+        organization={@organization}
+        balance={@balance}
+      />
+    </div>
+    """
+  end
+
+  attr :popup, :map, required: true
+  attr :organization, :map, required: true
+
+  defp form_dialog(assigns) do
+    ~H"""
+    <.md_dialog id="wallet-form-dialog" show on_cancel={JS.push("cancel")}>
+      <:title>
+        {if @popup.kind == "topup", do: "Tambah saldo", else: "Koreksi saldo"} {@organization.name}
+      </:title>
+      <form id="wallet-form" phx-change="change" phx-submit="review" class="mt-4 space-y-3">
+        <.md_segmented
+          :if={@popup.kind == "correction"}
+          name="entry[direction]"
+          value={@popup.params["direction"]}
+          options={[{"add", "Tambah"}, {"subtract", "Kurangi"}]}
+        />
+        <.md_text_field
+          id="wallet-amount"
+          name="entry[amount]"
+          value={@popup.params["amount"]}
+          label="Jumlah (Rp)"
+          inputmode="numeric"
+          autocomplete="off"
+          phx-hook="MoneyInput"
+          errors={@popup.errors[:amount] || []}
+        />
+        <.md_text_field
+          id="wallet-note"
+          name="entry[note]"
+          value={@popup.params["note"]}
+          label={if @popup.kind == "topup", do: "Catatan (opsional)", else: "Alasan"}
+          maxlength="255"
+          autocomplete="off"
+          errors={@popup.errors[:note] || []}
+        />
+      </form>
+      <:actions>
+        <.md_button variant="text" type="button" phx-click="cancel">Batal</.md_button>
+        <.md_button type="submit" form="wallet-form">Lanjut</.md_button>
+      </:actions>
+    </.md_dialog>
+    """
+  end
+
+  attr :popup, :map, required: true
+  attr :organization, :map, required: true
+  attr :balance, :any, required: true
+
+  defp review_dialog(assigns) do
+    assigns = assign(assigns, :balance_after, Decimal.add(assigns.balance, assigns.popup.amount))
+
+    ~H"""
+    <.md_dialog id="wallet-review-dialog" show on_cancel={JS.push("cancel")}>
+      <:title>
+        {if @popup.kind == "topup", do: "Tambah saldo", else: "Koreksi saldo"} {@organization.name}?
+      </:title>
+      <dl class="mt-4 space-y-2 text-body-lg tabular-nums">
+        <div class="flex justify-between gap-4">
+          <dt>Jumlah</dt>
+          <dd class="text-title-md">{signed(@popup.amount)}</dd>
+        </div>
+        <div class="flex justify-between gap-4 text-on-surface-variant">
+          <dt>Saldo sebelum</dt>
+          <dd>{format_price(@balance)}</dd>
+        </div>
+        <div class="flex justify-between gap-4">
+          <dt>Saldo sesudah</dt>
+          <dd class={Decimal.negative?(@balance_after) && "text-error"}>{format_price(@balance_after)}</dd>
+        </div>
+      </dl>
+      <p :if={@popup.note} class="mt-3 break-words text-body-md text-on-surface-variant">
+        {@popup.note}
+      </p>
+      <p
+        :if={Decimal.negative?(@balance_after)}
+        role="alert"
+        class="mt-3 rounded-md3-md bg-warning-container px-4 py-2 text-body-md text-on-warning-container"
+      >
+        Saldo menjadi minus: usaha ini berutang ke pengelola.
+      </p>
+      <%!-- Batal comes first: the popup focuses it, so a stray Enter records nothing. --%>
+      <:actions>
+        <.md_button variant="text" type="button" phx-click="cancel">Batal</.md_button>
+        <.md_button variant="text" type="button" phx-click="back">Ubah</.md_button>
+        <.md_button type="button" phx-click="confirm" phx-disable-with="Mencatat...">
+          {if @popup.kind == "topup", do: "Tambah saldo", else: "Catat koreksi"}
+        </.md_button>
+      </:actions>
+    </.md_dialog>
+    """
+  end
+end
