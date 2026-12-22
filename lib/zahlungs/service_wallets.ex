@@ -209,6 +209,10 @@ defmodule Zahlungs.ServiceWallets do
   def subscribe(organization_id),
     do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(organization_id))
 
+  @doc "Undoes `subscribe/1`."
+  def unsubscribe(organization_id),
+    do: Phoenix.PubSub.unsubscribe(Zahlungs.PubSub, topic(organization_id))
+
   @doc "Tells subscribers that the organization's balance changed, after the commit."
   def announce_change(organization_id) do
     message = {:service_wallet_changed, organization_id}

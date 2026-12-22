@@ -10,32 +10,49 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   confirmed, and confirming closes it, so a second click records nothing. A
   confirmation right after the review appears (`:confirm_pause_ms`) is the
   second click of a double click on "Lanjut", and does nothing either.
+
+  Top-up requests (`Zahlungs.TopupRequests`) are on both pages: the waiting ones
+  of every organization on the list, all of its own on an organization's page.
+  Deciding on one is `ZahlungsWeb.TopupReview`'s popup.
   """
   use ZahlungsWeb, :live_view
 
   import ZahlungsWeb.ServiceWalletEntries, only: [assign_page: 3, entries: 1, signed: 1]
 
-  alias Zahlungs.ServiceWallets
-  alias ZahlungsWeb.AmountInput
+  import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
+
+  alias Zahlungs.{PlatformSettings, ServiceWallets, TopupRequests}
+  alias ZahlungsWeb.{AmountInput, TopupRequestList, TopupReview}
 
   @kinds ~w(topup correction)
+  @review_events TopupReview.events()
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, page_title: "Saldo usaha", search: "", popup: nil)}
+    if connected?(socket), do: TopupRequests.subscribe(:all)
+    {:ok, assign(socket, page_title: "Saldo usaha", search: "", popup: nil, checking: nil)}
   end
 
   @impl true
   def handle_params(params, _url, socket),
     do: {:noreply, apply_action(socket, socket.assigns.live_action, params)}
 
-  defp apply_action(socket, :index, _params), do: load_list(socket)
+  defp apply_action(socket, :index, _params) do
+    socket
+    |> assign(:account?, PlatformSettings.topup_account() != nil)
+    |> load_list()
+    |> load_requests()
+  end
 
   defp apply_action(socket, :show, %{"id" => id}) do
     case ServiceWallets.get_organization(socket.assigns.current_user, id) do
       {:ok, organization} ->
         if connected?(socket), do: ServiceWallets.subscribe(organization.id)
-        socket |> assign(popup: nil, organization: organization, page: 1) |> load()
+
+        socket
+        |> assign(popup: nil, checking: nil, organization: organization)
+        |> assign(page: 1, requests_page: 1)
+        |> load()
 
       {:error, _reason} ->
         not_found(socket)
@@ -48,6 +65,16 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   def handle_event("page", %{"to" => to}, socket),
     do: {:noreply, assign_page(socket, socket.assigns.organization.id, to)}
+
+  def handle_event("requests_page", %{"to" => to}, socket),
+    do: {:noreply, assign_requests(socket, socket.assigns.organization.id, to)}
+
+  def handle_event(event, params, socket) when event in @review_events do
+    socket = TopupReview.handle(event, params, socket)
+    if event == "check_request", do: follow_balance(socket)
+    # A decision, or finding one made elsewhere, closes the popup.
+    {:noreply, if(socket.assigns.checking, do: socket, else: reload(socket))}
+  end
 
   def handle_event("open", %{"kind" => kind}, socket) when kind in @kinds do
     if kind == "topup" and not active?(socket.assigns.organization) do
@@ -93,7 +120,38 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   # Also with the popup open: its before and after follow the balance.
   @impl true
   def handle_info({:service_wallet_changed, _organization_id}, socket),
-    do: {:noreply, load(socket)}
+    do: {:noreply, socket |> TopupReview.refresh() |> reload()}
+
+  def handle_info({:topup_requests_changed, _organization_id}, socket),
+    do: {:noreply, socket |> TopupReview.refresh() |> load_requests()}
+
+  defp reload(%{assigns: %{live_action: :index}} = socket),
+    do: socket |> load_list() |> load_requests()
+
+  defp reload(socket), do: load(socket)
+
+  defp load_requests(%{assigns: %{live_action: :index}} = socket) do
+    {:ok, pending} = TopupRequests.list_pending(socket.assigns.current_user)
+    assign(socket, pending: pending, page_title: page_title(length(pending)))
+  end
+
+  defp load_requests(socket),
+    do: assign_requests(socket, socket.assigns.organization.id, socket.assigns.requests_page)
+
+  # The count leads the tab's title, so it shows while another tab is in front.
+  defp page_title(0), do: "Saldo usaha"
+  defp page_title(waiting), do: "(#{waiting}) Saldo usaha"
+
+  # The list listens to no balance until a request's popup shows one; an
+  # organization's page already does.
+  defp follow_balance(%{assigns: %{live_action: :index, checking: %{request: request}}} = socket) do
+    if connected?(socket) do
+      ServiceWallets.unsubscribe(request.organization_id)
+      ServiceWallets.subscribe(request.organization_id)
+    end
+  end
+
+  defp follow_balance(_socket), do: :ok
 
   defp confirm(socket, popup) do
     attrs = %{"amount" => popup.amount, "note" => popup.note}
@@ -128,6 +186,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         socket
         |> assign(organization: organization, balance: ServiceWallets.balance(id))
         |> assign_page(id, socket.assigns.page)
+        |> load_requests()
 
       {:error, _reason} ->
         not_found(socket)
@@ -218,10 +277,48 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   def render(%{live_action: :index} = assigns) do
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
-      <h1 class="text-title-lg">Saldo usaha</h1>
-      <p class="mt-1 text-body-md text-on-surface-variant">
-        Saldo layanan yang dibayar di muka oleh setiap usaha.
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 class="text-title-lg">Saldo usaha</h1>
+          <p class="mt-1 text-body-md text-on-surface-variant">
+            Saldo layanan yang dibayar di muka oleh setiap usaha.
+          </p>
+        </div>
+        <.md_button variant="outlined" navigate={~p"/platform/balances/account"}>
+          Rekening tujuan
+        </.md_button>
+      </div>
+      <p :if={not @account?} class="mt-2 text-body-md text-on-surface-variant">
+        Belum ada rekening tujuan, jadi usaha belum bisa mengajukan isi saldo.
       </p>
+
+      <section :if={@pending != []} id="pending-requests" class="mt-4">
+        <h2 class="text-title-md">Pengajuan ({length(@pending)})</h2>
+        <ul class="mt-2 divide-y divide-outline-variant rounded-md3-lg bg-surface-container-lowest">
+          <li
+            :for={request <- @pending}
+            id={"request-#{request.id}"}
+            class="flex items-center gap-3 px-4 py-3"
+          >
+            <span class="min-w-0 flex-1">
+              <span class="block break-words text-title-sm">{request.organization.name}</span>
+              <span class="block text-body-sm text-on-surface-variant">
+                {TopupRequestList.time(request.inserted_at)}
+              </span>
+            </span>
+            <span class="shrink-0 text-title-sm tabular-nums">{format_price(request.amount)}</span>
+            <.md_button
+              variant="tonal"
+              type="button"
+              phx-click="check_request"
+              phx-value-id={request.id}
+            >
+              Periksa
+            </.md_button>
+          </li>
+        </ul>
+      </section>
+      <TopupReview.dialog :if={@checking} checking={@checking} />
 
       <form id="wallet-search" phx-change="search" phx-submit="search" class="mt-4 max-w-xl">
         <.md_search
@@ -297,6 +394,28 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
           </.md_button>
         </div>
       </div>
+
+      <section :if={@requests_total > 0}>
+        <h2 class="mt-6 text-title-md">Pengajuan</h2>
+        <.requests
+          requests={@requests}
+          page={@requests_page}
+          total={@requests_total}
+          proof_path={&~p"/platform/balance-requests/#{&1.id}/proof"}
+        >
+          <:action :let={request}>
+            <.md_button
+              variant="text"
+              type="button"
+              phx-click="check_request"
+              phx-value-id={request.id}
+            >
+              Periksa
+            </.md_button>
+          </:action>
+        </.requests>
+      </section>
+      <TopupReview.dialog :if={@checking} checking={@checking} />
 
       <h2 class="mt-6 text-title-md">Mutasi</h2>
       <p :if={@total == 0} class="mt-2 text-body-md text-on-surface-variant">Belum ada mutasi.</p>
