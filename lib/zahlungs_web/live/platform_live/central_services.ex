@@ -356,6 +356,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
           >
             Transaksi{if @waiting > 0, do: " (#{@waiting})"}
           </.md_button>
+          <.md_button variant="outlined" navigate={~p"/platform/services/profit"}>
+            Laporan untung
+          </.md_button>
           <.md_button variant="outlined" navigate={~p"/platform/services/account"}>
             Akun SBI
           </.md_button>

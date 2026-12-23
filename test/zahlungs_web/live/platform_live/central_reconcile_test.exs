@@ -151,4 +151,13 @@ defmodule ZahlungsWeb.PlatformLive.CentralReconcileTest do
     assert [%{kind: :conflict, ours: %{status: "failed"}}] = page.assigns.rows
     refute html(page) =~ "Jadikan gagal"
   end
+
+  test "opens on the day in the address, without asking SBI", ctx do
+    open = fn params -> mount_live(Page, ctx.operator, params: params).assigns.date end
+    yesterday = Date.to_iso8601(Date.add(LocalTime.today(), -1))
+    assert open.(%{"tanggal" => "2020-01-15"}) == "2020-01-15"
+    for wrong <- ["abc", "", %{"a" => "b"}], do: assert(open.(%{"tanggal" => wrong}) == yesterday)
+    assert open.(%{}) == yesterday
+    refute Enum.any?(StubClient.requests(), fn request -> inspect(request) =~ "history" end)
+  end
 end

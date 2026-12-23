@@ -26,7 +26,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
   alias Zahlungs.{CentralServices, ServiceWallets, TopupAccounts, TopupRequests}
-  alias ZahlungsWeb.{AmountInput, TopupRequestList, TopupReview}
+  alias ZahlungsWeb.{AmountInput, TopupRequestList, TopupReview, WalletLevel}
 
   @kinds ~w(topup correction)
   @review_events TopupReview.events()
@@ -34,12 +34,31 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   @impl true
   def mount(_params, _session, socket) do
     if connected?(socket), do: TopupRequests.subscribe(:all)
-    {:ok, assign(socket, page_title: "Saldo usaha", search: "", popup: nil, checking: nil)}
+
+    {:ok,
+     assign(socket,
+       page_title: "Saldo usaha",
+       search: "",
+       low_only?: false,
+       popup: nil,
+       checking: nil
+     )}
   end
 
   @impl true
-  def handle_params(params, _url, socket),
-    do: {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  def handle_params(params, _url, socket) do
+    # In the address, so topping one up and coming back keeps the filter.
+    socket = assign(socket, :low_only?, params["perlu_diisi"] == "1")
+    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  defp list_path(true = _low_only?), do: ~p"/platform/balances?perlu_diisi=1"
+  defp list_path(false), do: ~p"/platform/balances"
+
+  defp show_path(organization, true = _low_only?),
+    do: ~p"/platform/balances/#{organization.id}?perlu_diisi=1"
+
+  defp show_path(organization, false), do: ~p"/platform/balances/#{organization.id}"
 
   defp apply_action(socket, :index, _params) do
     socket
@@ -66,6 +85,9 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   @impl true
   def handle_event("search", %{"q" => search}, socket),
     do: {:noreply, socket |> assign(:search, search) |> load_list()}
+
+  def handle_event("toggle_low", _params, socket),
+    do: {:noreply, push_patch(socket, to: list_path(not socket.assigns.low_only?))}
 
   def handle_event("page", %{"to" => to}, socket),
     do: {:noreply, assign_page(socket, socket.assigns.organization.id, to)}
@@ -191,10 +213,10 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   end
 
   defp load_list(socket) do
-    {:ok, rows} =
-      ServiceWallets.list_wallets(socket.assigns.current_user, search: socket.assigns.search)
-
-    assign(socket, :rows, rows)
+    %{current_user: operator, search: search, low_only?: low_only?} = socket.assigns
+    {:ok, rows} = ServiceWallets.list_wallets(operator, search: search, low_only: low_only?)
+    {:ok, low_count} = ServiceWallets.count_low(operator)
+    assign(socket, rows: rows, low_count: low_count)
   end
 
   defp load(socket) do
@@ -202,8 +224,11 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
     case ServiceWallets.get_organization(socket.assigns.current_user, id) do
       {:ok, organization} ->
+        balance = ServiceWallets.balance(id)
+
         socket
-        |> assign(organization: organization, balance: ServiceWallets.balance(id))
+        |> assign(organization: organization, balance: balance)
+        |> assign(:level, ServiceWallets.level(organization, balance))
         |> assign_page(id, socket.assigns.page)
         |> load_requests()
 
@@ -307,6 +332,11 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   defp status_tone("suspended"), do: "error"
   defp status_tone(_rejected), do: "neutral"
 
+  defp empty_text(true = _low_only?, ""), do: "Tidak ada usaha yang perlu diisi."
+  defp empty_text(true, _search), do: "Tidak ada usaha dengan nama itu yang perlu diisi."
+  defp empty_text(false, ""), do: "Belum ada usaha aktif."
+  defp empty_text(false, _search), do: "Tidak ada usaha dengan nama itu."
+
   @impl true
   def render(%{live_action: :index} = assigns) do
     ~H"""
@@ -366,8 +396,17 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         />
       </form>
 
+      <.md_chip
+        :if={@low_count > 0 or @low_only?}
+        class="mt-3"
+        selected={@low_only?}
+        phx-click="toggle_low"
+      >
+        Perlu diisi ({@low_count})
+      </.md_chip>
+
       <p :if={@rows == []} class="mt-6 text-body-md text-on-surface-variant">
-        {if String.trim(@search) == "", do: "Belum ada usaha aktif.", else: "Tidak ada usaha dengan nama itu."}
+        {empty_text(@low_only?, String.trim(@search))}
       </p>
       <ul
         :if={@rows != []}
@@ -376,11 +415,12 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       >
         <li :for={row <- @rows} id={"wallet-#{row.organization.id}"}>
           <.link
-            navigate={~p"/platform/balances/#{row.organization.id}"}
+            navigate={show_path(row.organization, @low_only?)}
             class="md-state flex min-h-[56px] items-center gap-3 px-4 py-3"
           >
             <span class="min-w-0 flex-1 break-words text-title-sm">{row.organization.name}</span>
-            <.md_badge tone={status_tone(row.organization.status)}>
+            <WalletLevel.badge level={row.level} />
+            <.md_badge :if={is_nil(row.level)} tone={status_tone(row.organization.status)}>
               {status_label(row.organization.status)}
             </.md_badge>
             <span class={[
@@ -399,7 +439,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   def render(%{live_action: :show} = assigns) do
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
-      <.md_button variant="text" navigate={~p"/platform/balances"} class="-ml-3">
+      <.md_button variant="text" navigate={list_path(@low_only?)} class="-ml-3">
         <:icon><.md_icon name="arrow_back" class="size-5" /></:icon>
         Saldo usaha
       </.md_button>
@@ -417,6 +457,14 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
             class={["mt-1 text-headline-sm tabular-nums", Decimal.negative?(@balance) && "text-error"]}
           >
             {format_price(@balance)}
+          </p>
+          <p
+            :if={@organization.service_source == "central"}
+            id="low-limit"
+            class="mt-1 text-body-md text-on-surface-variant"
+          >
+            <WalletLevel.badge level={@level} />
+            Diingatkan di bawah {format_price(@organization.low_balance_limit)}
           </p>
           <p id="service-source" class="mt-1 text-body-md text-on-surface-variant">
             Layanan: {source_label(@organization)}

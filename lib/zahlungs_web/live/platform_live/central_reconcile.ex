@@ -22,14 +22,22 @@ defmodule ZahlungsWeb.PlatformLive.CentralReconcile do
   }
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     {:ok,
      socket
      |> assign(page_title: "Rekonsiliasi SBI", asking?: false)
-     |> assign(date: Date.to_iso8601(Date.add(LocalTime.today(), -1)))
+     |> assign(date: params["tanggal"] |> asked_date() |> Date.to_iso8601())
      |> assign(max_date: Date.to_iso8601(LocalTime.today()))
      |> clear()
      |> CentralAction.init()}
+  end
+
+  # The day the address asks for (Laporan untung links to one), else yesterday.
+  defp asked_date(text) do
+    with true <- is_binary(text),
+         {:ok, date} <- Date.from_iso8601(text),
+         do: date,
+         else: (_ -> Date.add(LocalTime.today(), -1))
   end
 
   defp clear(socket), do: assign(socket, rows: nil, summary: nil, error: nil, kind_filter: nil)

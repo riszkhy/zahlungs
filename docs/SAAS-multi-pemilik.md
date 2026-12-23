@@ -108,7 +108,10 @@ Koreksi, tinjauan, penandaan manual, dan rekonsiliasi layanan pusat dilakukan
 super admin di `/platform/services/transactions` dan
 `/platform/services/reconcile` (`Zahlungs.Services.CentralDesk`), dan Saldo usaha
 mengikuti setiap perubahan status. Usaha membaca alasannya dengan sebutan
-"pengelola Zahlungs". **Jangan pindahkan usaha sungguhan sebelum SBI memastikan**
+"pengelola Zahlungs". Untung pengelola dibaca di `/platform/services/profit`
+(`Zahlungs.Services.CentralProfit`), dan usaha yang saldonya menipis ditandai di
+`/platform/balances` menurut batasnya sendiri
+(`organizations.low_balance_limit`). **Jangan pindahkan usaha sungguhan sebelum SBI memastikan**
 penjualan ulang lewat satu akun boleh.
 
 ## Menjalankan

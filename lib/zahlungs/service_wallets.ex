@@ -63,22 +63,97 @@ defmodule Zahlungs.ServiceWallets do
   end
 
   @doc """
-  For the platform operator: `{:ok, [%{organization: org, balance: decimal}]}`
-  by name, the active organizations and any other that has entries. Option
-  `:search` is part of the name.
+  For the platform operator: `{:ok, [%{organization: org, balance: decimal,
+  level: level}]}` by name, the active organizations and any other that has
+  entries. Options: `:search` is part of the name; `:low_only` leaves those with
+  a `level/2`, the smallest balance first.
   """
   def list_wallets(%User{} = operator, opts \\ []) do
     with :ok <- check_operator(operator) do
+      wallets =
+        from [o, w] in with_wallets(),
+          where: o.status == "active" or not is_nil(w.id),
+          where: like(o.name, ^like_pattern(opts[:search])),
+          select: %{organization: o, balance: coalesce(w.balance, 0)}
+
+      query =
+        if opts[:low_only],
+          do: from([o, w] in low(wallets), order_by: [coalesce(w.balance, 0), o.name, o.id]),
+          else: from(o in wallets, order_by: [o.name, o.id])
+
       {:ok,
-       Repo.all(
-         from o in Organization,
-           left_join: w in Wallet,
-           on: w.organization_id == o.id,
-           where: o.status == "active" or not is_nil(w.id),
-           where: like(o.name, ^like_pattern(opts[:search])),
-           order_by: [o.name, o.id],
-           select: %{organization: o, balance: coalesce(w.balance, 0)}
-       )}
+       query |> Repo.all() |> Enum.map(&Map.put(&1, :level, level(&1.organization, &1.balance)))}
+    end
+  end
+
+  @doc "For the platform operator: `{:ok, n}` organizations with a `level/2`."
+  def count_low(%User{} = operator) do
+    with :ok <- check_operator(operator),
+         do: {:ok, Repo.aggregate(low(with_wallets()), :count)}
+  end
+
+  defp with_wallets do
+    from o in Organization, left_join: w in Wallet, on: w.organization_id == o.id
+  end
+
+  # `level/2` in SQL: those that have one.
+  defp low(query) do
+    from [o, w] in query,
+      where: o.status == "active" and o.service_source == "central",
+      where: coalesce(w.balance, 0) <= 0 or w.balance < o.low_balance_limit
+  end
+
+  @doc """
+  How urgent an organization's balance is: `:empty` (nothing left, or owing),
+  `:low` (below its limit) or nil. Only an active organization that sells
+  central services has one: nobody else is cut, or can be topped up.
+  """
+  def level(%Organization{status: "active", service_source: "central"} = organization, balance) do
+    cond do
+      not Decimal.positive?(balance) -> :empty
+      Decimal.lt?(balance, organization.low_balance_limit) -> :low
+      true -> nil
+    end
+  end
+
+  def level(%Organization{}, _balance), do: nil
+
+  @doc """
+  What an organization's own pages say of its balance: `%{level: level/2,
+  balance: decimal, limit: decimal, central?: boolean}`. Like `balance/1` it
+  checks no role.
+  """
+  def warning(organization_id) do
+    organization = Repo.get!(Organization, organization_id)
+    balance = balance(organization_id)
+
+    %{
+      level: level(organization, balance),
+      balance: balance,
+      limit: organization.low_balance_limit,
+      central?: organization.service_source == "central"
+    }
+  end
+
+  @doc """
+  The balance below which an admin's own organization is warned: whole rupiah
+  from 0 to 1.000.000.000. `{:ok, organization}`, `{:error, :not_admin}` or a
+  changeset.
+  """
+  def set_low_limit(%User{id: id}, amount) do
+    admin = from u in User, where: u.id == ^id and u.role == "admin"
+
+    with %User{organization_id: organization_id} <- Repo.one(admin, skip_org_id: true),
+         {:ok, organization} <-
+           Organization
+           |> Repo.get!(organization_id)
+           |> Organization.low_balance_limit_changeset(%{low_balance_limit: amount})
+           |> Repo.update() do
+      announce_change(organization_id)
+      {:ok, organization}
+    else
+      nil -> {:error, :not_admin}
+      {:error, changeset} -> {:error, changeset}
     end
   end
 

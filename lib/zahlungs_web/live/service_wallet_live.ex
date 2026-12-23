@@ -10,15 +10,18 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   errors. It keeps showing the `accounts` there were when it opened; with
   several, the admin chooses the one transferred to. Sending closes it, so a second click sends nothing. A photo taken
   out of the upload by a try that failed waits in `pending_proof` for the next.
+
+  Where central services are sold it warns of a low balance, and "Ubah" sets
+  the limit in a popup, `limiting`: nil, or what was typed with its error.
   """
   use ZahlungsWeb, :live_view
 
   import ZahlungsWeb.ServiceWalletEntries, only: [assign_page: 3, entries: 1]
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
-  alias Zahlungs.{CentralServices, ServiceWallets, TopupAccounts, TopupRequests}
+  alias Zahlungs.{ServiceWallets, TopupAccounts, TopupRequests}
   alias Zahlungs.TopupRequests.Proofs
-  alias ZahlungsWeb.AmountInput
+  alias ZahlungsWeb.{AmountInput, WalletLevel}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -32,8 +35,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     {:ok,
      socket
      |> assign(page_title: "Saldo layanan", organization_id: organization_id)
-     |> assign(:central?, CentralServices.source(organization_id) == "central")
-     |> assign(page: 1, requests_page: 1, asking: nil, pending_proof: nil)
+     |> assign(page: 1, requests_page: 1, asking: nil, pending_proof: nil, limiting: nil)
      |> assign(:accounts, TopupAccounts.list(active_only: true))
      |> allow_upload(:proof,
        accept: ~w(.jpg .jpeg .png .webp),
@@ -97,6 +99,34 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     {:noreply, load_requests(socket)}
   end
 
+  def handle_event("open_limit", _params, socket) do
+    limit = AmountInput.show_whole(socket.assigns.wallet.limit)
+    {:noreply, assign(socket, :limiting, %{value: limit, error: nil})}
+  end
+
+  def handle_event("close_limit", _params, socket),
+    do: {:noreply, assign(socket, :limiting, nil)}
+
+  def handle_event("save_limit", params, %{assigns: %{limiting: %{}}} = socket) do
+    typed = if is_binary(params["limit"]), do: params["limit"], else: ""
+
+    with {:ok, amount} <- AmountInput.strict(typed),
+         {:ok, _} <- ServiceWallets.set_low_limit(socket.assigns.current_user, amount) do
+      {:noreply,
+       socket |> assign(:limiting, nil) |> put_flash(:info, "Batas pengingat disimpan.") |> load()}
+    else
+      {:error, reason} ->
+        {:noreply, assign(socket, :limiting, %{value: typed, error: limit_error(reason)})}
+    end
+  end
+
+  def handle_event("save_limit", _params, socket), do: {:noreply, socket}
+
+  defp limit_error(message) when is_binary(message), do: message
+  defp limit_error(:not_admin), do: "hanya admin yang bisa mengubahnya"
+
+  defp limit_error(%Ecto.Changeset{errors: [{_field, {message, _opts}} | _]}), do: message
+
   @impl true
   def handle_info({:service_wallet_changed, _organization_id}, socket),
     do: {:noreply, load(socket)}
@@ -108,12 +138,23 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     id = socket.assigns.organization_id
 
     socket
-    |> assign(:balance, ServiceWallets.balance(id))
+    |> assign(:wallet, ServiceWallets.warning(id))
     |> assign_page(id, socket.assigns.page)
   end
 
-  defp load_requests(socket),
-    do: assign_requests(socket, socket.assigns.organization_id, socket.assigns.requests_page)
+  defp load_requests(socket) do
+    id = socket.assigns.organization_id
+
+    socket
+    |> assign(:request_waiting?, TopupRequests.pending?(id))
+    |> assign_requests(id, socket.assigns.requests_page)
+  end
+
+  defp limit_text(limit) do
+    if Decimal.positive?(limit),
+      do: "Ingatkan bila di bawah #{format_price(limit)}",
+      else: "Ingatkan bila saldo habis"
+  end
 
   ## The popup
 
@@ -248,15 +289,35 @@ defmodule ZahlungsWeb.ServiceWalletLive do
           <h1 class="text-title-lg">Saldo layanan</h1>
           <p
             id="wallet-balance"
-            class={["mt-1 text-headline-sm tabular-nums", Decimal.negative?(@balance) && "text-error"]}
+            class={["mt-1 text-headline-sm tabular-nums", Decimal.negative?(@wallet.balance) && "text-error"]}
           >
-            {format_price(@balance)}
+            {format_price(@wallet.balance)}
           </p>
         </div>
         <.md_button :if={@accounts != []} type="button" phx-click="open_request">Ajukan isi saldo</.md_button>
       </div>
+      <div
+        :if={@wallet.level}
+        id="low-balance"
+        role="status"
+        class="mt-3 max-w-xl rounded-md3-md bg-warning-container px-4 py-2 text-body-md text-on-warning-container"
+      >
+        <p class="font-medium">{WalletLevel.text(@wallet.level, @wallet.balance)}</p>
+        <p>
+          {if @request_waiting?,
+            do: "Pengajuan isi saldo sedang diperiksa.",
+            else: "Isi saldo supaya kasir tetap bisa menjual layanan."}
+        </p>
+      </div>
+      <p
+        :if={@wallet.central?}
+        class="mt-2 flex flex-wrap items-center text-body-md text-on-surface-variant"
+      >
+        {limit_text(@wallet.limit)}
+        <.md_button variant="text" type="button" phx-click="open_limit">Ubah</.md_button>
+      </p>
       <p class="mt-3 max-w-xl rounded-md3-md bg-surface-container-highest px-4 py-2 text-body-md text-on-surface-variant">
-        {if @central?,
+        {if @wallet.central?,
           do: "Setiap layanan memotong saldo ini sebesar harga usahanya. Kalau gagal, saldo kembali.",
           else:
             "Saldo ini belum dipakai untuk layanan. Layanan masih memotong akun deposit Anda sendiri."}
@@ -288,6 +349,33 @@ defmodule ZahlungsWeb.ServiceWalletLive do
       <h2 class="mt-6 text-title-md">Mutasi</h2>
       <p :if={@total == 0} class="mt-2 text-body-md text-on-surface-variant">Belum ada saldo.</p>
       <.entries entries={@entries} page={@page} total={@total} store={@current_scope.store} />
+
+      <.md_dialog
+        :if={@limiting}
+        id="limit-dialog"
+        show
+        on_cancel={JS.push("close_limit")}
+      >
+        <:title>Batas pengingat saldo</:title>
+        <form id="limit-form" phx-submit="save_limit" class="mt-4">
+          <.md_text_field
+            id="limit-amount"
+            name="limit"
+            value={@limiting.value}
+            label="Ingatkan bila di bawah (Rp)"
+            supporting="Isi 0 bila hanya perlu diingatkan saat saldo habis. Penjualan tidak ditolak karena batas ini."
+            inputmode="numeric"
+            autocomplete="off"
+            phx-hook="MoneyInput"
+            data-strict
+            errors={List.wrap(@limiting.error)}
+          />
+        </form>
+        <:actions>
+          <.md_button variant="text" type="button" phx-click="close_limit">Batal</.md_button>
+          <.md_button type="submit" form="limit-form" phx-disable-with="Menyimpan...">Simpan</.md_button>
+        </:actions>
+      </.md_dialog>
 
       <.request_dialog
         :if={@asking}
