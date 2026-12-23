@@ -276,7 +276,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralTransactions do
         {@service.review_reason}
       </p>
       <p :if={waiting?(@service)} class="mt-2 text-warning">
-        Diproses {waited(@service)}. Periksa di aplikasi SBI sebelum menandainya.
+        Diproses {waited(@service)}. {if @service.sent_at,
+          do: "Periksa di aplikasi SBI sebelum menandainya.",
+          else: "Belum terkirim ke SBI."}
       </p>
       <p :if={@service.provider_note} class="mt-1 break-words text-body-sm text-on-surface-variant">
         SBI: {@service.provider_note}

@@ -212,6 +212,8 @@ defmodule ZahlungsWeb.PlatformLive.CentralTransactionsTest do
     page = open(ctx)
     refute html(page) =~ "Cek status SBI"
     assert html(page) =~ "Tandai gagal"
+    assert html(page) =~ "Belum terkirim ke SBI"
+    assert page |> act(unsent, "mark_success") |> html() =~ "tidak akan dikirim lagi"
     assert page |> event("recheck", %{"id" => unsent.id}) |> flash(:error)
   end
 

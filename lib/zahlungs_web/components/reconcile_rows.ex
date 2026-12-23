@@ -134,7 +134,7 @@ defmodule ZahlungsWeb.ReconcileRows do
 
       <p :if={@rows == []} class="text-sm text-gray-600">Tidak ada transaksi pada tanggal ini.</p>
 
-      <p :if={@rows != [] and @visible == [] and is_nil(@active)} class="text-sm text-gray-600">
+      <p :if={@rows != [] and is_nil(@active) and Enum.all?(@rows, &(&1.kind == :matched))} class="text-sm text-gray-600">
         Semua transaksi cocok dengan SBI.
       </p>
       <p :if={@active && @visible == []} class="text-sm text-gray-600">

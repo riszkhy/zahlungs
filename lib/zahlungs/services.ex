@@ -880,14 +880,24 @@ defmodule Zahlungs.Services do
 
   # No contradiction, but a central service marked by hand still has the cost
   # expected when it was recorded: what SBI says it charged takes its place.
-  # The organization's balance isn't touched: it paid harga usaha.
+  # The organization's balance isn't touched: it paid harga usaha. A token/SN
+  # or reference still missing is filled in, never replaced: the customer paid
+  # for that token.
   defp hold_contradiction(
-         %Transaction{status: "success", source: "central", id: id},
-         %{status: :success, actual_cost: %Decimal{} = cost}
+         %Transaction{status: "success", source: "central", id: id} = transaction,
+         %{status: :success} = result
        ) do
-    Repo.update_all(from(t in Transaction, where: t.id == ^id), set: [provider_cost: cost])
+    with %Decimal{} = cost <- Map.get(result, :actual_cost) do
+      Repo.update_all(from(t in Transaction, where: t.id == ^id), set: [provider_cost: cost])
+    end
 
-    :already_final
+    changeset =
+      Ecto.Changeset.change(transaction, %{
+        token_sn: transaction.token_sn || clip(Map.get(result, :token_sn), 64),
+        provider_ref: transaction.provider_ref || clip(Map.get(result, :provider_ref), 255)
+      })
+
+    if changeset.changes == %{}, do: :already_final, else: Repo.update!(changeset)
   end
 
   defp hold_contradiction(_transaction, _result), do: :already_final
@@ -1062,7 +1072,8 @@ defmodule Zahlungs.Services do
           at: nil
         }
 
-    Map.merge(row, %{status: status, cost: Map.get(result, :actual_cost)})
+    # An answer that doesn't name the cost doesn't take back the history's.
+    Map.merge(row, %{status: status, cost: Map.get(result, :actual_cost) || row[:cost]})
   end
 
   defp answered_row(theirs, _transaction, _pending), do: theirs

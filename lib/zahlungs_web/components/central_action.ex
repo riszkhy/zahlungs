@@ -63,7 +63,9 @@ defmodule ZahlungsWeb.CentralAction do
   def confirm(%{assigns: %{acting: acting}} = socket, params) do
     typed = %{reason: params["reason"] || "", token_sn: params["token_sn"] || ""}
 
-    case CentralDesk.act(socket.assigns.current_user, acting.service.id, acting.action, params) do
+    %{service: seen, action: action} = acting
+
+    case CentralDesk.act(socket.assigns.current_user, seen.id, action, params, seen) do
       {:ok, service} ->
         {:done, service, socket |> close() |> put_flash(:info, done(acting))}
 
@@ -175,6 +177,10 @@ defmodule ZahlungsWeb.CentralAction do
         </p>
       </div>
 
+      <p :if={unsent?(@service)} class="mt-3 text-body-md text-warning">
+        Belum terkirim ke SBI. Setelah ditandai, layanan ini tidak akan dikirim lagi.
+      </p>
+
       <form id="central-action-form" phx-submit="confirm_act" class="mt-4 space-y-3">
         <MdComponents.md_text_field
           :if={@token_sn?}
@@ -214,6 +220,8 @@ defmodule ZahlungsWeb.CentralAction do
     </MdComponents.md_dialog>
     """
   end
+
+  defp unsent?(service), do: service.status == "processing" and is_nil(service.sent_at)
 
   # A failure left a failure, its money not handed back yet.
   defp waits?(%{action: "keep", service: %{status: "failed", refunded_at: nil}}), do: true

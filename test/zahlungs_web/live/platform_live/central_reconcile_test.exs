@@ -10,7 +10,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralReconcileTest do
   import ZahlungsWeb.LiveDriver
 
   alias Zahlungs.{Accounts, CentralServices, LocalTime, Repo, Services, ServiceWallets}
-  alias Zahlungs.Services.{CentralCatalog, Transaction}
+  alias Zahlungs.Services.{CentralCatalog, CentralDesk, Transaction}
   alias Zahlungs.Services.Provider.Sbi.StubClient
   alias ZahlungsWeb.PlatformLive.CentralReconcile, as: Page
 
@@ -130,12 +130,25 @@ defmodule ZahlungsWeb.PlatformLive.CentralReconcileTest do
     history([{ctx.service.ref_id, 1}])
     page = report(ctx)
     assert html(page) =~ "Lewat akun usaha"
-    refute html(page) =~ "Koreksi status"
-    refute html(page) =~ "Cek status"
-
-    assert page |> event("filter_kind", %{"kind" => "own_account"}) |> html() =~
-             ctx.service.ref_id
-
+    refute html(page) =~ "Semua transaksi cocok"
+    rendered = page |> event("filter_kind", %{"kind" => "own_account"}) |> html()
+    assert rendered =~ ctx.service.ref_id
+    refute rendered =~ "Koreksi status"
+    refute rendered =~ "Cek status"
     assert event(page, "filter_kind", %{"kind" => "x"})
+  end
+
+  test "a row whose action is gone is brought up to date", ctx do
+    {:ok, _} = Services.apply_result(ctx.service.id, %{status: :refunded})
+    history([{ctx.service.ref_id, 1}])
+    page = report(ctx)
+    operator = ctx.operator
+    {:ok, failed} = CentralDesk.act(operator, ctx.service.id, "refund")
+    {:ok, _} = Services.confirm_refund(failed, ctx.cashier)
+
+    page = event(page, "act", %{"id" => ctx.service.id, "action" => "refund"})
+    assert flash(page, :error) == "Status transaksi sudah berubah."
+    assert [%{kind: :conflict, ours: %{status: "failed"}}] = page.assigns.rows
+    refute html(page) =~ "Jadikan gagal"
   end
 end

@@ -59,12 +59,13 @@ defmodule Zahlungs.Services.CentralDesk do
 
   `{:ok, service}` or `{:error, :not_platform_admin | :not_found | :changed |
   :reason_required | :invalid_token_sn}`; `:changed` when the service, locked
-  and read again, no longer has that action.
+  and read again, no longer has that action, or is no longer as in `seen` (the
+  service the operator decided on).
   """
-  def act(%User{} = operator, id, action, attrs \\ %{}) do
+  def act(%User{} = operator, id, action, attrs \\ %{}, seen \\ nil) do
     with {:ok, %{id: id}} <- get(operator, id),
          {:ok, input} <- input(action, attrs) do
-      fn -> settle(id, operator, action, input) end
+      fn -> settle(id, operator, action, input, seen) end
       |> Repo.retry_transaction()
       |> tap(fn
         {:ok, service} -> Services.broadcast(service)
@@ -87,11 +88,11 @@ defmodule Zahlungs.Services.CentralDesk do
 
   # The service's row alone is locked first (not its store and organization,
   # which sales lock too), the balance last.
-  defp settle(id, operator, action, input) do
+  defp settle(id, operator, action, input, seen) do
     Repo.one!(from t in Transaction, where: t.id == ^id, select: t.id, lock: "FOR UPDATE")
     service = id |> query() |> Repo.one!()
 
-    with true <- action in actions(service),
+    with true <- as_seen?(service, seen) and action in actions(service),
          {:ok, changeset} <- change(action, service, operator, input),
          {:ok, settled} <- Repo.update(changeset),
          {:ok, followed} <- ServiceWallets.follow(settled, service.store.organization_id) do
@@ -101,6 +102,14 @@ defmodule Zahlungs.Services.CentralDesk do
       {:error, reason} -> Repo.rollback(reason)
     end
   end
+
+  # The same action can mean something else by now ("keep" a success, then a
+  # failure), so what the operator decided on must still be so.
+  defp as_seen?(_service, nil), do: true
+
+  defp as_seen?(service, seen),
+    do:
+      Enum.all?([:status, :review_reason, :sent_at], &(Map.get(service, &1) == Map.get(seen, &1)))
 
   defp change("refund", service, operator, _), do: Settling.review(service, operator, :refund)
   defp change("accept", service, operator, _), do: Settling.review(service, operator, :success)

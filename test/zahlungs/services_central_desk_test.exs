@@ -566,4 +566,79 @@ defmodule Zahlungs.ServicesCentralDeskTest do
       assert CentralDesk.recheck_row(ctx.admin, row) == {:error, :not_platform_admin}
     end
   end
+
+  describe "after the review" do
+    test "a token that comes after a blank mark is kept, never one overwritten", ctx do
+      top_up(ctx, 50_000)
+      service = ctx |> sold() |> aged(600)
+      {:ok, _} = act(ctx, service, "mark_success")
+      Services.subscribe(service.store_id)
+      id = service.id
+
+      answer = %{status: :success, token_sn: "1234", provider_ref: "S1"}
+      assert {:ok, %Transaction{}} = Services.apply_result(id, answer)
+      service = assert_state(ctx, service, "success", 39_600)
+      assert {service.token_sn, service.provider_ref} == {"1234", "S1"}
+      assert_received {:service_changed, ^id}
+
+      assert Services.apply_result(id, %{answer | token_sn: "9999"}) == {:ok, :already_final}
+      assert row(service).token_sn == "1234"
+      refute_received {:service_changed, ^id}
+    end
+
+    test "an action decided on another state than the one seen does nothing", ctx do
+      top_up(ctx, 50_000)
+      service = sold(ctx, :success)
+      {:ok, _} = Services.apply_result(service.id, %{status: :refunded})
+      {:ok, seen} = CentralDesk.get(ctx.operator, service.id)
+      {:ok, _} = act(ctx, service, "refund")
+      {:ok, _} = Services.apply_result(service.id, %{status: :success})
+
+      assert "keep" in CentralDesk.actions(row(service))
+      assert CentralDesk.act(ctx.operator, seen.id, "keep", %{}, seen) == {:error, :changed}
+      assert row(service).review_reason
+
+      unsent = ctx |> sold() |> aged(600)
+      Repo.update_all(where(Transaction, id: ^unsent.id), set: [sent_at: nil])
+      {:ok, seen} = CentralDesk.get(ctx.operator, unsent.id)
+      at = ~N[2026-12-23 00:00:00]
+      Repo.update_all(where(Transaction, id: ^unsent.id), set: [sent_at: at])
+      refused = CentralDesk.act(ctx.operator, seen.id, "mark_success", %{}, seen)
+      assert refused == {:error, :changed}
+    end
+
+    test "SBI's word without a cost leaves the difference, outside any organization", ctx do
+      top_up(ctx, 50_000)
+      service = sold(ctx, :success)
+      history([there(service.ref_id, 1, 10_200)])
+      Repo.put_org_id(nil)
+      {:ok, %{rows: [row]}} = CentralDesk.reconcile(ctx.operator, Zahlungs.LocalTime.today())
+
+      answer = %{"status" => 1, "msg" => "SUKSES"}
+      ok = {:ok, 200, %{"status" => "success", "code" => 200, "data" => answer}}
+      StubClient.expect("status", ok)
+      assert {:ok, %{kind: :cost_diff}} = CentralDesk.recheck_row(ctx.operator, row)
+      assert Repo.get_org_id() == nil
+    end
+
+    test "on a closed shift the money stays counted there and leaves another drawer", ctx do
+      top_up(ctx, 50_000)
+      service = sold(ctx, :success)
+      shift = Shifts.current_shift(ctx.cashier)
+      {:ok, closed} = Shifts.close_shift(shift, Decimal.new(12_000))
+      expected = Shifts.expected_cash(closed)
+
+      {:ok, _} = act(ctx, service, "correct_failed", %{"reason" => "uji"})
+      service = assert_state(ctx, service, "failed", 50_000)
+      assert service.failed_after_shift_close
+      assert Decimal.equal?(Shifts.expected_cash(closed), expected)
+
+      colleague = user_on_shift_fixture()
+      later = Shifts.current_shift(colleague)
+      before = Shifts.expected_cash(later)
+      assert {:ok, _} = Services.confirm_refund(service, colleague)
+      assert Decimal.equal?(Shifts.expected_cash(closed), expected)
+      assert same(Decimal.sub(before, Shifts.expected_cash(later)), 12_000)
+    end
+  end
 end

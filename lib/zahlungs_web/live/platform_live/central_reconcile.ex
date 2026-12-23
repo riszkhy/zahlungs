@@ -81,8 +81,13 @@ defmodule ZahlungsWeb.PlatformLive.CentralReconcile do
     end
   end
 
-  def handle_event("act", params, socket),
-    do: {:noreply, CentralAction.open(socket, params["id"], params["action"])}
+  # This page doesn't follow changes: a row whose action is gone is read again.
+  def handle_event("act", params, socket) do
+    case CentralAction.open(socket, params["id"], params["action"]) do
+      %{assigns: %{acting: nil}} = socket -> {:noreply, reload(socket, params["id"])}
+      socket -> {:noreply, socket}
+    end
+  end
 
   def handle_event("cancel_act", _params, socket), do: {:noreply, CentralAction.close(socket)}
 
