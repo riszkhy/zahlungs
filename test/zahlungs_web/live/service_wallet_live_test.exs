@@ -3,6 +3,7 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
   use ZahlungsWeb.ConnCase, async: false
 
   import Zahlungs.AccountsFixtures
+  import Zahlungs.CentralServicesFixtures
   import Zahlungs.StoresFixtures
   import Zahlungs.TopupRequestsFixtures
   import ZahlungsWeb.LiveDriver
@@ -65,6 +66,30 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
     page = socket |> info({:service_wallet_changed, id}) |> html()
     assert page =~ "Rp 2.000.000"
     assert page =~ "catatan-dua"
+  end
+
+  test "a service's entries name it, and nobody as their recorder" do
+    clear_central_services()
+    org = default_org()
+    operator = superadmin_fixture()
+    central_account_fixture(operator)
+    {:ok, _} = Zahlungs.CentralServices.set_source(operator, org.id, "central")
+
+    for {kind, amount} <- [{"service", -10_400}, {"service_return", 10_400}] do
+      Zahlungs.Repo.insert!(%ServiceWallets.Entry{
+        organization_id: org.id,
+        kind: kind,
+        amount: Decimal.new(amount),
+        balance_after: Decimal.new(0),
+        note: "KODE-1 · Pulsa Contoh"
+      })
+    end
+
+    page = ServiceWalletLive |> mount_live(admin()) |> html()
+    assert page =~ "Layanan gagal, saldo kembali"
+    assert page =~ "KODE-1 · Pulsa Contoh"
+    refute page =~ "Pengelola Zahlungs"
+    refute page =~ "belum dipakai untuk layanan"
   end
 
   test "never shows another organization's, whatever the params say" do

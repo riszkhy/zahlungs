@@ -31,6 +31,17 @@ defmodule Zahlungs.Services.Transaction do
     field :token_sn, :string
     field :failure_reason, :string
     field :resolved_at, :naive_datetime
+    # Whose account it went through, decided when it was recorded: "own" (the
+    # store's deposit account) or "central" (the platform operator's, no deposit
+    # account). For a central service `cost` is harga usaha and stays so; what
+    # the provider charges the operator is `provider_cost`, and the provider's own
+    # words are `provider_note`: neither is for the organization to see.
+    # `wallet_charged` says whether its cost is off the prepaid balance now
+    # (`ServiceWallets.follow/2` alone writes it).
+    field :source, :string, default: "own"
+    field :provider_cost, :decimal
+    field :provider_note, :string
+    field :wallet_charged, :boolean, default: false
     # Fase 1: the account's mode when recorded, and what the provider says.
     field :channel, :string, default: "manual"
     field :ref_id, :string

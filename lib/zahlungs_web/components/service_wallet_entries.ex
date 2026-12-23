@@ -87,12 +87,18 @@ defmodule ZahlungsWeb.ServiceWalletEntries do
   @doc "What a kind of entry is called."
   def kind_label("topup"), do: "Tambah saldo"
   def kind_label("correction"), do: "Koreksi"
+  def kind_label("service"), do: "Layanan"
+  def kind_label("service_return"), do: "Layanan gagal, saldo kembali"
 
   defp time(entry, store) do
     entry.inserted_at
     |> Zahlungs.LocalTime.to_local(store)
     |> Calendar.strftime("%d %b %Y %H:%M")
   end
+
+  # A service's come by themselves: nobody recorded them.
+  defp details(%{kind: kind} = entry, _show_recorder) when kind in ["service", "service_return"],
+    do: entry.note
 
   defp details(entry, show_recorder) do
     [entry.note, "oleh " <> recorder(entry, show_recorder)]

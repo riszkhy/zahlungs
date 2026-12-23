@@ -3,6 +3,8 @@ defmodule Zahlungs.ServiceWalletsTest do
   use Zahlungs.DataCase, async: false
 
   import Zahlungs.AccountsFixtures
+  import Zahlungs.ServicesFixtures
+  import Zahlungs.ShiftsFixtures
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, ServiceWallets}
@@ -183,6 +185,90 @@ defmodule Zahlungs.ServiceWalletsTest do
         assert ServiceWallets.correct(operator, id, attrs) == {:error, :not_found}
         assert ServiceWallets.get_organization(operator, id) == {:error, :not_found}
       end
+    end
+  end
+
+  describe "follow/2" do
+    setup do
+      org = default_org()
+      assign_account(default_store(), deposit_account_fixture())
+      user = user_on_shift_fixture()
+      service = service_fixture(user, service_product_fixture(%{name: "Pulsa Contoh"}))
+      service = change!(service, source: "central", cost: Decimal.new("10400"))
+      %{org: org, service: service, operator: superadmin_fixture()}
+    end
+
+    defp change!(service, changes),
+      do: service |> Ecto.Changeset.change(changes) |> Repo.update!()
+
+    defp follow(service, org) do
+      Repo.transaction(fn ->
+        case ServiceWallets.follow(service, org.id) do
+          {:ok, service} -> service
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+    end
+
+    # Oldest first, as {kind, amount, balance_after}.
+    defp moves(org) do
+      for e <- Enum.reverse(ServiceWallets.list_entries(org.id)),
+          do: {e.kind, Decimal.to_integer(e.amount), Decimal.to_integer(e.balance_after)}
+    end
+
+    test "cuts harga usaha once, with the service named", ctx do
+      top_up!(ctx.operator, ctx.org, "10400")
+      assert {:ok, charged} = follow(ctx.service, ctx.org)
+      assert charged.wallet_charged
+      assert {:ok, _} = follow(charged, ctx.org)
+
+      assert moves(ctx.org) == [{"topup", 10_400, 10_400}, {"service", -10_400, 0}]
+      [entry | _] = ServiceWallets.list_entries(ctx.org.id)
+      assert entry.note == "#{ctx.service.code} · Pulsa Contoh"
+      assert entry.service_transaction_id == ctx.service.id
+      assert entry.recorded_by_id == nil
+    end
+
+    test "a rupiah short is refused, changing nothing", ctx do
+      top_up!(ctx.operator, ctx.org, "10399")
+      assert follow(ctx.service, ctx.org) == {:error, :insufficient_balance}
+      assert moves(ctx.org) == [{"topup", 10_399, 10_399}]
+      assert equal?(ServiceWallets.balance(ctx.org.id), 10_399)
+    end
+
+    test "gives it back once when the service fails, and cuts again if that is turned round",
+         ctx do
+      top_up!(ctx.operator, ctx.org, "10400")
+      {:ok, service} = follow(ctx.service, ctx.org)
+      {:ok, service} = service |> change!(status: "failed") |> follow(ctx.org)
+      refute service.wallet_charged
+      {:ok, service} = follow(service, ctx.org)
+      assert equal?(ServiceWallets.balance(ctx.org.id), 10_400)
+
+      # The balance went elsewhere meanwhile: the service was served, so it is owed.
+      {:ok, _} =
+        ServiceWallets.correct(ctx.operator, ctx.org.id, %{"amount" => "-10000", "note" => "uji"})
+
+      {:ok, service} = service |> change!(status: "success") |> follow(ctx.org)
+      {:ok, _} = service |> change!(status: "failed") |> follow(ctx.org)
+
+      assert moves(ctx.org) == [
+               {"topup", 10_400, 10_400},
+               {"service", -10_400, 0},
+               {"service_return", 10_400, 10_400},
+               {"correction", -10_000, 400},
+               {"service", -10_400, -10_000},
+               {"service_return", 10_400, 400}
+             ]
+
+      assert equal?(ServiceWallets.balance(ctx.org.id), 400)
+    end
+
+    test "a service of the organization's own account never touches it", ctx do
+      own = change!(ctx.service, source: "own")
+      assert {:ok, same} = follow(own, ctx.org)
+      refute same.wallet_charged
+      assert moves(ctx.org) == []
     end
   end
 
