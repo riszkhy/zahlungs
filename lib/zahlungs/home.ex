@@ -11,9 +11,11 @@ defmodule Zahlungs.Home do
     Catalog,
     Customers,
     LocalTime,
+    Repo,
     Sales,
     Scope,
     Services,
+    ServiceWallets,
     Shifts,
     Stores,
     TableOrders,
@@ -42,7 +44,9 @@ defmodule Zahlungs.Home do
     * `top_today` — `Sales.top_products/4` of today, at most 5, in a coffee
       store (on all stores: a coffee organization); `nil` elsewhere;
     * `table_setup` — `Tables.needing_setup/1`: the coffee stores with no
-      tables that weren't skipped; Home suggests setting them up.
+      tables that weren't skipped; Home suggests setting them up;
+    * `wallet` — `ServiceWallets.warning/1` of the organization, whatever the
+      store; its `level` is nil when there is nothing to warn of.
 
   `now` (UTC) is when the shifts' and table orders' age is measured.
   """
@@ -72,7 +76,8 @@ defmodule Zahlungs.Home do
       open_shifts: open_shifts,
       coffee?: coffee?(scope),
       top_today: top_today(scope),
-      table_setup: Tables.needing_setup(scope)
+      table_setup: Tables.needing_setup(scope),
+      wallet: ServiceWallets.warning(Repo.get_org_id())
     }
   end
 

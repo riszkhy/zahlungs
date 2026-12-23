@@ -47,6 +47,9 @@ defmodule Zahlungs.TopupRequests do
   @doc "Whether the organization has as many requests waiting as it may."
   def full?(organization_id), do: count_pending(organization_id) >= @max_pending
 
+  @doc "Whether a request of the organization is waiting for the operator."
+  def pending?(organization_id), do: count_pending(organization_id) > 0
+
   defp count_pending(organization_id) do
     Repo.aggregate(
       from(r in Request, where: r.organization_id == ^organization_id and r.status == "pending"),

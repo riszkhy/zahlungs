@@ -12,6 +12,7 @@ defmodule ZahlungsWeb.HomeLive do
   use ZahlungsWeb, :live_view
 
   alias Zahlungs.{Catalog, Home, LocalTime, Sales, Services, Shifts, Stores, TableOrders, Tables}
+  alias ZahlungsWeb.WalletLevel
 
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
@@ -419,8 +420,21 @@ defmodule ZahlungsWeb.HomeLive do
 
     <section id="needs-action" class="mt-6 rounded-lg border border-gray-200 p-5">
       <h3 class="font-semibold text-gray-700">Perlu tindakan</h3>
-      <p :if={@pending == []} class="mt-2 text-sm text-gray-600">Tidak ada yang perlu diurus.</p>
-      <ul :if={@pending != []} class="mt-2 divide-y divide-gray-100">
+      <p :if={@pending == [] and is_nil(@overview.wallet.level)} class="mt-2 text-sm text-gray-600">Tidak ada yang perlu diurus.</p>
+      <ul :if={@pending != [] or @overview.wallet.level} class="mt-2 divide-y divide-gray-100">
+        <li :if={@overview.wallet.level}>
+          <.link
+            navigate={~p"/admin/service-balance"}
+            class="flex min-h-12 items-center gap-3 py-2 text-sm hover:bg-amber-50"
+          >
+            <span class="min-w-8 rounded-full bg-amber-100 px-2 py-0.5 text-center font-semibold text-amber-800" aria-hidden="true">
+              !
+            </span>
+            <span class="text-gray-800">
+              {WalletLevel.text(@overview.wallet.level, @overview.wallet.balance)}
+            </span>
+          </.link>
+        </li>
         <li :for={{key, count} <- @pending}>
           <.link
             navigate={elem(action_row(key), 1)}

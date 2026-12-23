@@ -8,7 +8,8 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
   import Zahlungs.TopupRequestsFixtures
   import ZahlungsWeb.LiveDriver
 
-  alias Zahlungs.{Accounts, ServiceWallets, TopupRequests}
+  alias Zahlungs.{Accounts, Repo, ServiceWallets, TopupRequests}
+  alias Zahlungs.Organizations.Organization
   alias ZahlungsWeb.ServiceWalletLive
 
   defp admin do
@@ -343,6 +344,127 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
 
       for to <- [2, "2", 99],
           do: assert(socket |> event("requests_page", %{"to" => to}) |> html() =~ "catatan-1.")
+    end
+  end
+
+  describe "a low balance" do
+    setup do
+      org = default_org()
+      central!(org)
+      %{operator: superadmin_fixture(), admin: admin(), org: org}
+    end
+
+    defp central!(org) do
+      import Ecto.Query
+      Repo.update_all(where(Organization, id: ^org.id), set: [service_source: "central"])
+    end
+
+    defp page(ctx), do: mount_live(ServiceWalletLive, ctx.admin)
+
+    test "is told, with what to do, and follows the balance", ctx do
+      top_up!(ctx.operator, ctx.org, "80000", "x")
+      socket = page(ctx)
+      assert html(socket) =~ "Saldo layanan menipis: Rp 80.000"
+      assert html(socket) =~ "Ingatkan bila di bawah Rp 100.000"
+      refute html(socket) =~ "sedang diperiksa"
+
+      top_up!(ctx.operator, ctx.org, "20000", "x")
+      socket = info(socket, {:service_wallet_changed, ctx.org.id})
+      refute html(socket) =~ "menipis"
+      assert html(socket) =~ "Ingatkan bila di bawah Rp 100.000"
+
+      attrs = %{"amount" => "-105000", "note" => "uji"}
+      {:ok, _} = ServiceWallets.correct(ctx.operator, ctx.org.id, attrs)
+      socket = info(socket, {:service_wallet_changed, ctx.org.id})
+      assert html(socket) =~ "Saldo layanan habis: -Rp 5.000"
+    end
+
+    test "says when a request is being looked at", ctx do
+      topup_account_fixture(ctx.operator)
+      socket = page(ctx)
+      refute html(socket) =~ "Pengajuan isi saldo sedang diperiksa."
+      topup_request_fixture(ctx.admin)
+      socket = info(socket, {:topup_requests_changed, ctx.org.id})
+      assert html(socket) =~ "Pengajuan isi saldo sedang diperiksa."
+    end
+
+    test "the limit is changed in a popup", ctx do
+      top_up!(ctx.operator, ctx.org, "150000", "x")
+      socket = page(ctx)
+      refute html(socket) =~ "limit-dialog"
+
+      # Nothing is open: nothing is saved.
+      event(socket, "save_limit", %{"limit" => "5.000"})
+      assert Decimal.equal?(ServiceWallets.warning(ctx.org.id).limit, 100_000)
+
+      socket = event(socket, "open_limit")
+      assert html(socket) =~ "limit-dialog"
+
+      for wrong <- ["1.500.000.00", "", "-5", "2.000.000.000", %{"a" => "b"}, nil] do
+        refused = event(socket, "save_limit", %{"limit" => wrong})
+        assert refused.assigns.limiting.error
+        assert html(refused) =~ "limit-dialog"
+        assert Decimal.equal?(ServiceWallets.warning(ctx.org.id).limit, 100_000)
+      end
+
+      typed = event(socket, "save_limit", %{"limit" => "1.500.000.00"})
+      assert html(typed) =~ "1.500.000.00"
+
+      socket = event(typed, "save_limit", %{"limit" => "250.000"})
+      refute html(socket) =~ "limit-dialog"
+      assert html(socket) =~ "Ingatkan bila di bawah Rp 250.000"
+      assert html(socket) =~ "Saldo layanan menipis: Rp 150.000"
+
+      closed = socket |> event("open_limit") |> event("close_limit")
+      refute html(closed) =~ "limit-dialog"
+      socket = socket |> event("open_limit") |> event("save_limit", %{"limit" => "0"})
+      assert html(socket) =~ "Ingatkan bila saldo habis"
+    end
+
+    test "says nothing to an organization on its own account", ctx do
+      import Ecto.Query
+      Repo.update_all(where(Organization, id: ^ctx.org.id), set: [service_source: "own"])
+      page = html(page(ctx))
+      refute page =~ "Saldo layanan habis"
+      refute page =~ "Ingatkan bila"
+    end
+
+    test "leads an admin's home, in one store and in all", ctx do
+      top_up!(ctx.operator, ctx.org, "80000", "x")
+
+      for store <- [default_store().id, "all"] do
+        page =
+          build_conn()
+          |> log_in_user(ctx.admin)
+          |> Plug.Conn.put_session(:store_id, store)
+          |> get("/home")
+          |> html_response(200)
+
+        [card] = Regex.run(~r{<section id="needs-action".*?</section>}s, page)
+        assert card =~ "Saldo layanan menipis: Rp 80.000"
+        assert card =~ ~s(href="/admin/service-balance")
+        refute card =~ "Tidak ada yang perlu diurus."
+      end
+
+      home = build_conn() |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
+      refute home =~ "Saldo layanan"
+      refute home =~ "80.000"
+    end
+
+    test "is not on the home of one with enough, or on its own account", ctx do
+      import Ecto.Query
+
+      home = fn ->
+        build_conn() |> log_in_user(ctx.admin) |> get("/home") |> html_response(200)
+      end
+
+      assert home.() =~ "Saldo layanan habis: Rp 0"
+      top_up!(ctx.operator, ctx.org, "100000", "x")
+      refute home.() =~ "Saldo layanan"
+      Repo.update_all(where(Organization, id: ^ctx.org.id), set: [service_source: "own"])
+      attrs = %{"amount" => "-100000", "note" => "uji"}
+      {:ok, _} = ServiceWallets.correct(ctx.operator, ctx.org.id, attrs)
+      refute home.() =~ "Saldo layanan"
     end
   end
 end

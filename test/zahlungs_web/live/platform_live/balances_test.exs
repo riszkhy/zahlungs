@@ -367,4 +367,50 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
     for to <- [0, "abc", nil],
         do: assert(socket |> event("page", %{"to" => to}) |> html() =~ "catatan-26.")
   end
+
+  describe "low balances" do
+    defp central_org(name) do
+      import Ecto.Query
+      org = organization_fixture(name: name)
+      query = where(Zahlungs.Organizations.Organization, id: ^org.id)
+      Repo.update_all(query, set: [service_source: "central"])
+      org
+    end
+
+    test "are tagged, counted, and can be shown alone, also while searching" do
+      operator = superadmin_fixture()
+      {:ok, before} = ServiceWallets.count_low(operator)
+      word = word()
+      {low, empty} = {central_org("A #{word}"), central_org("B #{word}")}
+      enough = central_org("C #{word}")
+      {:ok, _} = ServiceWallets.top_up(operator, low.id, %{"amount" => "5000"})
+      {:ok, _} = ServiceWallets.top_up(operator, enough.id, %{"amount" => "100000"})
+
+      ids = fn socket -> Enum.map(socket.assigns.rows, & &1.organization.id) end
+      socket = Balances |> mount_live(operator, action: :index) |> event("search", %{"q" => word})
+      assert ids.(socket) == [low.id, empty.id, enough.id]
+      assert text(socket) =~ "Menipis"
+      assert text(socket) =~ "Habis"
+      assert text(socket) =~ "Perlu diisi (#{before + 2})"
+
+      socket = event(socket, "toggle_low")
+      assert ids.(socket) == [empty.id, low.id]
+      assert socket |> event("search", %{"q" => "A #{word}"}) |> ids.() == [low.id]
+      none = event(socket, "search", %{"q" => "C #{word}"})
+      assert text(none) =~ "Tidak ada usaha yang perlu diisi."
+      assert none |> event("toggle_low") |> ids.() == [enough.id]
+    end
+
+    test "an organization's page shows its tag and limit, not a way to change it" do
+      org = central_org("Toko Contoh")
+      page = text(show(org))
+      assert page =~ "Habis"
+      assert page =~ "Diingatkan di bawah Rp 100.000"
+      refute page =~ "Ingatkan bila"
+
+      own = text(show(organization_fixture()))
+      refute own =~ "Habis"
+      refute own =~ "Diingatkan"
+    end
+  end
 end
