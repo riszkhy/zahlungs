@@ -268,7 +268,7 @@ defmodule Zahlungs.TopupRequests do
         %Request{} -> Repo.rollback(:not_pending)
       end
     end
-    |> Repo.transaction()
+    |> Repo.retry_transaction()
     |> announce()
   end
 

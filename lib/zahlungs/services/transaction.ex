@@ -35,12 +35,13 @@ defmodule Zahlungs.Services.Transaction do
     # store's deposit account) or "central" (the platform operator's, no deposit
     # account). For a central service `cost` is harga usaha and stays so; what
     # the provider charges the operator is `provider_cost`, and the provider's own
-    # words are `provider_note`: neither is for the organization to see.
+    # words are `provider_note`: neither is for the organization to see, so
+    # they aren't even read unless a query selects them.
     # `wallet_charged` says whether its cost is off the prepaid balance now
     # (`ServiceWallets.follow/2` alone writes it).
     field :source, :string, default: "own"
-    field :provider_cost, :decimal
-    field :provider_note, :string
+    field :provider_cost, :decimal, load_in_query: false, redact: true
+    field :provider_note, :string, load_in_query: false, redact: true
     field :wallet_charged, :boolean, default: false
     # Fase 1: the account's mode when recorded, and what the provider says.
     field :channel, :string, default: "manual"

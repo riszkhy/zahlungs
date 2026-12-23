@@ -28,6 +28,11 @@ defmodule Zahlungs.Services.Inquiry do
     field :kind, :string, default: "bill"
     field :expires_at, :naive_datetime
     field :used_at, :naive_datetime
+    # "own" or "central", as on a transaction.
+    field :source, :string, default: "own"
+    # A central bill as the cashier gets it: its price and cost
+    # (`Services.inquiry_price/1`), in place of the provider's total.
+    field :quoted, :map, virtual: true
 
     belongs_to :store, Zahlungs.Stores.Store
     belongs_to :user, Zahlungs.Accounts.User

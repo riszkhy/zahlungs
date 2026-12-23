@@ -85,6 +85,10 @@ defmodule Zahlungs.Services.CentralCatalog do
     |> Map.put(:cost, CentralServices.business_price(central) || Decimal.new(0))
   end
 
+  @doc "What the operator pays the provider for the product; for the transaction, never to show."
+  def provider_cost(%Product{central_product_id: id}),
+    do: Repo.one!(from c in Central, where: c.id == ^id, select: c.cost)
+
   @doc """
   What a bill costs the customer and the organization, from the provider's
   total and the months: harga usaha, and on it the organization's fee per

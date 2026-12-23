@@ -1,13 +1,15 @@
 defmodule Zahlungs.CentralServices do
   @moduledoc """
-  Central services, stage 2 (spec
-  `docs/superpowers/specs/2026-12-23-layanan-pusat-design.md`): the platform
-  operator's one account at the provider, and one list of products with the
-  price an organization will pay ("harga usaha"). **No service sale uses it yet**:
-  organizations sell through their own deposit accounts.
+  Central services, stages 2 and 3 (specs
+  `docs/superpowers/specs/2026-12-23-layanan-pusat-design.md` and
+  `2026-12-23-jual-layanan-pusat-design.md`): the platform operator's one
+  account at the provider, one list of products with the price an organization
+  pays ("harga usaha"), and which organizations sell them (`source/1`).
 
-  Every function takes the acting user and refuses anyone but the platform
-  operator, by the role in the database (`{:error, :not_platform_admin}`).
+  Every function that takes an acting user refuses anyone but the platform
+  operator, by the role in the database (`{:error, :not_platform_admin}`). The
+  others are for `Zahlungs.Services`: they check nobody, and what they return
+  (cost, credentials) must not reach an organization.
   """
 
   import Ecto.Query, warn: false
@@ -51,6 +53,20 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
+  @doc """
+  `connection/1` of the operator's account, for sending a service and hearing
+  about it: background work, without an acting user.
+  """
+  def provider_connection do
+    case Repo.get(Account, 1) do
+      nil -> {:error, :credentials}
+      account -> connection(account)
+    end
+  end
+
+  @doc "The key of the operator's provider, or nil without an account; also for background work."
+  def provider_key, do: Repo.one(from a in Account, where: a.id == 1, select: a.provider)
+
   @doc "The stored credentials that aren't secret (SBI: the member ID)."
   def public_values(%Account{} = account) do
     public = for {key, _label, :text} <- Deposits.credential_fields(account.provider), do: key
@@ -92,6 +108,19 @@ defmodule Zahlungs.CentralServices do
   def source(organization_id),
     do:
       Repo.one(from o in Organization, where: o.id == ^organization_id, select: o.service_source)
+
+  @doc """
+  `source/1` inside a transaction that records by it: `set_source/3` waits for
+  that transaction to end.
+  """
+  def lock_source(organization_id) do
+    Repo.one(
+      from o in Organization,
+        where: o.id == ^organization_id,
+        select: o.service_source,
+        lock: "LOCK IN SHARE MODE"
+    )
+  end
 
   @doc """
   Switches an organization to `"central"` or back to `"own"`, noting who and

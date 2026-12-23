@@ -136,7 +136,7 @@ defmodule Zahlungs.ServiceWallets do
   defp write(operator, organization_id, kind, attrs) do
     with {:ok, organization} <- get_organization(operator, organization_id),
          {:ok, entry} <-
-           Repo.transaction(fn ->
+           Repo.retry_transaction(fn ->
              record_checked(organization.id, entry(operator, organization, kind, attrs))
            end) do
       announce_change(organization.id)
