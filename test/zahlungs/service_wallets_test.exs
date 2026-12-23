@@ -8,6 +8,7 @@ defmodule Zahlungs.ServiceWalletsTest do
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, ServiceWallets}
+  alias Zahlungs.Organizations.Organization
 
   defp word, do: "Uji#{System.unique_integer([:positive])}x"
 
@@ -318,5 +319,132 @@ defmodule Zahlungs.ServiceWalletsTest do
     top_up!(operator, org, "1000")
     id = org.id
     assert_received {:service_wallet_changed, ^id}
+  end
+
+  describe "a low balance" do
+    defp central(org) do
+      Repo.update_all(where(Organization, id: ^org.id), set: [service_source: "central"])
+      org
+    end
+
+    defp admin_fixture_of(org) do
+      in_org(org, fn ->
+        {:ok, admin} = Accounts.set_user_role(user_fixture(), "admin")
+        admin
+      end)
+    end
+
+    defp limit(org), do: Decimal.to_integer(Decimal.round(ServiceWallets.warning(org.id).limit))
+
+    test "the level, at and around the limit" do
+      org = %Organization{
+        service_source: "central",
+        status: "active",
+        low_balance_limit: Decimal.new(100_000)
+      }
+
+      level = fn org, n -> ServiceWallets.level(org, Decimal.new(n)) end
+
+      assert level.(org, 100_000) == nil
+      assert level.(org, 99_999) == :low
+      assert level.(org, 1) == :low
+      assert level.(org, 0) == :empty
+      assert level.(org, -5_000) == :empty
+
+      zero = %{org | low_balance_limit: Decimal.new(0)}
+      assert level.(zero, 1) == nil
+      assert level.(zero, 0) == :empty
+
+      assert level.(%{org | service_source: "own"}, 0) == nil
+      assert level.(%{org | status: "suspended"}, 0) == nil
+    end
+
+    test "an organization starts at 100.000 and is warned below it" do
+      org = organization_fixture()
+      assert %{central?: false, level: nil} = ServiceWallets.warning(org.id)
+      assert limit(org) == 100_000
+
+      central(org)
+      assert %{central?: true, level: :empty} = ServiceWallets.warning(org.id)
+      top_up!(superadmin_fixture(), org, "80000")
+      assert %{level: :low, balance: balance} = ServiceWallets.warning(org.id)
+      assert equal?(balance, 80_000)
+    end
+
+    test "an admin sets their own organization's limit, no other's" do
+      org = central(organization_fixture())
+      other = organization_fixture()
+      top_up!(superadmin_fixture(), org, "150000")
+      ServiceWallets.subscribe(org.id)
+      id = org.id
+
+      assert {:ok, %Organization{id: ^id}} =
+               ServiceWallets.set_low_limit(admin_fixture_of(org), "250000")
+
+      assert_received {:service_wallet_changed, ^id}
+      assert limit(org) == 250_000
+      assert limit(other) == 100_000
+      assert %{level: :low} = ServiceWallets.warning(id)
+      assert equal?(ServiceWallets.balance(id), 150_000)
+    end
+
+    test "refuses anyone but an admin, by the role in the database" do
+      org = default_org()
+      demoted = admin_fixture_of(org)
+      Repo.update_all(where(Accounts.User, id: ^demoted.id), set: [role: "cashier"])
+
+      for user <- [user_fixture(), demoted, superadmin_fixture()],
+          do: assert(ServiceWallets.set_low_limit(user, "5000") == {:error, :not_admin})
+
+      assert limit(org) == 100_000
+    end
+
+    test "refuses amounts that are no limit" do
+      org = default_org()
+      admin = admin_fixture_of(org)
+
+      for amount <- ["-1", "10.5", "1000000001", "", nil, "abc"] do
+        assert {:error, %Ecto.Changeset{errors: [low_balance_limit: _]}} =
+                 ServiceWallets.set_low_limit(admin, amount)
+      end
+
+      assert limit(org) == 100_000
+
+      for amount <- ["0", "1000000000"],
+          do: assert({:ok, _} = ServiceWallets.set_low_limit(admin, amount))
+
+      assert limit(org) == 1_000_000_000
+    end
+
+    test "the operator's list tags, filters and counts" do
+      operator = superadmin_fixture()
+      {:ok, before} = ServiceWallets.count_low(operator)
+      word = word()
+      low = central(organization_fixture(name: "A #{word}"))
+      empty = central(organization_fixture(name: "B #{word}"))
+      enough = central(organization_fixture(name: "C #{word}"))
+      own = organization_fixture(name: "D #{word}")
+      suspended = central(organization_fixture(name: "E #{word}"))
+      top_up!(operator, low, "99999")
+      top_up!(operator, enough, "100000")
+      top_up!(operator, suspended, "1")
+      Repo.update_all(where(Organization, id: ^suspended.id), set: [status: "suspended"])
+
+      levels = fn opts ->
+        {:ok, rows} = ServiceWallets.list_wallets(operator, opts)
+        Enum.map(rows, &{&1.organization.id, &1.level})
+      end
+
+      assert levels.(search: word) ==
+               [{low.id, :low}, {empty.id, :empty}, {enough.id, nil}] ++
+                 [{own.id, nil}, {suspended.id, nil}]
+
+      assert levels.(search: word, low_only: true) == [{empty.id, :empty}, {low.id, :low}]
+      assert levels.(search: "A #{word}", low_only: true) == [{low.id, :low}]
+      assert ServiceWallets.count_low(operator) == {:ok, before + 2}
+
+      for user <- [user_fixture(), admin_fixture_of(default_org())],
+          do: assert(ServiceWallets.count_low(user) == {:error, :not_platform_admin})
+    end
   end
 end

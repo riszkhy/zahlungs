@@ -39,6 +39,9 @@ defmodule Zahlungs.Organizations.Organization do
     field :service_source, :string, default: "own"
     field :service_source_at, :naive_datetime
     belongs_to :service_source_by, Zahlungs.Accounts.User
+    # Below this its admin is warned that the prepaid balance runs low; it
+    # refuses no sale. 0 = only once the balance is gone.
+    field :low_balance_limit, :decimal, default: Decimal.new(100_000)
 
     belongs_to :reviewed_by, Zahlungs.Accounts.User
 
@@ -55,6 +58,25 @@ defmodule Zahlungs.Organizations.Organization do
       greater_than_or_equal_to: 0,
       less_than_or_equal_to: 100
     )
+  end
+
+  @doc "Changeset for the balance below which the admin is warned: whole rupiah."
+  def low_balance_limit_changeset(organization, attrs) do
+    organization
+    # A blank would otherwise become the default instead of being refused.
+    |> cast(attrs, [:low_balance_limit],
+      empty_values: [],
+      message: fn _field, _meta -> "isi jumlahnya, atau 0" end
+    )
+    |> validate_required([:low_balance_limit], message: "isi jumlahnya, atau 0")
+    |> validate_number(:low_balance_limit,
+      greater_than_or_equal_to: 0,
+      less_than_or_equal_to: 1_000_000_000,
+      message: "harus 0 sampai 1.000.000.000"
+    )
+    |> validate_change(:low_balance_limit, fn field, limit ->
+      if Decimal.integer?(limit), do: [], else: [{field, "harus rupiah bulat, tanpa sen"}]
+    end)
   end
 
   @business_types ["retail", "coffee"]
