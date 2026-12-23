@@ -28,6 +28,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
      socket
      |> assign(page_title: "Layanan pusat", account?: account != nil)
      |> assign(category: "", search: "", page: 1, per_page: @per_page)
+     |> assign(:price_update, nil)
      |> load()}
   end
 
@@ -115,6 +116,42 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
         values = Map.merge(socket.assigns.values, catalog_values(item))
         {:noreply, socket |> clear_catalog() |> typed(values, false)}
     end
+  end
+
+  def handle_event("price_update", _params, socket) do
+    socket = assign(socket, :price_update, nil)
+
+    {:noreply,
+     case CentralServices.price_update(socket.assigns.current_user) do
+       {:ok, %{rows: [], unanswered: 0}} ->
+         put_flash(socket, :info, "Tidak ada perubahan harga.")
+
+       {:ok, update} ->
+         assign(socket, :price_update, update)
+
+       {:error, :no_account} ->
+         put_flash(socket, :error, "Isi akun SBI dulu.")
+
+       {:error, _reason} ->
+         put_flash(socket, :error, "Harga SBI tidak bisa diambil. Coba lagi.")
+     end}
+  end
+
+  def handle_event("cancel_price_update", _params, socket),
+    do: {:noreply, assign(socket, :price_update, nil)}
+
+  def handle_event("apply_price_update", _params, %{assigns: %{price_update: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("apply_price_update", _params, socket) do
+    %{current_user: operator, price_update: %{rows: rows}} = socket.assigns
+    {:ok, count} = CentralServices.apply_price_update(operator, rows)
+
+    {:noreply,
+     socket
+     |> assign(:price_update, nil)
+     |> put_flash(:info, "#{count} produk diperbarui.")
+     |> load()}
   end
 
   def handle_event("delete", %{"id" => id}, socket) do
@@ -290,7 +327,53 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
         <.md_button type="button" phx-click={JS.patch(~p"/platform/services/new")}>
           Produk baru
         </.md_button>
+        <.md_button
+          variant="tonal"
+          type="button"
+          phx-click="price_update"
+          phx-disable-with="Mengambil harga..."
+        >
+          Perbarui harga
+        </.md_button>
       </div>
+
+      <section
+        :if={@price_update}
+        id="price-update"
+        class="mt-4 rounded-md3-lg bg-surface-container-high p-4"
+      >
+        <h2 class="text-title-md">Perubahan dari SBI ({length(@price_update.rows)} produk)</h2>
+        <p :if={@price_update.unanswered > 0} class="mt-1 text-body-md text-on-surface-variant">
+          SBI tidak menjawab untuk {@price_update.unanswered} produk. Produk itu tidak berubah.
+        </p>
+        <ul class="mt-2 divide-y divide-outline-variant">
+          <li :for={row <- @price_update.rows} class="py-2">
+            <p class="break-words text-title-sm">{row.product.name}</p>
+            <p class="text-body-md tabular-nums">
+              <span :if={not Decimal.equal?(row.new_cost, row.product.cost)}>
+                <span class="whitespace-nowrap">Modal {format_price(row.product.cost)} → {format_price(row.new_cost)}</span>
+                · <span class="whitespace-nowrap">Harga usaha {format_price(row.old_price)} → {format_price(row.new_price)}</span>
+              </span>
+              <span :if={row.status != (row.product.provider_status || "normal")}>
+                {vendor_status(row.status) || "Tersedia lagi di SBI"}
+              </span>
+            </p>
+          </li>
+        </ul>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <.md_button
+            :if={@price_update.rows != []}
+            type="button"
+            phx-click="apply_price_update"
+            phx-disable-with="Menyimpan..."
+          >
+            Simpan perubahan
+          </.md_button>
+          <.md_button variant="text" type="button" phx-click="cancel_price_update">
+            {if @price_update.rows == [], do: "Tutup", else: "Batal"}
+          </.md_button>
+        </div>
+      </section>
 
       <form
         id="central-filter"

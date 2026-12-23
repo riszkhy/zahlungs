@@ -180,6 +180,98 @@ defmodule Zahlungs.CentralServices do
            Services.search_provider_catalog(if(account, do: account.provider, else: "sbi"), query)
   end
 
+  ## Prices from the provider
+
+  @doc """
+  What the provider's prices would change, saving nothing:
+  `{:ok, %{rows: rows, unanswered: n}}`, a row only for a product whose cost or
+  status differs (`%{product, new_cost, old_price, new_price, vendor_price, status}`;
+  a bill's cost and prices stay), `unanswered` the products the provider said
+  nothing about. `{:error, :no_account | :unavailable}`, the latter also when
+  it answered about none.
+  """
+  def price_update(%User{} = operator) do
+    with {:ok, products} <- list_products(operator),
+         {:ok, %Account{} = account} <- get_account(operator),
+         {:ok, prices} <- ask_prices(account, Enum.map(products, & &1.provider_code)) do
+      {answered, unanswered} =
+        Enum.split_with(products, &Map.has_key?(prices, &1.provider_code))
+
+      rows = for product <- answered, do: price_row(product, prices[product.provider_code])
+      {:ok, %{rows: Enum.filter(rows, &changed?/1), unanswered: length(unanswered)}}
+    else
+      {:ok, nil} -> {:error, :no_account}
+      {:error, :not_platform_admin} = error -> error
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp ask_prices(_account, []), do: {:ok, %{}}
+
+  defp ask_prices(account, codes) do
+    with {:ok, adapter, credentials} <- connection(account),
+         true <- Code.ensure_loaded?(adapter) and function_exported?(adapter, :prices, 2),
+         {:ok, prices} when prices != %{} <- adapter.prices(credentials, codes) do
+      {:ok, prices}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp price_row(product, info) do
+    new_cost =
+      if Product.bill?(product) or not price?(info.price), do: product.cost, else: info.price
+
+    %{
+      product: product,
+      new_cost: new_cost,
+      old_price: business_price(product),
+      new_price: business_price(%{product | cost: new_cost}),
+      vendor_price: info.price,
+      status: info.status
+    }
+  end
+
+  defp price?(price), do: price != nil and Decimal.gt?(price, 0)
+
+  defp changed?(%{product: product} = row) do
+    not Decimal.equal?(row.new_cost, product.cost) or
+      row.status != (product.provider_status || "normal")
+  end
+
+  @doc """
+  Saves the rows of `price_update/1`: only the cost and what the provider said,
+  so a margin changed since stays; a product deleted or given another code
+  since is skipped. `{:ok, count}`.
+  """
+  def apply_price_update(%User{} = operator, rows) do
+    with :ok <- check_operator(operator) do
+      now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+      Repo.transaction(fn -> rows |> Enum.map(&save_price(&1, now)) |> Enum.sum() end)
+    end
+  end
+
+  defp save_price(%{product: product} = row, now) do
+    cost = if Product.bill?(product), do: [], else: [cost: row.new_cost]
+
+    {count, _} =
+      Repo.update_all(
+        from(p in Product,
+          where: p.id == ^product.id and p.provider_code == ^product.provider_code
+        ),
+        set:
+          cost ++
+            [
+              provider_price: row.vendor_price,
+              provider_status: row.status,
+              provider_checked_at: now,
+              updated_at: now
+            ]
+      )
+
+    count
+  end
+
   defp check_operator(user) do
     if Accounts.platform_admin?(user), do: :ok, else: {:error, :not_platform_admin}
   end

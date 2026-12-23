@@ -267,4 +267,81 @@ defmodule Zahlungs.CentralServicesTest do
       assert CentralServices.search_catalog(operator, "three") == {:error, :unavailable}
     end
   end
+
+  describe "prices from SBI" do
+    setup %{operator: operator} do
+      central_account_fixture(operator)
+      :ok
+    end
+
+    test "are shown for what changed, saving nothing", %{operator: operator} do
+      up = central_product_fixture(operator, %{"provider_code" => "UP"})
+      central_product_fixture(operator, %{"provider_code" => "SAME"})
+      central_product_fixture(operator, %{"provider_code" => "SILENT"})
+      bill = central_bill_fixture(operator, %{"provider_code" => "BILL"})
+      free = central_product_fixture(operator, %{"provider_code" => "ZERO"})
+      {:ok, before} = CentralServices.list_products(operator)
+
+      sbi_prices(%{
+        "UP" => 10_300,
+        "SAME" => 10_150,
+        "BILL" => {99_000, "gangguan"},
+        "ZERO" => {0, "kosong"}
+      })
+
+      assert {:ok, %{rows: rows, unanswered: 1}} = CentralServices.price_update(operator)
+      rows = Map.new(rows, &{&1.product.id, &1})
+      assert rows |> Map.keys() |> Enum.sort() == Enum.sort([up.id, bill.id, free.id])
+
+      assert Decimal.equal?(rows[up.id].new_cost, 10_300)
+      assert Decimal.equal?(rows[up.id].old_price, 10_400)
+      assert Decimal.equal?(rows[up.id].new_price, 10_550)
+      assert %{status: "gangguan", new_price: nil} = rows[bill.id]
+      assert Decimal.equal?(rows[bill.id].new_cost, 2500)
+      # A price of 0 is no price.
+      assert %{status: "kosong"} = rows[free.id]
+      assert Decimal.equal?(rows[free.id].new_cost, 10_150)
+
+      assert CentralServices.list_products(operator) == {:ok, before}
+    end
+
+    test "are saved without touching what changed since", %{operator: operator} do
+      kept = central_product_fixture(operator, %{"provider_code" => "A"})
+      gone = central_product_fixture(operator, %{"provider_code" => "B"})
+      other = central_product_fixture(operator, %{"provider_code" => "C"})
+      sbi_prices(%{"A" => {10_300, "gangguan"}, "B" => 10_300, "C" => 10_300})
+      {:ok, %{rows: rows}} = CentralServices.price_update(operator)
+
+      {:ok, _} = CentralServices.update_product(operator, kept, %{"margin_value" => "700"})
+      {:ok, _} = CentralServices.delete_product(operator, gone)
+      {:ok, _} = CentralServices.update_product(operator, other, %{"provider_code" => "D"})
+
+      assert CentralServices.apply_price_update(operator, rows) == {:ok, 1}
+
+      {:ok, kept} = CentralServices.get_product(operator, kept.id)
+      assert Decimal.equal?(kept.cost, 10_300)
+      assert Decimal.equal?(kept.margin_value, 700)
+      assert kept.provider_status == "gangguan"
+      assert kept.provider_checked_at
+      {:ok, other} = CentralServices.get_product(operator, other.id)
+      assert Decimal.equal?(other.cost, 10_150)
+    end
+
+    test "are not there when SBI doesn't answer", %{operator: operator} do
+      assert CentralServices.price_update(operator) == {:ok, %{rows: [], unanswered: 0}}
+      central_product_fixture(operator)
+      sbi_prices(%{})
+      assert CentralServices.price_update(operator) == {:error, :unavailable}
+
+      clear_central_services()
+      assert CentralServices.price_update(operator) == {:error, :no_account}
+    end
+
+    test "are the platform operator's only" do
+      for user <- not_operators() do
+        assert CentralServices.price_update(user) == {:error, :not_platform_admin}
+        assert CentralServices.apply_price_update(user, []) == {:error, :not_platform_admin}
+      end
+    end
+  end
 end

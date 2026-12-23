@@ -191,4 +191,44 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
     socket = event(socket, "search_catalog", %{"q" => "three"})
     assert html(socket) =~ "Daftar harga SBI tidak bisa diambil."
   end
+
+  test "prices from SBI are seen before they are saved", %{operator: operator} do
+    socket = mount_live(Page, operator)
+    socket = event(socket, "price_update")
+    assert flash(socket, :error) == "Isi akun SBI dulu."
+
+    central_account_fixture(operator)
+    central_product_fixture(operator, %{"name" => "Pulsa A", "provider_code" => "A"})
+    central_product_fixture(operator, %{"name" => "Pulsa B", "provider_code" => "B"})
+    central_product_fixture(operator, %{"name" => "Pulsa C", "provider_code" => "C"})
+    socket = mount_live(Page, operator)
+
+    sbi_prices(%{"A" => 10_300, "B" => {10_150, "kosong"}})
+    shown = event(socket, "price_update")
+    page = html(shown)
+    assert page =~ "Perubahan dari SBI (2 produk)"
+    assert page =~ "Modal Rp 10.150 → Rp 10.300"
+    assert page =~ "Harga usaha Rp 10.400 → Rp 10.550"
+    assert page =~ "Kosong di SBI"
+    assert page =~ "SBI tidak menjawab untuk 1 produk"
+
+    refute shown |> event("cancel_price_update") |> html() =~ "Perubahan dari SBI"
+    assert [cost | _] = operator |> products() |> Enum.map(& &1.cost)
+    assert Decimal.equal?(cost, 10_150)
+
+    saved = event(shown, "apply_price_update")
+    assert flash(saved, :info) == "2 produk diperbarui."
+    refute html(saved) =~ "Perubahan dari SBI"
+    assert html(saved) =~ "Modal Rp 10.300"
+    # A second click has nothing left to save.
+    assert saved |> event("apply_price_update") |> flash(:info) == nil
+
+    sbi_prices(%{"A" => 10_300, "B" => {10_150, "kosong"}, "C" => 10_150})
+    assert saved |> event("price_update") |> flash(:info) == "Tidak ada perubahan harga."
+
+    sbi_prices(%{})
+
+    assert saved |> event("price_update") |> flash(:error) ==
+             "Harga SBI tidak bisa diambil. Coba lagi."
+  end
 end
