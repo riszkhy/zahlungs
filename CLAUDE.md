@@ -120,7 +120,7 @@ Spec: `docs/superpowers/specs/2026-10-19-layanan-ppob-fase-1-design.md`. Per dep
 - **Never shown to an organization:** the operator's cost and margin, what SBI charged (`provider_cost`), SBI's own words (`provider_note`, `provider_payload`). Those three are `load_in_query: false`: select them explicitly, only for the operator's pages. `cost` is harga usaha and never changes after recording; `provider_message` and `review_reason` hold general texts; an inquiry leaves the context without `provider_total` / `provider_admin` (its price is in `quoted`).
 - **An organization's admin can't** mark, correct, review or recheck one: `{:error, :central}` ("Hubungi pengelola Zahlungs."). The operator's own pages for that are stage 3b; **don't switch a real organization before it**. The customer's money after a failure is still handed back by the cashier (`confirm_refund/2`).
 - **Locks:** the wallet's row is always the last one locked. The database has `innodb_snapshot_isolation` on, so locking a row changed meanwhile raises error 1020: work that ends at the wallet runs in `Repo.retry_transaction/1`.
-- Tests that touch the operator's account, products or the wallet are `async: false`; `services_central_concurrency_test.exs` really commits (and cleans up), and refuses to run on a database that has a central account.
+- Tests that touch the operator's account, products or the wallet are `async: false`; `services_central_concurrency_test.exs` really commits (and cleans up): never run it beside another `mix test` on the same database. It refuses to run on a database that has a central account.
 
 ### PPOB through Smart Biller Indonesia (SBI)
 
