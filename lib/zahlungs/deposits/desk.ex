@@ -47,6 +47,12 @@ defmodule Zahlungs.Deposits.Desk do
     end
   end
 
+  @doc "How many accounts the organization has."
+  def count_accounts(%User{} = operator, organization_id) do
+    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
+         do: {:ok, Repo.aggregate(Account, :count, org_id: organization.id)}
+  end
+
   @doc "One of the organization's accounts."
   def get_account(%User{} = operator, organization_id, id) do
     with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
