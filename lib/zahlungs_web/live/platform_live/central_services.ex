@@ -1,8 +1,7 @@
 defmodule ZahlungsWeb.PlatformLive.CentralServices do
   @moduledoc """
   The platform operator's "Layanan pusat" (`Zahlungs.CentralServices`): the
-  products every organization will sell, with their cost and harga usaha. No
-  sale uses them yet, and the page says so.
+  products organizations on central services sell, with their cost and harga usaha.
 
   The form is a popup of this page. It keeps what was typed (`@values`) apart
   from what the context reads, so an amount that can't be read stays on screen.
@@ -12,7 +11,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
   alias Ecto.Changeset
   alias Zahlungs.{CentralServices, Services}
   alias Zahlungs.CentralServices.Product
-  alias Zahlungs.Services.Brand
+  alias Zahlungs.Services.{Brand, CentralDesk}
   alias ZahlungsWeb.AmountInput
 
   @per_page 25
@@ -23,10 +22,11 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
   @impl true
   def mount(_params, _session, socket) do
     {:ok, account} = CentralServices.get_account(socket.assigns.current_user)
+    {:ok, waiting} = CentralDesk.count_attention(socket.assigns.current_user)
 
     {:ok,
      socket
-     |> assign(page_title: "Layanan pusat", account?: account != nil)
+     |> assign(page_title: "Layanan pusat", account?: account != nil, waiting: waiting)
      |> assign(category: "", search: "", page: 1, per_page: @per_page)
      |> assign(price_update: nil, asking_prices?: false)
      |> load()}
@@ -349,9 +349,17 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
             Dijual oleh usaha yang memakai layanan pusat, dan memotong Saldo usahanya. Usaha lain menjual lewat akun depositnya sendiri.
           </p>
         </div>
-        <.md_button variant="outlined" navigate={~p"/platform/services/account"}>
-          Akun SBI
-        </.md_button>
+        <div class="flex flex-wrap gap-2">
+          <.md_button
+            variant={if @waiting > 0, do: "filled", else: "outlined"}
+            navigate={~p"/platform/services/transactions"}
+          >
+            Transaksi{if @waiting > 0, do: " (#{@waiting})"}
+          </.md_button>
+          <.md_button variant="outlined" navigate={~p"/platform/services/account"}>
+            Akun SBI
+          </.md_button>
+        </div>
       </div>
       <p :if={not @account?} class="mt-2 text-body-md text-on-surface-variant">
         Akun SBI belum diisi.
