@@ -232,8 +232,9 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 - Akun SBI pengelola diisi di `/platform/services/account`; syarat servernya
   sama dengan di bawah (IP tetap, callback terdaftar).
 - Usaha dipindahkan satu per satu di `/platform/balances/:id`. Jangan pindahkan
-  usaha sungguhan sebelum halaman koreksi dan tinjauan untuk pengelola selesai
-  (tahap 3b), dan sebelum SBI memastikan penjualan ulang lewat satu akun boleh.
+  usaha sungguhan sebelum SBI memastikan penjualan ulang lewat satu akun boleh.
+- Setelah usaha pertama pindah, buka `/platform/services/transactions` tiap hari
+  dan cocokkan kemarin di `/platform/services/reconcile`.
 
 ### SBI: syarat server
 

@@ -17,7 +17,7 @@ defmodule Zahlungs.Services.CentralDesk do
 
   alias Zahlungs.{Accounts, LocalTime, Repo, Services, ServiceWallets}
   alias Zahlungs.Accounts.User
-  alias Zahlungs.Services.{Settling, Transaction}
+  alias Zahlungs.Services.{Reconciliation, Settling, Transaction}
 
   @max_id 9_223_372_036_854_775_807
 
@@ -284,6 +284,36 @@ defmodule Zahlungs.Services.CentralDesk do
       staying_out(fn -> Services.ask_again(service) end)
       get(operator, service.id)
     end
+  end
+
+  @doc """
+  Matches the central services of `date` (a day of the default zone) with
+  SBI's history of it: `{:ok, %{rows: rows, summary: summary, date: date}}` as
+  `Services.reconcile/4`, with the services' stores and organizations, or
+  `{:error, :not_platform_admin | :no_account | :future_date | :credentials |
+  :unsupported | :unavailable}`. Nothing is stored and no service changes.
+  """
+  def reconcile(%User{} = operator, %Date{} = date, today \\ LocalTime.today()) do
+    with :ok <- check_operator(operator),
+         do: Reconciliation.run_central(where(central(), [t], t.channel == "api"), date, today)
+  end
+
+  @doc """
+  `recheck/2` for a row of `reconcile/3`: `{:ok, row}` worked out again, with
+  SBI's final answer in place of its history row, or `recheck/2`'s errors.
+  """
+  def recheck_row(%User{} = operator, %{ours: %Transaction{id: id}, theirs: theirs}) do
+    with {:ok, service} <- sent(operator, id) do
+      theirs = staying_out(fn -> Services.ask_again(service, theirs) end)
+      {:ok, service} = get(operator, id)
+      {:ok, Reconciliation.classify(service, theirs)}
+    end
+  end
+
+  @doc "A row of `reconcile/3` with its service as it is now."
+  def reload_row(%User{} = operator, %{ours: %Transaction{id: id}, theirs: theirs}) do
+    with {:ok, service} <- get(operator, id),
+         do: {:ok, Reconciliation.classify(service, theirs)}
   end
 
   defp sent(operator, id) do

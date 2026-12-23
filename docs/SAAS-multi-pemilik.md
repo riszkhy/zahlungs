@@ -104,9 +104,12 @@ gagal. Layanan yang masih diproses selesai lewat akun yang mengirimnya.
 Yang tidak pernah terlihat oleh usaha: modal dan biaya sebenarnya dari SBI,
 untung pengelola, dan pesan asli SBI (bisa memuat saldo akun pusat).
 
-Koreksi, tinjauan, penandaan manual, dan rekonsiliasi layanan pusat belum ada di
-halaman pengelola (tahap 3b). **Jangan pindahkan usaha sungguhan sebelum itu
-selesai**, dan pastikan SBI mengizinkan penjualan ulang lewat satu akun.
+Koreksi, tinjauan, penandaan manual, dan rekonsiliasi layanan pusat dilakukan
+super admin di `/platform/services/transactions` dan
+`/platform/services/reconcile` (`Zahlungs.Services.CentralDesk`), dan Saldo usaha
+mengikuti setiap perubahan status. Usaha membaca alasannya dengan sebutan
+"pengelola Zahlungs". **Jangan pindahkan usaha sungguhan sebelum SBI memastikan**
+penjualan ulang lewat satu akun boleh.
 
 ## Menjalankan
 

@@ -427,4 +427,143 @@ defmodule Zahlungs.ServicesCentralDeskTest do
     assert CentralDesk.organizations(ctx.admin) == refused
     assert CentralDesk.recheck(ctx.admin, 1) == refused
   end
+
+  describe "reconciling a day" do
+    setup ctx do
+      top_up(ctx, 200_000)
+      %{today: Zahlungs.LocalTime.today()}
+    end
+
+    # SBI's history of the day, one page. `status` 1 done, 11 failed, else pending.
+    defp history(rows) do
+      StubClient.respond("history", fn %{"page" => 1} ->
+        {:ok, 200, %{"data" => %{"data" => rows, "meta" => %{"last_page" => 1}}}}
+      end)
+    end
+
+    defp there(ref, status, cost \\ 10_150) do
+      %{
+        "ref_1" => ref,
+        "status" => status,
+        "total_payment" => cost,
+        "msg" => "SN:1.",
+        "product_code" => "T10",
+        "customer_id" => "081234567890",
+        "created_at" => "#{Zahlungs.LocalTime.today()} 10:00:00"
+      }
+    end
+
+    defp charged(service, cost) do
+      Repo.update_all(where(Transaction, id: ^service.id), set: [provider_cost: cost])
+      service
+    end
+
+    defp kinds(rows), do: Map.new(rows, &{&1.ref, &1.kind})
+
+    test "each service of every organization is in one kind", ctx do
+      follow = sold(ctx)
+      conflict = sold(ctx, :success)
+      pending = sold(ctx, :failed)
+      ours_only = sold(ctx, :success)
+      cost_diff = ctx |> sold(:success) |> charged(10_150)
+      matched = ctx |> sold(:success) |> charged(10_150)
+      another = of_another(matched, "Kedai Contoh")
+
+      history([
+        there(follow.ref_id, 1),
+        there(conflict.ref_id, 11),
+        there(pending.ref_id, 2),
+        there(cost_diff.ref_id, 1, 10_200),
+        there(matched.ref_id, 1),
+        there("ZTIDAKDIKENAL", 1, 5_000)
+      ])
+
+      assert {:ok, report} = CentralDesk.reconcile(ctx.operator, ctx.today)
+
+      assert kinds(report.rows) == %{
+               follow.ref_id => :follow,
+               conflict.ref_id => :conflict,
+               pending.ref_id => :pending_there,
+               ours_only.ref_id => :ours_only,
+               cost_diff.ref_id => :cost_diff,
+               matched.ref_id => :matched,
+               "ZTIDAKDIKENAL" => :theirs_only
+             }
+
+      # Against the operator's cost, not harga usaha (10.400).
+      assert same(report.summary.cost_difference, 50)
+      assert same(report.summary.theirs_only_total, 5_000)
+      row = Enum.find(report.rows, &(&1.ref == matched.ref_id))
+      assert row.ours.store.organization.name == another.name
+      assert same(row.our_cost, 10_150)
+    end
+
+    test "a cost that differs is put right by asking SBI, not the balance", ctx do
+      service = sold(ctx, :success)
+      history([there(service.ref_id, 1, 10_200)])
+      {:ok, %{rows: [row]}} = CentralDesk.reconcile(ctx.operator, ctx.today)
+      assert row.kind == :cost_diff
+
+      answer = %{"status" => 1, "total_payment" => "10200", "msg" => "SN:1."}
+      ok = {:ok, 200, %{"status" => "success", "code" => 200, "data" => answer}}
+      StubClient.expect("status", ok)
+      assert {:ok, %{kind: :matched}} = CentralDesk.recheck_row(ctx.operator, row)
+      service = assert_state(ctx, service, "success", 189_600)
+      assert same(service.provider_cost, 10_200)
+      assert same(service.cost, 10_400)
+    end
+
+    test "a cost never recorded is a difference of unknown size", ctx do
+      service = ctx |> sold(:success) |> charged(nil)
+      history([there(service.ref_id, 1)])
+      {:ok, %{rows: [row], summary: summary}} = CentralDesk.reconcile(ctx.operator, ctx.today)
+      assert {row.kind, row.our_cost} == {:cost_diff, nil}
+      assert same(summary.cost_difference, 0)
+    end
+
+    test "a ref of an organization's own account is named, and isn't money astray", ctx do
+      own = sold(ctx, :success)
+      Repo.update_all(where(Transaction, id: ^own.id), set: [source: "own"])
+      history([there(own.ref_id, 1)])
+
+      {:ok, %{rows: [row], summary: summary}} = CentralDesk.reconcile(ctx.operator, ctx.today)
+      assert {row.kind, row.ours, row.ref} == {:own_account, nil, own.ref_id}
+      assert summary.counts.own_account == 1
+      assert same(summary.theirs_only_total, 0)
+    end
+
+    test "is refused before SBI is asked, and never half read", ctx do
+      tomorrow = Date.add(ctx.today, 1)
+      assert CentralDesk.reconcile(ctx.operator, tomorrow) == {:error, :future_date}
+      assert CentralDesk.reconcile(ctx.admin, ctx.today) == {:error, :not_platform_admin}
+
+      Repo.delete_all("central_service_accounts")
+      assert CentralDesk.reconcile(ctx.operator, ctx.today) == {:error, :no_account}
+      assert StubClient.requests() == []
+      central_account_fixture(ctx.operator)
+
+      StubClient.respond("history", fn
+        %{"page" => 1} -> {:ok, 200, %{"data" => %{"data" => [], "meta" => %{"last_page" => 2}}}}
+        _second -> {:error, :timeout}
+      end)
+
+      assert CentralDesk.reconcile(ctx.operator, ctx.today) == {:error, :unavailable}
+    end
+
+    test "a row asked again is settled, with the balance, and nothing is sent", ctx do
+      service = sold(ctx)
+      history([there(service.ref_id, 11)])
+      {:ok, %{rows: [row]}} = CentralDesk.reconcile(ctx.operator, ctx.today)
+      assert row.kind == :follow
+
+      answer = %{"status" => 11, "msg" => "GAGAL, RC:96. habis"}
+      ok = {:ok, 200, %{"status" => "success", "code" => 200, "data" => answer}}
+      StubClient.expect("status", ok)
+      assert {:ok, %{kind: :matched}} = CentralDesk.recheck_row(ctx.operator, row)
+      assert_state(ctx, service, "failed", 200_000)
+      sent = for {"topup", _, _} = request <- StubClient.requests(), do: request
+      assert length(sent) == 1
+      assert CentralDesk.recheck_row(ctx.admin, row) == {:error, :not_platform_admin}
+    end
+  end
 end

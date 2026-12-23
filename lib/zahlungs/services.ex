@@ -878,6 +878,18 @@ defmodule Zahlungs.Services do
     )
   end
 
+  # No contradiction, but a central service marked by hand still has the cost
+  # expected when it was recorded: what SBI says it charged takes its place.
+  # The organization's balance isn't touched: it paid harga usaha.
+  defp hold_contradiction(
+         %Transaction{status: "success", source: "central", id: id},
+         %{status: :success, actual_cost: %Decimal{} = cost}
+       ) do
+    Repo.update_all(from(t in Transaction, where: t.id == ^id), set: [provider_cost: cost])
+
+    :already_final
+  end
+
   defp hold_contradiction(_transaction, _result), do: :already_final
 
   # What the operator was charged for a central service that failed here,

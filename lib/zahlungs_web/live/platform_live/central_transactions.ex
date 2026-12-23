@@ -174,6 +174,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralTransactions do
         >
           Semua
         </.md_chip>
+        <.md_button variant="text" navigate={~p"/platform/services/reconcile"}>
+          Rekonsiliasi SBI
+        </.md_button>
       </div>
 
       <form

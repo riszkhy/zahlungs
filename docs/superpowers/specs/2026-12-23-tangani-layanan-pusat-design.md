@@ -120,7 +120,8 @@ dikembalikan" dan dikembalikan seperti biasa.
   Zahlungs, Hanya di Zahlungs, Belum final di SBI, Selisih modal, Cocok.
 - "Modal" yang dibandingkan adalah modal SBI yang dicatat pada transaksi, bukan
   harga usaha. Bila belum tercatat, barisnya masuk Selisih modal dengan modal
-  Zahlungs "-".
+  Zahlungs "-". "Cek status SBI" pada baris Selisih modal menyamakan modal yang
+  dicatat dengan jawaban SBI; saldo usaha tidak berubah.
 - Golongan baru **Lewat akun usaha** (netral): riwayat SBI yang kodenya milik
   layanan sebuah usaha lewat akun depositnya sendiri. Ini terjadi bila akun SBI
   yang sama dipakai di dua tempat. Barisnya hanya memuat kode dan data dari SBI,
