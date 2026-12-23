@@ -1903,10 +1903,15 @@ defmodule Zahlungs.Services do
     )
   end
 
-  @doc "How many services of the scope's store(s) wait for an admin's review."
+  @doc """
+  How many services of the scope's store(s) wait for an admin's review. A
+  central one waits for the platform operator's, so it isn't counted.
+  """
   def count_in_review(%Scope{} = scope) do
     Repo.aggregate(
-      from(t in for_store(Transaction, scope), where: not is_nil(t.review_reason)),
+      from(t in for_store(Transaction, scope),
+        where: not is_nil(t.review_reason) and t.source == "own"
+      ),
       :count
     )
   end

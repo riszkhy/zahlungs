@@ -220,7 +220,7 @@ defmodule ZahlungsWeb.ServiceLive.History do
       Dikoreksi {corrector(@transaction)}, {corrected_time(@transaction)}: {@transaction.correction_reason}
     </span>
     <span :if={@transaction.review_reason} class="block text-body-sm font-medium text-warning">
-      Perlu ditinjau — admin akan meninjau
+      {Layanan.review_text(@transaction)}
     </span>
     <span :if={note(@transaction)} class="block text-body-sm text-on-surface-variant">
       {note(@transaction)}

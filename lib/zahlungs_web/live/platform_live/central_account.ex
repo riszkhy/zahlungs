@@ -89,7 +89,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
       </.md_button>
       <h1 class="mt-2 text-title-lg">Akun SBI</h1>
       <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
-        Satu akun untuk semua usaha. Belum dipakai untuk penjualan: usaha masih menjual lewat akun deposit masing-masing.
+        Satu akun untuk semua usaha yang memakai layanan pusat.
       </p>
 
       <form

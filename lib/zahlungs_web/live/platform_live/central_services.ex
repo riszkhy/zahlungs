@@ -346,7 +346,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
         <div>
           <h1 class="text-title-lg">Layanan pusat</h1>
           <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
-            Belum dipakai untuk penjualan. Usaha masih menjual lewat akun deposit masing-masing.
+            Dijual oleh usaha yang memakai layanan pusat, dan memotong Saldo usahanya. Usaha lain menjual lewat akun depositnya sendiri.
           </p>
         </div>
         <.md_button variant="outlined" navigate={~p"/platform/services/account"}>

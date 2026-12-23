@@ -11,7 +11,7 @@ defmodule ZahlungsWeb.HomeLive do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Catalog, Deposits, Home, LocalTime, Sales, Shifts, Stores, TableOrders, Tables}
+  alias Zahlungs.{Catalog, Home, LocalTime, Sales, Services, Shifts, Stores, TableOrders, Tables}
 
   @low_stock_threshold 5
   # How many low stock products the admin's list shows; the rest are one link away.
@@ -133,7 +133,7 @@ defmodule ZahlungsWeb.HomeLive do
   end
 
   # A cashier's shortcuts fit their store: table orders in a coffee store,
-  # services only where the store has a deposit account to sell them from.
+  # services only where the store can sell them.
   defp assign_shortcuts(socket, _scope, true), do: socket
 
   defp assign_shortcuts(socket, scope, false) do
@@ -148,7 +148,7 @@ defmodule ZahlungsWeb.HomeLive do
   end
 
   defp cashier_shortcuts(store, coffee?, waiting) do
-    services? = store != nil and Deposits.active_account?(store.deposit_account_id)
+    services? = store != nil and Services.sales_channel(store) != nil
 
     [{"Kasir", ~p"/cashier"}] ++
       if(coffee?, do: [{"Pesanan meja (#{waiting})", ~p"/cashier?pesanan=1"}], else: []) ++

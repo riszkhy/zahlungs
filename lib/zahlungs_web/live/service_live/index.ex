@@ -15,7 +15,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Deposits, Organizations, Services, Shifts, Stores}
+  alias Zahlungs.{Organizations, Services, Shifts, Stores}
   alias Zahlungs.Services.{Brand, Product}
   alias ZahlungsWeb.{AmountInput, ServiceCorrection, TransferRefusal}
 
@@ -34,14 +34,14 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   def mount(_params, _session, socket) do
     shift = Shifts.current_shift(socket.assigns.current_user)
     store = shift && Stores.get_store!(shift.store_id)
-    account = store && Deposits.get_active_account(store.deposit_account_id)
+    channel = store && Services.sales_channel(store)
 
     if connected?(socket) && store, do: Services.subscribe(store.id)
 
     {:ok,
      socket
      |> assign(page_title: "Layanan", shift: shift, store: store)
-     |> assign(sellable: account != nil, api: account != nil and Deposits.api?(account))
+     |> assign(sellable: channel != nil, api: channel == "api")
      |> assign(category: "pulsa", brand: nil, selected: nil, form: @blank_form, panel_open: false)
      |> assign(preview: nil, inquiry: nil, brand_prefixes: Services.brand_prefixes())
      |> assign(confirming: false, confirm_account: nil)
@@ -586,6 +586,8 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   defp error_message(:no_deposit_account),
     do: "Toko ini belum punya akun deposit aktif. Minta admin mengaturnya."
 
+  defp error_message(:insufficient_balance), do: "Saldo tidak cukup, hubungi admin."
+  defp error_message(:central), do: "Hubungi pengelola Zahlungs."
   defp error_message(:product_unavailable), do: "Produk ini sudah tidak tersedia."
   defp error_message(:bill_required), do: "Isi nominal tagihan."
   defp error_message(:invalid_months), do: "Jumlah bulan harus 1–12."
@@ -611,7 +613,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   defp error_message(:not_refundable), do: "Pengembalian ini sudah dicatat."
 
   defp error_message(:in_review),
-    do: "Transaksi ini sedang ditinjau admin. Jangan kembalikan uang dulu."
+    do: "Transaksi ini sedang ditinjau. Jangan kembalikan uang dulu."
 
   defp error_message(:other_store), do: "Transaksi ini milik toko lain."
 
@@ -645,9 +647,19 @@ defmodule ZahlungsWeb.ServiceLive.Index do
 
   defp ask_months?(_assigns), do: false
 
-  # An api service the provider has left waiting may be marked by an admin.
+  # An api service the provider has left waiting may be marked by an admin; a
+  # central one is the platform operator's to settle.
+  defp by_hand?(%{source: "central"}, _user), do: false
+
   defp by_hand?(transaction, user),
     do: user.role == "admin" and Services.awaiting_too_long?(transaction)
+
+  defp ask_operator?(transaction),
+    do: transaction.source == "central" and Services.awaiting_too_long?(transaction)
+
+  @doc "Who decides on a service waiting for review."
+  def review_text(%{source: "central"}), do: "Perlu ditinjau — pengelola Zahlungs akan meninjau"
+  def review_text(_transaction), do: "Perlu ditinjau — admin akan meninjau"
 
   defp time(transaction, store) do
     transaction.inserted_at |> Zahlungs.LocalTime.to_local(store) |> Calendar.strftime("%H:%M")
@@ -908,11 +920,15 @@ defmodule ZahlungsWeb.ServiceLive.Index do
               <div class="mt-2 flex justify-between">
                 <span>Tagihan</span><span>{format_price(@inquiry.bill_amount)}</span>
               </div>
-              <div class="flex justify-between">
+              <div :if={@inquiry.source == "central"} class="flex justify-between">
+                <span>Biaya admin</span>
+                <span>{format_price(extra_fee(@preview, @inquiry))}</span>
+              </div>
+              <div :if={@inquiry.source != "central"} class="flex justify-between">
                 <span>Admin penyedia</span>
                 <span>{format_price(@inquiry.provider_admin || Decimal.new(0))}</span>
               </div>
-              <div class="flex justify-between">
+              <div :if={@inquiry.source != "central"} class="flex justify-between">
                 <span>Tambahan toko</span>
                 <span>{format_price(extra_fee(@preview, @inquiry))}</span>
               </div>
@@ -1072,6 +1088,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
           </.md_button>
         </div>
 
+        <p :if={ask_operator?(tx)} class="mt-2 text-body-sm text-warning">
+          Belum ada jawaban penyedia lebih dari 10 menit. Hubungi pengelola Zahlungs.
+        </p>
         <p :if={by_hand?(tx, @current_user)} class="mt-2 text-body-sm text-warning">
           Belum ada jawaban penyedia lebih dari 10 menit. Periksa di aplikasi penyedia, lalu tandai.
         </p>
@@ -1127,7 +1146,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
             Token / SN: {token_text(tx.token_sn)}
           </span>
           <span :if={tx.review_reason} class="block text-body-sm font-medium text-warning">
-            Perlu ditinjau — admin akan meninjau
+            {review_text(tx)}
           </span>
           <span
             :if={tx.failure_reason || tx.provider_message}
