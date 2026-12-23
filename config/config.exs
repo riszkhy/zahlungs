@@ -75,6 +75,9 @@ config :phoenix, :json_library, Jason
 
 config :zahlungs, :env, Mix.env()
 
+# Kept out of the logs: provider credentials too, whatever their names.
+config :phoenix, :filter_parameters, ["password", "credentials"]
+
 # PPOB providers an account may pick (Zahlungs.Services.Provider). The fake
 # one is for trying the flow; prod.exs leaves only real vendors.
 config :zahlungs, :provider_adapters, %{

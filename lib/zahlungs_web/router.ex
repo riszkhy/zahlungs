@@ -108,6 +108,7 @@ defmodule ZahlungsWeb.Router do
       live "/balances", PlatformLive.Balances, :index
       live "/balances/account", PlatformLive.TopupAccounts, :index
       live "/balances/:id", PlatformLive.Balances, :show
+      live "/services/account", PlatformLive.CentralAccount, :index
       live "/monitoring", PlatformLive.Monitoring, :index
       live "/brands", PlatformLive.Brands, :index
     end

@@ -285,7 +285,7 @@ defmodule ZahlungsWeb.MdComponents do
 
   @doc """
   An MD3 outlined text field with its label above: `text` (default),
-  `number`, `date`, `search`, `select` (`options`, `prompt`) or `textarea`.
+  `password`, `number`, `date`, `search`, `select` (`options`, `prompt`) or `textarea`.
   Extra attributes (`phx-hook`, `phx-update`, `inputmode`, ...) go on the
   input. An input can hold a `trailing` icon button at its right.
   """
@@ -293,7 +293,11 @@ defmodule ZahlungsWeb.MdComponents do
   attr :name, :any, default: nil
   attr :value, :any, default: nil
   attr :label, :string, default: nil
-  attr :type, :string, default: "text", values: ~w(text number date search select textarea)
+
+  attr :type, :string,
+    default: "text",
+    values: ~w(text password number date search select textarea)
+
   attr :options, :list, default: []
   attr :prompt, :string, default: nil
   attr :supporting, :string, default: nil
