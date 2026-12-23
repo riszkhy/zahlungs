@@ -52,6 +52,21 @@ defmodule Zahlungs.StoresTest do
       assert store.active
     end
 
+    test "a deposit account from the caller is ignored, here and for a branch" do
+      account = Zahlungs.ServicesFixtures.deposit_account_fixture()
+
+      attrs = fn ->
+        code = "T#{rem(System.unique_integer([:positive]), 999_999)}"
+        %{"name" => "Cabang Contoh", "code" => code, "deposit_account_id" => account.id}
+      end
+
+      assert {:ok, %{deposit_account_id: nil} = store} = Stores.create_store(attrs.())
+      assert {:ok, %{store: %{deposit_account_id: nil}}} = Stores.register_branch(attrs.())
+
+      assert {:ok, %{deposit_account_id: nil}} =
+               Stores.update_store(store, %{"deposit_account_id" => account.id})
+    end
+
     test "requires a name and a well-formed, unique code" do
       assert {:error, changeset} = Stores.create_store(%{name: "", code: "has space"})
       assert %{name: [_ | _], code: [_ | _]} = errors_on(changeset)

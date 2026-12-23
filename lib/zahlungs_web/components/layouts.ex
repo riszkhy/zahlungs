@@ -180,7 +180,7 @@ defmodule ZahlungsWeb.Layouts do
       {"Metode pembayaran", ~p"/admin/payment-methods"},
       {"Promo", ~p"/admin/promotions"},
       {"Produk layanan", ~p"/admin/services"},
-      {"Deposit", ~p"/admin/deposits"},
+      {"Saldo layanan", ~p"/admin/service-balance"},
       {"Laporan penjualan", ~p"/reports/sales"},
       {"Laporan stok", ~p"/reports/stock"},
       {"Laporan titipan", ~p"/reports/consignment"},

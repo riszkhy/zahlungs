@@ -16,7 +16,7 @@ defmodule ZahlungsWeb.DepositLive.Reconcile do
   @errors %{
     unsupported: "Rekonsiliasi hanya untuk akun api SBI.",
     unavailable: "Riwayat SBI belum bisa diambil, coba lagi.",
-    credentials: "Kredensial penyedia tidak bisa dibaca. Isi ulang di halaman akun deposit.",
+    credentials: "Kredensial penyedia tidak bisa dibaca. Hubungi pengelola Zahlungs.",
     future_date: "Tanggal tidak valid atau belum terjadi.",
     not_admin: "Hanya admin yang bisa mencocokkan."
   }

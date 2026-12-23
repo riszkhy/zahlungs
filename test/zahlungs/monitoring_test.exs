@@ -366,7 +366,7 @@ defmodule Zahlungs.MonitoringTest do
     test "an inactive account is neither listed nor counted" do
       a = shop()
       service!(a, cost: "1", status: "success", at: ago(3600))
-      {:ok, _} = in_org(a.org, fn -> Deposits.update_account(a.account, %{active: false}) end)
+      in_org(a.org, fn -> change_deposit_account(a.account, %{active: false}) end)
 
       row = row_of(overview(), a.org)
       assert row.deposits == []

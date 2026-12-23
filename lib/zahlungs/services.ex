@@ -416,7 +416,8 @@ defmodule Zahlungs.Services do
 
       _ ->
         {:error,
-         {:rejected, "Kredensial penyedia tidak bisa dibaca. Minta admin mengisinya ulang."}}
+         {:rejected,
+          "Kredensial penyedia tidak bisa dibaca. Minta admin menghubungi pengelola Zahlungs."}}
     end
   end
 
@@ -681,7 +682,8 @@ defmodule Zahlungs.Services do
         apply_result(transaction.id, %{
           status: :pending,
           provider_ref: nil,
-          message: "Kredensial penyedia tidak bisa dibaca. Minta admin mengisinya ulang."
+          message:
+            "Kredensial penyedia tidak bisa dibaca. Minta admin menghubungi pengelola Zahlungs."
         })
 
         :ok
@@ -1002,7 +1004,8 @@ defmodule Zahlungs.Services do
       {:error, :credentials} ->
         %{
           status: :pending,
-          message: "Kredensial penyedia tidak bisa dibaca. Minta admin mengisinya ulang."
+          message:
+            "Kredensial penyedia tidak bisa dibaca. Minta admin menghubungi pengelola Zahlungs."
         }
 
       {:error, _} ->

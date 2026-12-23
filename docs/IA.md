@@ -71,10 +71,10 @@ Aturan akses berlapis (router):
     ├── /admin/services         Produk layanan PPOB: modal, margin Rp/% (+ /new, /:id/edit)
     │     ├── /admin/services/export.xlsx   Export Excel, mengikuti filter kategori/operator
     │     └── /admin/services/commission    Komisi kasir per kategori: persen dari margin atau rupiah per transaksi
-    ├── /admin/deposits         Akun deposit: perkiraan saldo, isi ulang, pencocokan
-    │                           (+ /new, /:id, /:id/edit)
+    ├── /admin/deposits         Akun deposit sendiri (usaha yang masih punya): perkiraan saldo, isi ulang,
+    │                           pencocokan (+ /:id); akunnya diatur pengelola
     │     └── /admin/deposits/:id/reconcile   Rekonsiliasi per tanggal dengan riwayat SBI (akun api)
-    ├── /admin/service-balance  Saldo layanan di pengelola: mutasi, ajukan isi saldo (lewat tautan di /admin/deposits)
+    ├── /admin/service-balance  Saldo layanan di pengelola: mutasi, ajukan isi saldo; tautan ke /admin/deposits bila punya akun
     ├── /reports/sales          Laporan penjualan (ringkasan, harian, per kasir,
     │                           per kategori, produk terlaris)
     ├── /reports/stock          Laporan stok (nilai persediaan, stok rendah/habis)
@@ -110,7 +110,7 @@ Urutan link disesuaikan peran:
 | Toko        |   –   |    –    |   ✓   | `/admin/stores`        |
 | Pemasok     |   –   |    –    |   ✓   | `/admin/suppliers`     |
 | Produk layanan | – |    –    |   ✓   | `/admin/services`      |
-| Deposit     |   –   |    –    |   ✓   | `/admin/deposits`      |
+| Saldo layanan |   –   |    –    |   ✓   | `/admin/service-balance` |
 | Laporan penjualan |   –   |    –    |   ✓   | `/reports/sales`       |
 | Laporan stok |   –   |    –    |   ✓   | `/reports/stock`       |
 | Laporan titipan |   –   |    –    |   ✓   | `/reports/consignment` |
@@ -341,6 +341,12 @@ Kelola user (admin):
   minus), masing-masing dengan konfirmasi saldo sebelum dan sesudah. Admin usaha
   melihat miliknya di `/admin/service-balance`. Di halaman yang sama pengelola memindahkan usaha ke
   layanan pusat, atau kembali ke akun depositnya sendiri, dengan konfirmasi.
+- **/platform/balances/:id/deposits** (hanya `superadmin`): akun deposit yang
+  sudah dimiliki sebuah usaha, dan akun yang dipakai tiap tokonya. Tombol Ubah
+  membuka form akun: nama, manual atau API, penyedia, kredensial (rahasianya
+  tidak pernah ditampilkan lagi), URL callback untuk didaftarkan ke penyedia, dan
+  Aktif. Akun baru tidak bisa dibuat; usaha tanpa akun menjual lewat layanan
+  pusat.
 - **Layanan pusat bagi usaha**: untuk usaha yang dipindahkan, `/admin/services`
   membuka `/admin/services/central`: produk pengelola dengan harga usaha, dan
   untung usaha yang diatur admin (tanpa untung, produk belum dijual). Kasir
@@ -415,7 +421,7 @@ Kelola user (admin):
   hanya transaksi sukses yang berkomisi. Komisi rupiah dibayar penuh walau margin
   lebih kecil, dan tagihan beberapa bulan tetap satu kali. Kasir melihat miliknya di `/commissions` dan "Komisi shift ini"
   di /services; admin melihat semua kasir di `/reports/commissions`.
-  Form toko memilih akun deposit yang dipakai toko itu.
+  Akun deposit yang dipakai toko dipilih pengelola, bukan di form toko.
 - Daftar produk layanan bisa disaring per kategori dan per operator (untuk
   pulsa/paket data; "Lainnya" = pulsa/paket data tanpa operator). Kolom
   Kategori menampilkan operatornya, mis. "Pulsa · Telkomsel".
@@ -426,7 +432,8 @@ Kelola user (admin):
 
 ## Layanan PPOB (Fase 1, lewat API penyedia)
 
-Berlaku bila akun deposit toko bermode **API** (diatur di `/admin/deposits`).
+Berlaku bila akun deposit toko bermode **API** (diatur pengelola di
+`/platform/balances/:id/deposits`).
 
 - **Tagihan** (satu kategori/tab "Tagihan": PLN, BPJS, PDAM, Telkom, PGN):
   pilih produk → isi ID pelanggan → **Cek tagihan** (ke penyedia) → tampil nama,
@@ -453,10 +460,8 @@ Berlaku bila akun deposit toko bermode **API** (diatur di `/admin/deposits`).
 - **Struk tagihan** memuat ID pelanggan, nama, tarif/daya, periode, jumlah bulan,
   stand meter, ref tagihan dan ref penyedia; lalu tagihan, biaya admin (total −
   tagihan) dan total.
-- **/admin/deposits** (akun API): penyedia, kredensial (tidak pernah
-  ditampilkan lagi, hanya "tersimpan"), URL callback untuk didaftarkan ke
-  penyedia, **Tes koneksi**, **Ambil saldo dari penyedia** (mengisi form
-  pencocokan). **/admin/services**: kolom "Kode produk vendor".
+- **/admin/deposits** (akun API): **Tes koneksi**, **Ambil saldo dari
+  penyedia** (mengisi form pencocokan). **/admin/services**: kolom "Kode produk vendor".
 - **`POST /api/ppob/callback/:token`**: dipanggil penyedia, bukan orang;
   tanpa login, diverifikasi dengan token akun dan tanda tangan penyedia.
 
@@ -477,9 +482,9 @@ Berlaku bila akun deposit toko bermode **API** (diatur di `/admin/deposits`).
   dikembalikan), **Jadikan berhasil** (untuk yang gagal tapi ternyata terlayani;
   selama ditinjau, uangnya belum boleh dikembalikan) atau **Tetap berhasil /
   Tetap gagal**.
-- **/admin/deposits** (penyedia SBI): Member ID, PIN, Password (tidak pernah
-  ditampilkan lagi); URL callback `…/api/ppob/callback` untuk didaftarkan di
-  SBI; Tes koneksi dan Ambil saldo memakai saldo SBI.
+- **/platform/balances/:id/deposits/:account_id** (penyedia SBI): Member ID,
+  PIN, Password; URL callback `…/api/ppob/callback` untuk didaftarkan di SBI.
+  Di **/admin/deposits**, Tes koneksi dan Ambil saldo memakai saldo SBI.
 - **/admin/deposits/:id/reconcile** (admin saja, akun api SBI): pilih tanggal
   lalu **Cocokkan**; riwayat SBI hari itu baru diambil saat tombol ditekan.
   Golongan, yang berbahaya dulu: Bertentangan dan Hanya di SBI (merah); Belum

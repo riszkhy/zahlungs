@@ -6,6 +6,9 @@ defmodule Zahlungs.Deposits do
   In Fase 0 the cashier tops up in the provider's own app; Zahlungs records
   the top-ups and the services sold, so the admin can compare its estimate of
   the balance with the provider's (see `Zahlungs.Services`).
+
+  Accounts are changed, and given to stores, by the platform operator only:
+  `Zahlungs.Deposits.Desk`.
   """
 
   import Ecto.Query, warn: false
@@ -28,10 +31,8 @@ defmodule Zahlungs.Deposits do
     Repo.all(from a in Account, where: a.active == true, order_by: a.name)
   end
 
-  @doc "Active accounts as `{name, id}` pairs, for a select."
-  def account_options do
-    Enum.map(list_active_accounts(), &{&1.name, &1.id})
-  end
+  @doc "Whether the organization has an account of its own."
+  def any_account?, do: Repo.exists?(Account)
 
   def get_account!(id), do: Repo.get!(Account, id)
 
@@ -40,29 +41,6 @@ defmodule Zahlungs.Deposits do
 
   def get_active_account(id) do
     Repo.one(from a in Account, where: a.id == ^id and a.active == true)
-  end
-
-  @doc "Whether `id` is an active account of the current organization."
-  def active_account?(nil), do: false
-
-  def active_account?(id) do
-    Repo.exists?(from a in Account, where: a.id == ^id and a.active == true)
-  end
-
-  def create_account(attrs \\ %{}) do
-    %Account{}
-    |> Account.changeset(attrs)
-    |> Repo.insert()
-  end
-
-  def update_account(%Account{} = account, attrs) do
-    account
-    |> Account.changeset(attrs)
-    |> Repo.update()
-  end
-
-  def change_account(%Account{} = account, attrs \\ %{}) do
-    Account.changeset(account, attrs)
   end
 
   ## Provider (api mode)
@@ -138,7 +116,7 @@ defmodule Zahlungs.Deposits do
   @doc """
   The adapter and credentials stored on the account, whatever its mode now:
   services sent while it was in api mode are still settled with the provider
-  after the admin switches it to manual.
+  after it is switched to manual.
   """
   def connection(%Account{provider: key, credentials: encrypted}) do
     with {:ok, adapter} <- Provider.adapter(key),
@@ -159,9 +137,14 @@ defmodule Zahlungs.Deposits do
   @doc "Asks the provider whether it can be reached with these credentials."
   def ping(%Account{} = account) do
     case provider(account) do
-      {:ok, adapter, credentials} -> adapter.ping(credentials)
-      :manual -> {:error, "Akun ini mode manual."}
-      {:error, :credentials} -> {:error, "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."}
+      {:ok, adapter, credentials} ->
+        adapter.ping(credentials)
+
+      :manual ->
+        {:error, "Akun ini mode manual."}
+
+      {:error, :credentials} ->
+        {:error, "Kredensial tidak bisa dibaca. Hubungi pengelola Zahlungs."}
     end
   end
 
@@ -261,9 +244,11 @@ defmodule Zahlungs.Deposits do
   def estimated_balance(%Account{id: account_id} = account) do
     entries =
       Repo.one(
-        from e in Entry,
+        from(e in Entry,
           where: e.deposit_account_id == ^account_id,
           select: coalesce(sum(e.amount), 0)
+        ),
+        org_id: account.organization_id
       )
 
     entries |> to_decimal() |> Decimal.sub(Zahlungs.Services.deposit_used(account))

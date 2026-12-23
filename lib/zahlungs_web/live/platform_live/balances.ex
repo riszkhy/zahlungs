@@ -26,6 +26,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
   alias Zahlungs.{CentralServices, ServiceWallets, TopupAccounts, TopupRequests}
+  alias Zahlungs.Deposits.Desk
   alias ZahlungsWeb.{AmountInput, TopupRequestList, TopupReview, WalletLevel}
 
   @kinds ~w(topup correction)
@@ -225,8 +226,10 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     case ServiceWallets.get_organization(socket.assigns.current_user, id) do
       {:ok, organization} ->
         balance = ServiceWallets.balance(id)
+        {:ok, accounts} = Desk.count_accounts(socket.assigns.current_user, id)
 
         socket
+        |> assign(:deposit_accounts, accounts)
         |> assign(organization: organization, balance: balance)
         |> assign(:level, ServiceWallets.level(organization, balance))
         |> assign_page(id, socket.assigns.page)
@@ -477,6 +480,16 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
               {source_action(other_source(@organization))}
             </.md_button>
           </p>
+          <p
+            :if={@deposit_accounts > 0}
+            id="deposit-accounts"
+            class="mt-1 text-body-md text-on-surface-variant"
+          >
+            Akun deposit sendiri: {@deposit_accounts} akun
+            <.md_button variant="text" navigate={~p"/platform/balances/#{@organization.id}/deposits"}>
+              Atur
+            </.md_button>
+          </p>
         </div>
         <div class="flex flex-wrap gap-2">
           <.md_button :if={active?(@organization)} type="button" phx-click="open" phx-value-kind="topup">
@@ -514,7 +527,12 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       <p :if={@total == 0} class="mt-2 text-body-md text-on-surface-variant">Belum ada mutasi.</p>
       <.entries entries={@entries} page={@page} total={@total} show_recorder />
 
-      <.source_dialog :if={@switching} to={@switching} organization={@organization} />
+      <.source_dialog
+        :if={@switching}
+        to={@switching}
+        organization={@organization}
+        accounts?={@deposit_accounts > 0}
+      />
       <.form_dialog :if={@popup && @popup.step == :form} popup={@popup} organization={@organization} />
       <.review_dialog
         :if={@popup && @popup.step == :review}
@@ -534,6 +552,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   attr :to, :string, required: true
   attr :organization, :map, required: true
+  attr :accounts?, :boolean, required: true
 
   defp source_dialog(assigns) do
     ~H"""
@@ -547,6 +566,13 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         <p :if={@to == "own"}>
           Usaha ini kembali menjual produknya sendiri lewat akun depositnya sendiri. Harga jual
           layanan pusat dan saldo usahanya tetap tersimpan.
+        </p>
+        <p
+          :if={@to == "own" and not @accounts?}
+          role="alert"
+          class="rounded-md3-md bg-warning-container px-4 py-2 text-on-warning-container"
+        >
+          Usaha ini tidak punya akun deposit, jadi layanannya berhenti dijual.
         </p>
         <p>Layanan yang masih diproses tetap diselesaikan lewat akun yang mengirimnya.</p>
         <p

@@ -102,6 +102,20 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       assert text(socket) =~ "Layanan: akun sendiri"
     end
 
+    test "links to the accounts, and warns before going back, by whether it has any", ctx do
+      popup = ctx.org |> show(ctx.operator) |> event("ask_source", %{"to" => "own"})
+      refute text(popup) =~ "Akun deposit sendiri"
+
+      assert text(popup) =~
+               "Usaha ini tidak punya akun deposit, jadi layanannya berhenti dijual."
+
+      in_org(ctx.org, fn -> Zahlungs.ServicesFixtures.deposit_account_fixture() end)
+      popup = ctx.org |> show(ctx.operator) |> event("ask_source", %{"to" => "own"})
+      assert text(popup) =~ "Akun deposit sendiri: 1 akun"
+      assert html(popup) =~ "/platform/balances/#{ctx.org.id}/deposits"
+      refute text(popup) =~ "berhenti dijual"
+    end
+
     test "stays without a popup, after Batal, and without an SBI account", ctx do
       socket = show(ctx.org, ctx.operator)
       event(socket, "confirm_source")

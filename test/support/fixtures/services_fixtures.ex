@@ -4,7 +4,9 @@ defmodule Zahlungs.ServicesFixtures do
   service transactions.
   """
 
-  alias Zahlungs.{Deposits, Stores}
+  alias Zahlungs.Deposits.Account
+  alias Zahlungs.Repo
+  alias Zahlungs.Stores.Store
 
   @doc "A deposit account in the current organization (active unless told otherwise)."
   def deposit_account_fixture(attrs \\ %{}) do
@@ -13,8 +15,15 @@ defmodule Zahlungs.ServicesFixtures do
     {:ok, account} =
       attrs
       |> Enum.into(%{name: "Deposit #{System.unique_integer([:positive])}"})
-      |> Deposits.create_account()
+      |> then(&Account.changeset(%Account{}, &1))
+      |> Repo.insert()
 
+    account
+  end
+
+  @doc "Changes a deposit account, as the platform operator would."
+  def change_deposit_account(account, attrs) do
+    {:ok, account} = account |> Account.changeset(attrs) |> Repo.update()
     account
   end
 
@@ -90,7 +99,6 @@ defmodule Zahlungs.ServicesFixtures do
 
   @doc "Makes `account` the one `store` sells services from."
   def assign_account(store, account) do
-    {:ok, store} = Stores.update_store(store, %{deposit_account_id: account.id})
-    store
+    store |> Store.deposit_account_changeset(account.id) |> Repo.update!()
   end
 end

@@ -98,7 +98,7 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
       assert rendered =~ "Pulsa Contoh"
       assert rendered =~ "Rp 12.000"
       refute rendered =~ "Tanpa Margin"
-      refute rendered =~ "belum punya akun deposit"
+      refute rendered =~ "Layanan belum aktif di toko ini"
 
       StubClient.expect("topup", success())
       sold = socket |> choose() |> pay()

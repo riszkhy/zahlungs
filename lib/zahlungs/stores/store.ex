@@ -41,7 +41,6 @@ defmodule Zahlungs.Stores.Store do
       :latitude,
       :longitude,
       :active,
-      :deposit_account_id,
       :business_type
     ])
     |> update_change(:business_type, &blank_to_nil/1)
@@ -57,7 +56,6 @@ defmodule Zahlungs.Stores.Store do
     |> validate_number(:latitude, greater_than_or_equal_to: -90, less_than_or_equal_to: 90)
     |> validate_number(:longitude, greater_than_or_equal_to: -180, less_than_or_equal_to: 180)
     |> validate_coordinates_together()
-    |> validate_change(:deposit_account_id, &active_deposit_account/2)
     # Checked here too, so a form can say "taken" before anything is saved; the
     # constraint below still guards against two saves racing each other.
     |> Zahlungs.Organizations.put_organization()
@@ -65,11 +63,12 @@ defmodule Zahlungs.Stores.Store do
     |> unique_constraint(:code, name: :stores_organization_id_code_index)
   end
 
-  # An inactive account, or one of another organization (invisible to the
-  # Repo guard), can't be the one a store sells from.
-  defp active_deposit_account(field, id) do
-    if Zahlungs.Deposits.active_account?(id), do: [], else: [{field, "akun deposit tidak aktif"}]
-  end
+  @doc """
+  Which deposit account the store sells services from (nil: none). Only
+  `Zahlungs.Deposits.Desk` decides it, and checks that it may be this one.
+  """
+  def deposit_account_changeset(store, account_id),
+    do: change(store, deposit_account_id: account_id)
 
   # A latitude without a longitude (or the reverse) is not a location.
   defp validate_coordinates_together(changeset) do

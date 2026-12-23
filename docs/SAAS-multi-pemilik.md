@@ -84,6 +84,12 @@ dibetulkan dengan koreksi beralasan. Penjualan layanan memotong saldo ini
 hanya untuk usaha yang memakai layanan pusat (di bawah); usaha lain tetap
 memakai akun depositnya sendiri.
 
+Akun deposit milik usaha hanya diubah super admin, di
+`/platform/balances/:id/deposits` (`Zahlungs.Deposits.Desk`), termasuk akun yang
+dipakai tiap toko. Akun baru tidak bisa dibuat lagi: usaha yang tidak punya akun
+baru bisa menjual layanan setelah dipindahkan ke layanan pusat. Admin usaha tetap
+mencatat isi ulang, mencocokkan saldo, dan meninjau transaksi di akun yang ada.
+
 Admin usaha bisa mengajukan isi saldo dengan foto bukti transfer
 (`Zahlungs.TopupRequests`); saldo baru bertambah setelah super admin menyetujui.
 Pengajuan tertutup selama tidak ada rekening aktif di `/platform/balances/account`.
