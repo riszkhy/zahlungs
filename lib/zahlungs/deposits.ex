@@ -261,9 +261,11 @@ defmodule Zahlungs.Deposits do
   def estimated_balance(%Account{id: account_id} = account) do
     entries =
       Repo.one(
-        from e in Entry,
+        from(e in Entry,
           where: e.deposit_account_id == ^account_id,
           select: coalesce(sum(e.amount), 0)
+        ),
+        org_id: account.organization_id
       )
 
     entries |> to_decimal() |> Decimal.sub(Zahlungs.Services.deposit_used(account))

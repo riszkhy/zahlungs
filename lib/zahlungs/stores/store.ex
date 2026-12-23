@@ -65,6 +65,13 @@ defmodule Zahlungs.Stores.Store do
     |> unique_constraint(:code, name: :stores_organization_id_code_index)
   end
 
+  @doc """
+  Which deposit account the store sells services from (nil: none). Only
+  `Zahlungs.Deposits.Desk` decides it, and checks that it may be this one.
+  """
+  def deposit_account_changeset(store, account_id),
+    do: change(store, deposit_account_id: account_id)
+
   # An inactive account, or one of another organization (invisible to the
   # Repo guard), can't be the one a store sells from.
   defp active_deposit_account(field, id) do

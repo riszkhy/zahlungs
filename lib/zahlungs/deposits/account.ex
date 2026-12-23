@@ -46,9 +46,17 @@ defmodule Zahlungs.Deposits.Account do
     |> put_credentials(attrs["credentials"] || attrs[:credentials])
     |> validate_api()
     |> Zahlungs.Organizations.put_organization()
-    |> unsafe_validate_unique(:name, Zahlungs.Repo)
+    |> validate_unique_name()
     |> unique_constraint(:name, name: :deposit_accounts_organization_id_name_index)
     |> unique_constraint(:callback_token)
+  end
+
+  # Among the account's own organization: the platform operator, who changes
+  # accounts (`Zahlungs.Deposits.Desk`), has no current one.
+  defp validate_unique_name(changeset) do
+    unsafe_validate_unique(changeset, :name, Zahlungs.Repo,
+      repo_opts: [org_id: get_field(changeset, :organization_id)]
+    )
   end
 
   # Merges the non-blank values into what is stored, encrypted again.
