@@ -1,6 +1,6 @@
 # Menangani layanan pusat (tahap 3b layanan terpusat) — desain
 
-Tanggal: 2026-12-23 · Status: menunggu persetujuan · Branch `feat/tangani-layanan-pusat`
+Tanggal: 2026-12-23 · Status: disetujui 2026-12-23 · Branch `feat/tangani-layanan-pusat`
 
 ## Latar belakang
 
