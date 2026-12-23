@@ -15,7 +15,7 @@ defmodule Zahlungs.Services.CentralDesk do
   """
   import Ecto.Query, warn: false
 
-  alias Zahlungs.{Accounts, Repo, Services, ServiceWallets}
+  alias Zahlungs.{Accounts, LocalTime, Repo, Services, ServiceWallets}
   alias Zahlungs.Accounts.User
   alias Zahlungs.Services.{Settling, Transaction}
 
@@ -172,6 +172,141 @@ defmodule Zahlungs.Services.CentralDesk do
       _ -> {:error, :not_found}
     end
   end
+
+  @doc """
+  The services that need the operator, `{:ok, services}`: those in review,
+  then those waiting too long for the provider, the longest waiting first.
+  """
+  def attention(%User{} = operator, now \\ NaiveDateTime.utc_now()) do
+    with :ok <- check_operator(operator) do
+      {:ok,
+       central()
+       |> needing_attention(now)
+       |> order_by([t],
+         asc: is_nil(t.review_reason),
+         asc: fragment("IF(? IS NULL, ?, ?)", t.review_reason, t.inserted_at, t.updated_at),
+         asc: t.id
+       )
+       |> Repo.all()}
+    end
+  end
+
+  @doc "How many services `attention/2` lists."
+  def count_attention(%User{} = operator, now \\ NaiveDateTime.utc_now()) do
+    with :ok <- check_operator(operator),
+         do: {:ok, central() |> needing_attention(now) |> count_rows()}
+  end
+
+  # The same rule as `Services.awaiting_too_long?/2`.
+  defp needing_attention(query, now) do
+    late = NaiveDateTime.add(now, -Services.settle_by_hand_after())
+
+    where(
+      query,
+      [t],
+      not is_nil(t.review_reason) or
+        (t.channel == "api" and t.status == "processing" and t.inserted_at <= ^late)
+    )
+  end
+
+  @doc """
+  Every central service, newest first. Options: `:date_from` / `:date_to`
+  (days of the default zone), `:organization_id`, `:status`, `:search` (part of
+  the number or the code), `:limit` / `:offset`.
+  """
+  def list(%User{} = operator, opts \\ []) do
+    with :ok <- check_operator(operator) do
+      {:ok,
+       opts
+       |> filtered()
+       |> order_by([t], desc: t.inserted_at, desc: t.id)
+       |> limit(^Keyword.get(opts, :limit, 25))
+       |> offset(^Keyword.get(opts, :offset, 0))
+       |> Repo.all()}
+    end
+  end
+
+  @doc "How many services `list/2` has with the same filters."
+  def count(%User{} = operator, opts \\ []) do
+    with :ok <- check_operator(operator), do: {:ok, opts |> filtered() |> count_rows()}
+  end
+
+  defp count_rows(query),
+    do: query |> exclude(:preload) |> exclude(:select) |> Repo.aggregate(:count)
+
+  defp filtered(opts) do
+    central()
+    |> on_days(opts[:date_from], opts[:date_to])
+    |> of_organization(opts[:organization_id])
+    |> with_status(opts[:status])
+    |> Services.search_transactions(opts[:search])
+  end
+
+  defp on_days(query, %Date{} = from, %Date{} = to) do
+    {start, finish} = LocalTime.day_range(from, to)
+    where(query, [t], t.inserted_at >= ^start and t.inserted_at <= ^finish)
+  end
+
+  defp on_days(query, _from, _to), do: query
+
+  defp of_organization(query, nil), do: query
+  defp of_organization(query, id), do: where(query, [organization: o], o.id == ^id)
+
+  defp with_status(query, status) when status in [nil, ""], do: query
+  defp with_status(query, status), do: where(query, [t], t.status == ^status)
+
+  @doc "The organizations that have a central service, `{:ok, [{name, id}]}` by name."
+  def organizations(%User{} = operator) do
+    with :ok <- check_operator(operator) do
+      {:ok,
+       Repo.all(
+         from t in Transaction,
+           join: s in assoc(t, :store),
+           join: o in assoc(s, :organization),
+           where: t.source == "central",
+           distinct: true,
+           order_by: [o.name, o.id],
+           select: {o.name, o.id}
+       )}
+    end
+  end
+
+  ## Asking the provider
+
+  @doc """
+  Asks SBI about a sent service, whatever its status: a processing one is
+  settled by a final answer, a final one that it contradicts goes to review.
+  `{:ok, service}` as it is then, or `{:error, :not_platform_admin | :not_found |
+  :not_sent}`. Never sends.
+  """
+  def recheck(%User{} = operator, id) do
+    with {:ok, service} <- sent(operator, id) do
+      staying_out(fn -> Services.ask_again(service) end)
+      get(operator, service.id)
+    end
+  end
+
+  defp sent(operator, id) do
+    case get(operator, id) do
+      {:ok, %{sent_at: nil}} -> {:error, :not_sent}
+      other -> other
+    end
+  end
+
+  # Asking enters the organization of the service's store; the operator's
+  # process must not stay in it.
+  defp staying_out(fun) do
+    organization_id = Repo.get_org_id()
+
+    try do
+      fun.()
+    after
+      Repo.put_org_id(organization_id)
+    end
+  end
+
+  @doc "Subscribes the calling process to `{:service_changed, id}` of every central service."
+  def subscribe, do: Services.subscribe_central()
 
   defp query(id), do: where(central(), [t], t.id == ^id)
 

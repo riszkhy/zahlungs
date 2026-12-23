@@ -315,4 +315,116 @@ defmodule Zahlungs.ServicesCentralDeskTest do
       assert same(effect.balance_after, 0)
     end
   end
+
+  # The service as if another organization had sold it.
+  defp of_another(service, name) do
+    org = organization_fixture(%{name: name})
+    store = in_org(org, fn -> store_fixture() end)
+    Repo.update_all(where(Transaction, id: ^service.id), set: [store_id: store.id])
+    org
+  end
+
+  defp ids({:ok, services}), do: Enum.map(services, & &1.id)
+
+  test "attention: reviews first, then the longest waiting; never own services", ctx do
+    top_up(ctx, 100_000)
+    now = NaiveDateTime.utc_now()
+    young = ctx |> sold() |> aged(540)
+    late = ctx |> sold() |> aged(700)
+    later = ctx |> sold() |> aged(900)
+    held = sold(ctx, :success)
+    {:ok, _} = Services.apply_result(held.id, %{status: :refunded, message: "kata SBI"})
+    of_another(late, "Kedai Contoh")
+
+    own = ctx |> sold() |> aged(900)
+    Repo.update_all(where(Transaction, id: ^own.id), set: [source: "own"])
+
+    # The database may hold real ones: only this test's are looked at.
+    mine = [young.id, late.id, later.id, held.id, own.id]
+    found = ctx.operator |> CentralDesk.attention(now) |> ids()
+    assert Enum.filter(found, &(&1 in mine)) == [held.id, later.id, late.id]
+    assert CentralDesk.count_attention(ctx.operator, now) == {:ok, length(found)}
+
+    {:ok, services} = CentralDesk.attention(ctx.operator, now)
+    assert Enum.find(services, &(&1.id == late.id)).store.organization.name == "Kedai Contoh"
+    assert Enum.find(services, &(&1.id == held.id)).provider_note == "kata SBI"
+  end
+
+  test "the list filters by day, organization, status, number and code", ctx do
+    top_up(ctx, 100_000)
+    [first, second, other] = [sold(ctx, :success), sold(ctx, :failed), sold(ctx, :success)]
+    old = aged(sold(ctx, :success), 3 * 86_400)
+    another = of_another(other, "Kedai Contoh")
+    today = Zahlungs.LocalTime.today()
+    list = fn opts -> ids(CentralDesk.list(ctx.operator, opts)) end
+    here = [organization_id: ctx.org.id]
+
+    assert list.(here) == [second.id, first.id, old.id]
+    assert list.(here ++ [date_from: today, date_to: today]) == [second.id, first.id]
+    assert list.(organization_id: another.id) == [other.id]
+    assert list.(here ++ [status: "failed"]) == [second.id]
+    assert list.(here ++ [search: first.code]) == [first.id]
+    assert list.(here ++ [search: "0812-3456", limit: 1, offset: 1]) == [first.id]
+    assert list.(here ++ [search: "%"]) == []
+    assert CentralDesk.count(ctx.operator, here ++ [limit: 1]) == {:ok, 3}
+
+    assert {:ok, organizations} = CentralDesk.organizations(ctx.operator)
+    assert {"Kedai Contoh", another.id} in organizations
+    assert {ctx.org.name, ctx.org.id} in organizations
+  end
+
+  describe "asking SBI again" do
+    test "settles through apply_result, sends nothing, and stays outside any organization",
+         ctx do
+      top_up(ctx, 10_400)
+      service = sold(ctx)
+      Repo.put_org_id(nil)
+
+      answer = %{"status" => 11, "msg" => "GAGAL, RC:96. habis"}
+      ok = {:ok, 200, %{"status" => "success", "code" => 200, "data" => answer}}
+      StubClient.expect("status", ok)
+      assert {:ok, %{status: "failed"} = asked} = CentralDesk.recheck(ctx.operator, service.id)
+      assert asked.provider_note =~ "habis"
+      assert Repo.get_org_id() == nil
+      assert balance(ctx) == 10_400
+      assert Enum.map(StubClient.requests(), &elem(&1, 0)) == ["topup", "status"]
+    end
+
+    test "never sends one that wasn't sent", ctx do
+      top_up(ctx, 10_400)
+      service = sold(ctx)
+      Repo.update_all(where(Transaction, id: ^service.id), set: [sent_at: nil])
+      assert CentralDesk.recheck(ctx.operator, service.id) == {:error, :not_sent}
+      assert length(StubClient.requests()) == 1
+    end
+  end
+
+  test "a central change reaches the operator, an own one doesn't", ctx do
+    top_up(ctx, 50_000)
+    CentralDesk.subscribe()
+    id = sold(ctx, :success).id
+    assert_received {:service_changed, ^id}
+
+    own = sold(ctx)
+
+    Repo.update_all(where(Transaction, id: ^own.id),
+      set: [source: "own", deposit_account_id: nil]
+    )
+
+    own_id = own.id
+    # Said while it was still a central one.
+    assert_received {:service_changed, ^own_id}
+    {:ok, _} = Services.apply_result(own_id, %{status: :success})
+    refute_received {:service_changed, ^own_id}
+  end
+
+  test "an organization's admin reads nothing", ctx do
+    refused = {:error, :not_platform_admin}
+    assert CentralDesk.attention(ctx.admin) == refused
+    assert CentralDesk.count_attention(ctx.admin) == refused
+    assert CentralDesk.list(ctx.admin, []) == refused
+    assert CentralDesk.count(ctx.admin, []) == refused
+    assert CentralDesk.organizations(ctx.admin) == refused
+    assert CentralDesk.recheck(ctx.admin, 1) == refused
+  end
 end

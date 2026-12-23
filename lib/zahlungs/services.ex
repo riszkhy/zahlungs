@@ -1018,14 +1018,22 @@ defmodule Zahlungs.Services do
           {:error, :not_sent}
 
         true ->
-          result = provider_status(transaction)
-          apply_result(transaction.id, result)
-          theirs = answered_row(theirs, transaction, result)
+          theirs = ask_again(transaction, theirs)
           {:ok, Reconciliation.classify(Repo.get!(Transaction, id), theirs)}
       end
     else
       {:error, :not_admin}
     end
+  end
+
+  @doc false
+  # Asks about a sent service, whatever its status, hands the answer to
+  # `apply_result/2`, and returns the history row it leaves. Never sends. Enters
+  # the organization of the service's store.
+  def ask_again(%Transaction{sent_at: %NaiveDateTime{}} = transaction, theirs \\ nil) do
+    result = provider_status(transaction)
+    apply_result(transaction.id, result)
+    answered_row(theirs, transaction, result)
   end
 
   # The provider's final answer stands for its history row; a pending one
@@ -1192,12 +1200,22 @@ defmodule Zahlungs.Services do
   @doc "Subscribes to `{:service_changed, transaction_id}` for a store's services."
   def subscribe(store_id), do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(store_id))
 
+  @central_topic "services:central"
+
   @doc false
   # After the commit of a change; also for `CentralDesk`.
   def broadcast(%Transaction{id: id, store_id: store_id} = transaction) do
     announce_wallet(transaction)
+
+    if transaction.source == "central",
+      do: Phoenix.PubSub.broadcast(Zahlungs.PubSub, @central_topic, {:service_changed, id})
+
     Phoenix.PubSub.broadcast(Zahlungs.PubSub, topic(store_id), {:service_changed, id})
   end
+
+  @doc false
+  # The same message for every central service, for the platform operator.
+  def subscribe_central, do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, @central_topic)
 
   defp topic(store_id), do: "services:store:#{store_id}"
 
@@ -1643,9 +1661,10 @@ defmodule Zahlungs.Services do
 
   # A number is matched as it is stored, without what people type between the
   # digits (see Transaction.record_changeset/2); a code as it is typed.
-  defp search_transactions(query, nil), do: query
+  @doc false
+  def search_transactions(query, nil), do: query
 
-  defp search_transactions(query, text) do
+  def search_transactions(query, text) do
     case String.trim(text) do
       "" ->
         query
