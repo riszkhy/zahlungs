@@ -217,9 +217,20 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  @doc "Deletes the product; fine when it was already gone."
+  @doc """
+  Deletes the product; fine when it was already gone. `{:error, :in_use}` once
+  an organization has priced it: it can only be turned off.
+  """
   def delete_product(%User{} = operator, %Product{} = product) do
-    with :ok <- check_operator(operator), do: Repo.delete(product, allow_stale: true)
+    with :ok <- check_operator(operator),
+         {:error, _changeset} <-
+           product
+           |> Ecto.Changeset.change()
+           |> Ecto.Changeset.foreign_key_constraint(:id,
+             name: :service_products_central_product_id_fkey
+           )
+           |> Repo.delete(allow_stale: true),
+         do: {:error, :in_use}
   end
 
   @doc "The provider's public price list, as `Services.search_provider_catalog/2`; needs no account."
@@ -336,6 +347,7 @@ defmodule Zahlungs.CentralServices do
         Repo.all(
           from(p in Services.Product,
             where: p.organization_id == ^organization.id and is_nil(p.deleted_at),
+            where: is_nil(p.central_product_id),
             order_by: [p.name, p.id]
           ),
           skip_org_id: true

@@ -168,7 +168,11 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
            {:ok, _} <- CentralServices.delete_product(operator, product) do
         put_flash(socket, :info, "#{product.name} dihapus.")
       else
-        _ -> put_flash(socket, :error, "Produk tidak ditemukan.")
+        {:error, :in_use} ->
+          put_flash(socket, :error, "Produk ini sudah dipakai usaha. Nonaktifkan saja.")
+
+        _ ->
+          put_flash(socket, :error, "Produk tidak ditemukan.")
       end
 
     {:noreply, load(socket)}

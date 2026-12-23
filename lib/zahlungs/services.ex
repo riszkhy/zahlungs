@@ -29,10 +29,22 @@ defmodule Zahlungs.Services do
   alias Zahlungs.Repo
 
   alias Zahlungs.Accounts.User
-  alias Zahlungs.{Accounts, Deposits, LocalTime, Organizations, Scope, Shifts, Stores}
+
+  alias Zahlungs.{
+    Accounts,
+    CentralServices,
+    Deposits,
+    LocalTime,
+    Organizations,
+    Scope,
+    Shifts,
+    Stores
+  }
+
   alias Zahlungs.TransferAccounts
   alias Zahlungs.Shifts.Shift
-  alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, Commissions, Dispatcher, Inquiry}
+  alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, CentralCatalog, Commissions}
+  alias Zahlungs.Services.{Dispatcher, Inquiry}
   alias Zahlungs.Services.{Pricing, Product}
   alias Zahlungs.Services.{Provider, Reconciliation, Ref, Transaction}
 
@@ -80,8 +92,16 @@ defmodule Zahlungs.Services do
 
   Options: `:category`, `:operator`, `:active` (`true`/`false`), and
   `:limit` / `:offset` for a page.
+
+  An organization on central services has the platform operator's products it
+  priced instead (`Zahlungs.Services.CentralCatalog`), its own out of sight.
   """
-  def list_products(opts \\ []) do
+  def list_products(opts \\ []),
+    do: if(central?(), do: CentralCatalog.list_products(opts), else: list_own_products(opts))
+
+  defp central?, do: CentralServices.source(Repo.get_org_id()) == "central"
+
+  defp list_own_products(opts) do
     opts
     |> products_query()
     |> order_by([p], [p.name, p.id])
@@ -91,12 +111,14 @@ defmodule Zahlungs.Services do
 
   @doc "Counts the products `list_products/1` lists with the same filters."
   def count_products(opts \\ []) do
-    opts |> products_query() |> Repo.aggregate(:count)
+    if central?(),
+      do: CentralCatalog.count_products(opts),
+      else: opts |> products_query() |> Repo.aggregate(:count)
   end
 
   defp products_query(opts) do
     Product
-    |> where([p], is_nil(p.deleted_at))
+    |> where([p], is_nil(p.deleted_at) and is_nil(p.central_product_id))
     |> filter(:category, opts[:category])
     |> filter(:operator, opts[:operator])
     |> filter(:active, opts[:active])
@@ -116,9 +138,12 @@ defmodule Zahlungs.Services do
   defp filter(query, :operator, operator), do: where(query, [p], p.operator == ^operator)
   defp filter(query, :active, active), do: where(query, [p], p.active == ^active)
 
-  @doc "Gets a product that isn't deleted (raises otherwise)."
+  @doc "Gets one of the organization's own products that isn't deleted (raises otherwise)."
   def get_product!(id) do
-    Repo.one!(from p in Product, where: p.id == ^id and is_nil(p.deleted_at))
+    Repo.one!(
+      from p in Product,
+        where: p.id == ^id and is_nil(p.deleted_at) and is_nil(p.central_product_id)
+    )
   end
 
   def create_product(attrs \\ %{}) do
@@ -201,7 +226,7 @@ defmodule Zahlungs.Services do
     with {:ok, shift} <- open_shift(user),
          store = Stores.get_store!(shift.store_id),
          {:ok, account} <- api_account(store),
-         {:ok, product} <- sellable_product(product_id),
+         {:ok, product} <- sellable_product(product_id, "own"),
          {:ok, kind} <- checkable(product),
          {:ok, months} <- months_asked(product, kind, opts[:months]),
          changeset =
@@ -392,7 +417,7 @@ defmodule Zahlungs.Services do
     with {:ok, shift} <- Shifts.lock_current_shift(user),
          store = Stores.get_store!(shift.store_id),
          {:ok, account} <- store_account(store),
-         {:ok, product} <- sellable_product(product_id),
+         {:ok, product} <- sellable_product(product_id, "own"),
          channel = if(Deposits.api?(account), do: "api", else: "manual"),
          :ok <- sellable_through(channel, product),
          {:ok, bill} <- bill_details(channel, product, store, attrs),
@@ -1825,13 +1850,15 @@ defmodule Zahlungs.Services do
   end
 
   # Active and not deleted: a screen left open may still offer one that isn't.
-  defp sellable_product(id) do
+  defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id)
+
+  defp find_sellable(id, _own) do
+    [active: true] |> products_query() |> where([p], p.id == ^id) |> Repo.one()
+  end
+
+  defp sellable_product(id, source) do
     with {id, ""} <- Integer.parse(to_string(id)),
-         %Product{} = product <-
-           Repo.one(
-             from p in Product,
-               where: p.id == ^id and p.active == true and is_nil(p.deleted_at)
-           ) do
+         %Product{} = product <- find_sellable(id, source) do
       {:ok, product}
     else
       _ -> {:error, :product_unavailable}

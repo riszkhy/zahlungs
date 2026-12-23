@@ -12,6 +12,7 @@ defmodule Zahlungs.CentralServices.Product do
   import Ecto.Changeset
 
   alias Zahlungs.Services
+  alias Zahlungs.Services.Pricing
 
   # Far above any service; keeps a typing slip within the column.
   @max_amount 1_000_000_000
@@ -101,39 +102,13 @@ defmodule Zahlungs.CentralServices.Product do
   end
 
   defp validate_margin(changeset) do
-    {max, message} =
-      if get_field(changeset, :margin_type) == "percent",
-        do: {100, "paling banyak 100%"},
-        else: {@max_amount, "terlalu besar"}
-
-    changeset
-    |> validate_number(:margin_value,
-      greater_than_or_equal_to: 0,
-      message: "tidak boleh negatif"
-    )
-    |> validate_change(:margin_value, fn :margin_value, value ->
-      # The column keeps two decimals and would round the rest unnoticed.
-      if Decimal.equal?(Decimal.round(value, 2), value),
-        do: [],
-        else: [margin_value: "paling banyak 2 angka di belakang koma"]
-    end)
-    |> then(fn changeset ->
-      value = get_field(changeset, :margin_value)
-
-      if value && Decimal.gt?(value, max),
-        do: add_error(changeset, :margin_value, message),
-        else: changeset
-    end)
+    kind = if get_field(changeset, :margin_type) == "percent", do: "percent", else: "amount"
+    Pricing.validate_margin(changeset, :margin_value, kind)
   end
 
   # A blank one would be cast to the default, 0: sold at cost, unnoticed.
-  defp require_margin(changeset, %{"margin_value" => value}) when is_binary(value) do
-    if String.trim(value) == "",
-      do: add_error(changeset, :margin_value, "wajib diisi"),
-      else: changeset
-  end
-
-  defp require_margin(changeset, _attrs), do: changeset
+  defp require_margin(changeset, attrs),
+    do: Pricing.require_typed(changeset, :margin_value, attrs)
 
   # What the provider said was about the old code.
   defp forget_provider_answer(changeset) do
