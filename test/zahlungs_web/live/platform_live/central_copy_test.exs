@@ -126,6 +126,15 @@ defmodule ZahlungsWeb.PlatformLive.CentralCopyTest do
     assert central(ctx.operator) == []
   end
 
+  test "the margin is typed again for another kind", ctx do
+    socket = open(ctx.operator, ctx.org)
+    socket = event(socket, "change", form([ctx.a], %{"margin_value" => "1.500"}))
+    changes = %{"margin_type" => "percent", "margin_value" => "1.500"}
+    socket = event(socket, "change", form([ctx.a], changes))
+    refute html(socket) =~ ~r/margin_value\]" value="1\.500"/
+    assert html(socket) =~ ~r/id="copy-bill-fee"[^>]*value="1\.500"/
+  end
+
   test "a list that changed meanwhile is shown again", ctx do
     socket = open(ctx.operator, ctx.org)
     central_product_fixture(ctx.operator, %{"provider_code" => "B"})

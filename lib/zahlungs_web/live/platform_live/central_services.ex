@@ -28,7 +28,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
      socket
      |> assign(page_title: "Layanan pusat", account?: account != nil)
      |> assign(category: "", search: "", page: 1, per_page: @per_page)
-     |> assign(:price_update, nil)
+     |> assign(price_update: nil, asking_prices?: false)
      |> load()}
   end
 
@@ -91,8 +91,18 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
   def handle_event("page", %{"to" => to}, socket),
     do: {:noreply, socket |> assign(:page, max(1, to_int(to))) |> load()}
 
-  def handle_event("change", %{"product" => params}, socket),
-    do: {:noreply, typed(socket, Map.merge(socket.assigns.values, params), false)}
+  def handle_event("change", %{"product" => params}, socket) do
+    before = socket.assigns.values
+    values = Map.merge(before, params)
+
+    # A margin typed as rupiah means something else as a percent or a bill's fee.
+    values =
+      if margin_kind(values) == margin_kind(before),
+        do: values,
+        else: Map.put(values, "margin_value", "")
+
+    {:noreply, typed(socket, values, false)}
+  end
 
   def handle_event("save", %{"product" => params}, socket) do
     socket = typed(socket, Map.merge(socket.assigns.values, params), true)
@@ -118,23 +128,19 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
     end
   end
 
+  def handle_event("price_update", _params, %{assigns: %{asking_prices?: true}} = socket),
+    do: {:noreply, socket}
+
+  # SBI is asked product by product, which can outlast the browser's wait for
+  # an event (30 seconds, then it reloads the page).
   def handle_event("price_update", _params, socket) do
-    socket = assign(socket, :price_update, nil)
+    operator = socket.assigns.current_user
 
     {:noreply,
-     case CentralServices.price_update(socket.assigns.current_user) do
-       {:ok, %{rows: [], unanswered: 0}} ->
-         put_flash(socket, :info, "Tidak ada perubahan harga.")
-
-       {:ok, update} ->
-         assign(socket, :price_update, update)
-
-       {:error, :no_account} ->
-         put_flash(socket, :error, "Isi akun SBI dulu.")
-
-       {:error, _reason} ->
-         put_flash(socket, :error, "Harga SBI tidak bisa diambil. Coba lagi.")
-     end}
+     socket
+     |> clear_flash()
+     |> assign(price_update: nil, asking_prices?: true)
+     |> start_async(:price_update, fn -> CentralServices.price_update(operator) end)}
   end
 
   def handle_event("cancel_price_update", _params, socket),
@@ -168,6 +174,29 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
     {:noreply, load(socket)}
   end
 
+  @impl true
+  def handle_async(:price_update, result, socket) do
+    socket = assign(socket, :asking_prices?, false)
+
+    {:noreply,
+     case result do
+       {:ok, {:ok, %{rows: [], unanswered: 0}}} ->
+         put_flash(socket, :info, "Tidak ada perubahan harga.")
+
+       {:ok, {:ok, update}} ->
+         assign(socket, :price_update, update)
+
+       {:ok, {:error, :no_account}} ->
+         put_flash(socket, :error, "Isi akun SBI dulu.")
+
+       _error_or_exit ->
+         put_flash(socket, :error, "Harga SBI tidak bisa diambil. Coba lagi.")
+     end}
+  end
+
+  defp margin_kind(%{"category" => "tagihan"}), do: "bill"
+  defp margin_kind(values), do: values["margin_type"]
+
   defp search_catalog(socket, query) do
     case CentralServices.search_catalog(socket.assigns.current_user, query) do
       {:ok, items} ->
@@ -182,14 +211,15 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
   defp catalog_values(item) do
     cost = if item.category_hint == "tagihan", do: item.admin, else: item.price
 
-    %{
+    # What SBI doesn't say is left blank, not as the item picked before had it.
+    values = %{
       "name" => item.name,
       "provider_code" => item.code,
-      "category" => item.category_hint,
       "operator" => item.brand,
-      "cost" => cost && AmountInput.show(cost)
+      "cost" => AmountInput.show(cost)
     }
-    |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
+
+    if item.category_hint, do: Map.put(values, "category", item.category_hint), else: values
   end
 
   defp save(socket) do
@@ -331,7 +361,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
           variant="tonal"
           type="button"
           phx-click="price_update"
-          phx-disable-with="Mengambil harga..."
+          disabled={@asking_prices?}
         >
           Perbarui harga
         </.md_button>
@@ -340,6 +370,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
         </.md_button>
       </div>
 
+      <p :if={@asking_prices?} role="status" class="mt-3 text-body-md text-on-surface-variant">
+        Mengambil harga dari SBI. Bisa sampai beberapa menit.
+      </p>
       <section
         :if={@price_update}
         id="price-update"

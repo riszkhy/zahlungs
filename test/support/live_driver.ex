@@ -64,6 +64,24 @@ defmodule ZahlungsWeb.LiveDriver do
     socket
   end
 
+  @doc """
+  Waits for the view's `start_async/3` task `name` and delivers its result.
+  Only a `connected: true` mount starts one.
+  """
+  def async(%Socket{view: view} = socket, name) do
+    receive do
+      {:phoenix, :async_result, {_kind, {_ref, _cid, ^name, result}}} ->
+        handle_async(view, name, result, socket)
+    after
+      5_000 -> raise "no result from the async task #{inspect(name)}"
+    end
+  end
+
+  defp handle_async(view, name, result, socket) do
+    {:noreply, socket} = view.handle_async(name, result, reset_transient(socket))
+    socket
+  end
+
   @doc "Follows a patch to another live action of the same view, e.g. `/sales/:id`."
   def patch(%Socket{} = socket, action, params \\ %{}) do
     socket = reset_transient(socket)

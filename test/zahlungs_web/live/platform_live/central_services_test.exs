@@ -123,10 +123,20 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
 
   test "a percent margin, and a bill's fee", %{operator: operator} do
     socket = mount_live(Page, operator, action: :new)
+    # The number typed so far meant something else: "1.500" isn't 1,5%.
+    socket = event(socket, "change", form(%{"margin_value" => "1.500"}))
+    switched = form(%{"margin_type" => "percent", "margin_value" => "1.500"})
+    socket = event(socket, "change", switched)
+    refute html(socket) =~ ~s(value="1.500")
+    refute html(socket) =~ "Harga usaha:"
+
     percent = form(%{"margin_type" => "percent", "margin_value" => "2,5"})
-    assert socket |> event("change", percent) |> html() =~ "Rp 10.404"
+    socket = event(socket, "change", percent)
+    assert html(socket) =~ "Rp 10.404"
 
     bill = form(%{"category" => "tagihan", "cost" => "2.500", "margin_value" => "500"})
+    socket = event(socket, "change", bill)
+    refute html(socket) =~ "Rp 100.500"
     page = socket |> event("change", bill) |> html()
     assert page =~ "Biaya pengelola per bulan"
     assert page =~ "Rp 100.500"
@@ -175,10 +185,24 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
     socket = event(socket, "search_catalog", %{"q" => "three"})
     assert html(socket) =~ "THREE 10.000"
 
-    page = socket |> event("pick_catalog", %{"code" => "T10"}) |> html()
+    socket = event(socket, "pick_catalog", %{"code" => "T10"})
+    page = html(socket)
+    assert page =~ ~r/<option selected[^>]*value="tri"/
     assert page =~ ~s(value="THREE 10.000")
     assert page =~ ~s(value="T10")
     assert page =~ ~s(value="10.150")
+
+    # Nothing of the item picked before stays.
+    bare = %{
+      "Pulsa Reguler" => [%{"code" => "X1", "name" => "PULSA LAIN", "gangguan" => "Tidak"}]
+    }
+
+    StubClient.expect("pricelist", {:ok, 200, bare})
+    other = socket |> event("search_catalog", %{"q" => "lain"})
+    page = other |> event("pick_catalog", %{"code" => "X1"}) |> html()
+    assert page =~ ~s(value="X1")
+    refute page =~ ~s(value="10.150")
+    refute page =~ ~r/<option selected[^>]*value="tri"/
 
     # A bill's cost is SBI's admin fee per month.
     StubClient.expect("pricelist", {:ok, 200, pricelist()})
@@ -193,18 +217,23 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
   end
 
   test "prices from SBI are seen before they are saved", %{operator: operator} do
-    socket = mount_live(Page, operator)
-    socket = event(socket, "price_update")
+    ask = &(&1 |> event("price_update") |> async(:price_update))
+    socket = ask.(mount_live(Page, operator, connected: true))
     assert flash(socket, :error) == "Isi akun SBI dulu."
 
     central_account_fixture(operator)
     central_product_fixture(operator, %{"name" => "Pulsa A", "provider_code" => "A"})
     central_product_fixture(operator, %{"name" => "Pulsa B", "provider_code" => "B"})
     central_product_fixture(operator, %{"name" => "Pulsa C", "provider_code" => "C"})
-    socket = mount_live(Page, operator)
+    socket = mount_live(Page, operator, connected: true)
 
+    # SBI may take minutes: the page waits without blocking, and asks once.
     sbi_prices(%{"A" => 10_300, "B" => {10_150, "kosong"}})
-    shown = event(socket, "price_update")
+    waiting = event(socket, "price_update")
+    assert html(waiting) =~ "Mengambil harga dari SBI"
+    shown = waiting |> event("price_update") |> async(:price_update)
+    refute_receive {:phoenix, :async_result, _second}, 200
+    refute html(shown) =~ "Mengambil harga dari SBI"
     page = html(shown)
     assert page =~ "Perubahan dari SBI (2 produk)"
     assert page =~ "Modal Rp 10.150 → Rp 10.300"
@@ -224,11 +253,15 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
     assert saved |> event("apply_price_update") |> flash(:info) == nil
 
     sbi_prices(%{"A" => 10_300, "B" => {10_150, "kosong"}, "C" => 10_150})
-    assert saved |> event("price_update") |> flash(:info) == "Tidak ada perubahan harga."
+    assert saved |> ask.() |> flash(:info) == "Tidak ada perubahan harga."
 
     sbi_prices(%{})
 
-    assert saved |> event("price_update") |> flash(:error) ==
+    assert saved |> ask.() |> flash(:error) ==
              "Harga SBI tidak bisa diambil. Coba lagi."
+
+    {:noreply, crashed} = Page.handle_async(:price_update, {:exit, :boom}, waiting)
+    assert flash(crashed, :error) == "Harga SBI tidak bisa diambil. Coba lagi."
+    refute html(crashed) =~ "Mengambil harga dari SBI"
   end
 end

@@ -111,6 +111,12 @@ defmodule Zahlungs.CentralServices.Product do
       greater_than_or_equal_to: 0,
       message: "tidak boleh negatif"
     )
+    |> validate_change(:margin_value, fn :margin_value, value ->
+      # The column keeps two decimals and would round the rest unnoticed.
+      if Decimal.equal?(Decimal.round(value, 2), value),
+        do: [],
+        else: [margin_value: "paling banyak 2 angka di belakang koma"]
+    end)
     |> then(fn changeset ->
       value = get_field(changeset, :margin_value)
 

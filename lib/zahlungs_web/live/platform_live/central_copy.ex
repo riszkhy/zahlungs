@@ -72,7 +72,15 @@ defmodule ZahlungsWeb.PlatformLive.CentralCopy do
     {:noreply, assign(socket, :ticked, ticked)}
   end
 
-  def handle_event("change", %{"copy" => params}, socket), do: {:noreply, typed(socket, params)}
+  # A margin typed as rupiah means something else as a percent.
+  def handle_event("change", %{"copy" => params}, socket) do
+    before = socket.assigns.values["margin_type"]
+    socket = typed(socket, params)
+
+    if socket.assigns.values["margin_type"] == before,
+      do: {:noreply, socket},
+      else: {:noreply, update(socket, :values, &Map.put(&1, "margin_value", ""))}
+  end
 
   def handle_event("save", %{"copy" => params}, socket) do
     socket = typed(socket, params)

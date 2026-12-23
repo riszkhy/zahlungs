@@ -170,6 +170,12 @@ defmodule Zahlungs.CentralServicesTest do
       # Not read as 0, which would sell at cost.
       assert product_errors(operator, %{"margin_value" => " "}).margin_value == ["wajib diisi"]
 
+      # The column keeps two; 0.004% would become 0.
+      for value <- ["2.505", "0.004"] do
+        assert product_errors(operator, %{"margin_type" => "percent", "margin_value" => value}).margin_value ==
+                 ["paling banyak 2 angka di belakang koma"]
+      end
+
       assert Map.has_key?(product_errors(operator, %{"category" => "entah"}), :category)
       assert Map.has_key?(product_errors(operator, %{"operator" => "entah"}), :operator)
       assert {:ok, []} = CentralServices.list_products(operator)
