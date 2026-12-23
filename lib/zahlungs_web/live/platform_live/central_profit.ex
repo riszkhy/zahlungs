@@ -10,6 +10,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralProfit do
   alias Zahlungs.{LocalTime, Services}
   alias Zahlungs.Services.CentralProfit
 
+  # How many days of decided failures are linked; the rest are counted.
+  @dates_shown 10
+
   @impl true
   def mount(_params, _session, socket),
     do: {:ok, assign(socket, page_title: "Laporan untung")}
@@ -91,6 +94,8 @@ defmodule ZahlungsWeb.PlatformLive.CentralProfit do
   attr :report, :map, required: true
 
   defp figures(assigns) do
+    assigns = assign(assigns, :dates_shown, @dates_shown)
+
     ~H"""
     <p :if={@report.count == 0} class="mt-6 text-body-md text-on-surface-variant">
       Belum ada layanan berhasil pada rentang ini.
@@ -108,16 +113,29 @@ defmodule ZahlungsWeb.PlatformLive.CentralProfit do
       <.rows id="profit-categories" title="Per kategori" rows={labelled(@report.by_category)} />
     </div>
 
-    <ul id="profit-notes" class="mt-6 max-w-xl space-y-2 text-body-md text-on-surface-variant empty:hidden">
+    <ul
+      :if={@report.unknown_cost + @report.decided_failures.count + @report.in_review > 0}
+      id="profit-notes"
+      class="mt-6 max-w-xl space-y-2 text-body-md text-on-surface-variant"
+    >
       <li :if={@report.unknown_cost > 0}>
         {@report.unknown_cost} transaksi berhasil belum tercatat modalnya, jadi tidak dihitung.
       </li>
       <li :if={@report.decided_failures.count > 0}>
         {@report.decided_failures.count} layanan digagalkan lewat keputusan. Bila SBI tetap memotong, rugi
-        sampai {format_price(@report.decided_failures.cost)}.
-        <.link navigate={~p"/platform/services/reconcile"} class="text-primary underline">
-          Cek di Rekonsiliasi SBI
+        sampai {format_price(@report.decided_failures.cost)}{if @report.decided_failures.unknown_cost > 0,
+          do: ", ditambah #{@report.decided_failures.unknown_cost} yang modalnya belum tercatat"}.
+        Cek di Rekonsiliasi SBI:
+        <.link
+          :for={date <- Enum.take(@report.decided_failures.dates, @dates_shown)}
+          navigate={~p"/platform/services/reconcile?#{[tanggal: Date.to_iso8601(date)]}"}
+          class="mr-2 whitespace-nowrap text-primary underline"
+        >
+          {Calendar.strftime(date, "%d %b %Y")}
         </.link>
+        <span :if={length(@report.decided_failures.dates) > @dates_shown}>
+          dan {length(@report.decided_failures.dates) - @dates_shown} tanggal lain
+        </span>
       </li>
       <li :if={@report.in_review > 0}>
         {@report.in_review} layanan bertentangan dengan jawaban SBI, jadi angka bisa berubah.

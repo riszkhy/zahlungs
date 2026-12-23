@@ -127,8 +127,13 @@ defmodule ZahlungsWeb.PlatformLive.CentralProfitTest do
     assert page =~ "1 layanan digagalkan lewat keputusan"
     assert page =~ "rugi sampai Rp 10.150"
     assert page =~ "1 layanan bertentangan dengan jawaban SBI"
-    assert html(socket) =~ ~s(href="/platform/services/reconcile")
+    assert html(socket) =~ ~s(href="/platform/services/reconcile?tanggal=2020-01-15")
+    assert page =~ "15 Jan 2020"
     assert html(socket) =~ ~s(href="/platform/services/transactions")
+  end
+
+  test "without anything left out there are no notes", ctx do
+    refute html(open(ctx)) =~ "profit-notes"
   end
 
   test "dates that are no range say so, without figures", ctx do

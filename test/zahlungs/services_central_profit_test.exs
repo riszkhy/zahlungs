@@ -138,7 +138,22 @@ defmodule Zahlungs.ServicesCentralProfitTest do
     report = report(ctx)
     assert report.decided_failures.count == 3
     assert Decimal.equal?(report.decided_failures.cost, 30_450)
+    assert report.decided_failures.dates == [@day]
+    assert report.decided_failures.unknown_cost == 0
     assert sums(report) == [0, 0, 0, 0]
+  end
+
+  test "decided failures name their days, and those without a cost", ctx do
+    next = Date.add(@day, 1)
+
+    for {day, cost} <- [{next, 10_150}, {@day, nil}, {next, 10_150}] do
+      service = sold(ctx, :success, inserted_at: local(~T[00:00:00], day), provider_cost: cost)
+      act(ctx, service, "correct_failed", %{"reason" => "uji"})
+    end
+
+    failures = report(ctx, @day, next).decided_failures
+    assert %{count: 3, unknown_cost: 1, dates: [@day, ^next]} = failures
+    assert Decimal.equal?(failures.cost, 20_300)
   end
 
   test "a correction shows at once", ctx do

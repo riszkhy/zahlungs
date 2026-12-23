@@ -24,8 +24,9 @@ defmodule Zahlungs.Services.CentralProfit do
       the successes, and the same per row of `by_organization` (`id`, `name`)
       and `by_category` (`category`), the largest profit first;
     * `unknown_cost` — successes without a recorded cost, in none of the sums;
-    * `decided_failures` — `%{count, cost}` of failures a person decided
-      (review, correction or mark). The organization got its balance back, but
+    * `decided_failures` — `%{count, cost, unknown_cost, dates}` of failures a
+      person decided (review, correction or mark), `dates` being the days they
+      were made. The organization got its balance back, but
       the provider may have kept the money: only its history knows, so it is
       named and not subtracted;
     * `in_review` — those contradicted by the provider, undecided yet.
@@ -107,15 +108,30 @@ defmodule Zahlungs.Services.CentralProfit do
     %{count: count, price: sum.(:price), cost: sum.(:cost), profit: sum.(:profit)}
   end
 
+  # Few, for each took a person: read as rows, for their local days.
   defp decided_failures(central) do
-    Repo.one(
-      from t in central,
-        where: t.status == "failed" and is_nil(t.review_reason),
-        where:
-          not is_nil(t.reviewed_at) or not is_nil(t.corrected_at) or not is_nil(t.resolved_by_id),
-        select: %{count: count(t.id), cost: coalesce(sum(t.provider_cost), 0)}
-    )
-    |> Map.update!(:cost, &Decimal.new/1)
+    rows =
+      Repo.all(
+        from t in central,
+          where: t.status == "failed" and is_nil(t.review_reason),
+          where:
+            not is_nil(t.reviewed_at) or not is_nil(t.corrected_at) or
+              not is_nil(t.resolved_by_id),
+          order_by: t.inserted_at,
+          select: {t.inserted_at, t.provider_cost}
+      )
+
+    costs = for {_at, %Decimal{} = cost} <- rows, do: cost
+
+    %{
+      count: length(rows),
+      cost: Enum.reduce(costs, Decimal.new(0), &Decimal.add/2),
+      unknown_cost: length(rows) - length(costs),
+      dates:
+        rows
+        |> Enum.map(fn {at, _cost} -> at |> LocalTime.to_local() |> NaiveDateTime.to_date() end)
+        |> Enum.dedup()
+    }
   end
 
   defp count(query), do: Repo.aggregate(query, :count)

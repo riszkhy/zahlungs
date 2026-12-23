@@ -446,5 +446,25 @@ defmodule Zahlungs.ServiceWalletsTest do
       for user <- [user_fixture(), admin_fixture_of(default_org())],
           do: assert(ServiceWallets.count_low(user) == {:error, :not_platform_admin})
     end
+
+    test "the operator's filter follows the same rule at every edge" do
+      operator = superadmin_fixture()
+      word = word()
+
+      for {balance, limit} <- [{1, 0}, {0, 0}, {-1, 0}, {0, 5}, {-5, 5}, {4, 5}, {5, 5}, {6, 5}] do
+        org = central(organization_fixture(name: "#{word} #{balance} #{limit}"))
+        Repo.update_all(where(Organization, id: ^org.id), set: [low_balance_limit: limit])
+        top_up!(operator, org, "10")
+
+        attrs = %{"amount" => "#{balance - 10}", "note" => "uji"}
+        {:ok, _} = ServiceWallets.correct(operator, org.id, attrs)
+      end
+
+      {:ok, all} = ServiceWallets.list_wallets(operator, search: word)
+      {:ok, low} = ServiceWallets.list_wallets(operator, search: word, low_only: true)
+      names = fn rows -> rows |> Enum.map(& &1.organization.name) |> Enum.sort() end
+      assert length(low) == 5
+      assert names.(low) == names.(Enum.filter(all, & &1.level))
+    end
   end
 end

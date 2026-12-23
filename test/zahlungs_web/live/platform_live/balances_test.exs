@@ -393,12 +393,21 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       assert text(socket) =~ "Habis"
       assert text(socket) =~ "Perlu diisi (#{before + 2})"
 
-      socket = event(socket, "toggle_low")
+      # The filter is in the address, so it is still on after topping one up.
+      assert socket |> event("toggle_low") |> live_redirect() ==
+               "/platform/balances?perlu_diisi=1"
+
+      on = %{"perlu_diisi" => "1"}
+      socket = ZahlungsWeb.LiveDriver.patch(socket, :index, on)
       assert ids.(socket) == [empty.id, low.id]
+      assert html(socket) =~ "/platform/balances/#{low.id}?perlu_diisi=1"
+      page = ZahlungsWeb.LiveDriver.patch(socket, :show, Map.put(on, "id", "#{low.id}"))
+      assert html(page) =~ ~s(href="/platform/balances?perlu_diisi=1")
       assert socket |> event("search", %{"q" => "A #{word}"}) |> ids.() == [low.id]
       none = event(socket, "search", %{"q" => "C #{word}"})
-      assert text(none) =~ "Tidak ada usaha yang perlu diisi."
-      assert none |> event("toggle_low") |> ids.() == [enough.id]
+      assert text(none) =~ "Tidak ada usaha dengan nama itu yang perlu diisi."
+      assert none |> event("toggle_low") |> live_redirect() == "/platform/balances"
+      assert none |> ZahlungsWeb.LiveDriver.patch(:index) |> ids.() == [enough.id]
     end
 
     test "an organization's page shows its tag and limit, not a way to change it" do

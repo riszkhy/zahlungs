@@ -46,8 +46,19 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   end
 
   @impl true
-  def handle_params(params, _url, socket),
-    do: {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  def handle_params(params, _url, socket) do
+    # In the address, so topping one up and coming back keeps the filter.
+    socket = assign(socket, :low_only?, params["perlu_diisi"] == "1")
+    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  defp list_path(true = _low_only?), do: ~p"/platform/balances?perlu_diisi=1"
+  defp list_path(false), do: ~p"/platform/balances"
+
+  defp show_path(organization, true = _low_only?),
+    do: ~p"/platform/balances/#{organization.id}?perlu_diisi=1"
+
+  defp show_path(organization, false), do: ~p"/platform/balances/#{organization.id}"
 
   defp apply_action(socket, :index, _params) do
     socket
@@ -76,7 +87,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     do: {:noreply, socket |> assign(:search, search) |> load_list()}
 
   def handle_event("toggle_low", _params, socket),
-    do: {:noreply, socket |> update(:low_only?, &(not &1)) |> load_list()}
+    do: {:noreply, push_patch(socket, to: list_path(not socket.assigns.low_only?))}
 
   def handle_event("page", %{"to" => to}, socket),
     do: {:noreply, assign_page(socket, socket.assigns.organization.id, to)}
@@ -321,7 +332,8 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   defp status_tone("suspended"), do: "error"
   defp status_tone(_rejected), do: "neutral"
 
-  defp empty_text(true = _low_only?, _search), do: "Tidak ada usaha yang perlu diisi."
+  defp empty_text(true = _low_only?, ""), do: "Tidak ada usaha yang perlu diisi."
+  defp empty_text(true, _search), do: "Tidak ada usaha dengan nama itu yang perlu diisi."
   defp empty_text(false, ""), do: "Belum ada usaha aktif."
   defp empty_text(false, _search), do: "Tidak ada usaha dengan nama itu."
 
@@ -403,7 +415,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       >
         <li :for={row <- @rows} id={"wallet-#{row.organization.id}"}>
           <.link
-            navigate={~p"/platform/balances/#{row.organization.id}"}
+            navigate={show_path(row.organization, @low_only?)}
             class="md-state flex min-h-[56px] items-center gap-3 px-4 py-3"
           >
             <span class="min-w-0 flex-1 break-words text-title-sm">{row.organization.name}</span>
@@ -427,7 +439,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   def render(%{live_action: :show} = assigns) do
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
-      <.md_button variant="text" navigate={~p"/platform/balances"} class="-ml-3">
+      <.md_button variant="text" navigate={list_path(@low_only?)} class="-ml-3">
         <:icon><.md_icon name="arrow_back" class="size-5" /></:icon>
         Saldo usaha
       </.md_button>
