@@ -586,6 +586,9 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     |> Enum.map_join(" ", &Enum.join/1)
   end
 
+  defp not_sellable,
+    do: "Layanan belum aktif di toko ini. Minta admin menghubungi pengelola Zahlungs."
+
   defp error_message(:payment_method_off),
     do: "Metode pembayaran ini tidak aktif. Pilih yang lain."
 
@@ -594,8 +597,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
 
   defp error_message(:no_open_shift), do: "Buka shift dulu di Cashier."
 
-  defp error_message(:no_deposit_account),
-    do: "Toko ini belum punya akun deposit aktif. Minta admin mengaturnya."
+  defp error_message(:no_deposit_account), do: not_sellable()
 
   defp error_message(:insufficient_balance), do: "Saldo tidak cukup, hubungi admin."
   defp error_message(:central), do: "Hubungi pengelola Zahlungs."
@@ -729,7 +731,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
       :if={@shift && not @sellable}
       class="mt-6 !bg-warning-container text-body-md text-on-warning-container"
     >
-      Toko ini belum punya akun deposit aktif. Minta admin mengaturnya di menu Deposit.
+      {not_sellable()}
     </.md_card>
 
     <.md_card

@@ -19,7 +19,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   import ZahlungsWeb.ServiceWalletEntries, only: [assign_page: 3, entries: 1]
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
-  alias Zahlungs.{ServiceWallets, TopupAccounts, TopupRequests}
+  alias Zahlungs.{Deposits, ServiceWallets, TopupAccounts, TopupRequests}
   alias Zahlungs.TopupRequests.Proofs
   alias ZahlungsWeb.{AmountInput, WalletLevel}
 
@@ -37,6 +37,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
      |> assign(page_title: "Saldo layanan", organization_id: organization_id)
      |> assign(page: 1, requests_page: 1, asking: nil, pending_proof: nil, limiting: nil)
      |> assign(:accounts, TopupAccounts.list(active_only: true))
+     |> assign(:own_accounts?, Deposits.any_account?())
      |> allow_upload(:proof,
        accept: ~w(.jpg .jpeg .png .webp),
        max_entries: 1,
@@ -275,16 +276,20 @@ defmodule ZahlungsWeb.ServiceWalletLive do
       "Masih ada #{TopupRequests.max_pending()} pengajuan yang menunggu. " <>
         "Tunggu keputusannya atau batalkan salah satu."
 
+  defp usage_text(true = _central?, _own_accounts?),
+    do: "Setiap layanan memotong saldo ini sebesar harga usahanya. Kalau gagal, saldo kembali."
+
+  defp usage_text(false, true = _own_accounts?),
+    do: "Saldo ini belum dipakai untuk layanan. Layanan masih memotong akun deposit Anda sendiri."
+
+  defp usage_text(false, false),
+    do: "Layanan belum diaktifkan untuk usaha Anda. Hubungi pengelola Zahlungs."
+
   @impl true
   def render(assigns) do
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
-      <.md_button variant="text" navigate={~p"/admin/deposits"} class="-ml-3">
-        <:icon><.md_icon name="arrow_back" class="size-5" /></:icon>
-        Deposit
-      </.md_button>
-
-      <div class="mt-2 flex flex-wrap items-end justify-between gap-4">
+      <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 class="text-title-lg">Saldo layanan</h1>
           <p
@@ -317,11 +322,11 @@ defmodule ZahlungsWeb.ServiceWalletLive do
         <.md_button variant="text" type="button" phx-click="open_limit">Ubah</.md_button>
       </p>
       <p class="mt-3 max-w-xl rounded-md3-md bg-surface-container-highest px-4 py-2 text-body-md text-on-surface-variant">
-        {if @wallet.central?,
-          do: "Setiap layanan memotong saldo ini sebesar harga usahanya. Kalau gagal, saldo kembali.",
-          else:
-            "Saldo ini belum dipakai untuk layanan. Layanan masih memotong akun deposit Anda sendiri."}
+        {usage_text(@wallet.central?, @own_accounts?)}
       </p>
+      <.md_button :if={@own_accounts?} variant="text" navigate={~p"/admin/deposits"} class="-ml-3 mt-1">
+        Akun deposit sendiri
+      </.md_button>
 
       <section :if={@requests_total > 0}>
         <h2 class="mt-6 text-title-md">Pengajuan</h2>

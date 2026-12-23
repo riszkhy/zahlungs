@@ -146,29 +146,25 @@ defmodule ZahlungsWeb.StoreLiveTest do
       assert Stores.get_store!(store.id).name == "Nama Baru"
     end
 
-    test "picks the deposit account the store sells services from", %{admin: admin} do
+    test "the deposit account is not the admin's to pick", %{admin: admin} do
       store = store_fixture()
-      active = deposit_account_fixture()
-      inactive = deposit_account_fixture(%{active: false})
+      [own, other] = [deposit_account_fixture(), deposit_account_fixture()]
+      assign_account(store, own)
 
       socket = mount_live(StoreLive.Index, admin, action: :edit, params: %{"id" => "#{store.id}"})
-      rendered = html(socket)
+      refute html(socket) =~ "Akun deposit"
+      refute html(socket) =~ own.name
 
-      assert rendered =~ "Akun deposit"
-      assert rendered =~ active.name
-      refute rendered =~ inactive.name
-
-      socket =
-        event(socket, "save", %{
-          "store" => %{
-            "name" => store.name,
-            "code" => store.code,
-            "deposit_account_id" => active.id
-          }
-        })
+      # A crafted field is ignored, and the rest of the save keeps the account.
+      params = %{"name" => "Nama Baru", "code" => store.code, "deposit_account_id" => other.id}
+      socket = event(socket, "save", %{"store" => params})
 
       assert flash(socket, :info) == "Toko disimpan."
-      assert Stores.get_store!(store.id).deposit_account_id == active.id
+
+      assert %{name: "Nama Baru", deposit_account_id: account_id} = Stores.get_store!(store.id)
+      assert account_id == own.id
+
+      refute StoreLive.Register |> mount_live(admin) |> html() =~ "Akun deposit"
     end
 
     test "deactivates and reactivates a store", %{admin: admin} do

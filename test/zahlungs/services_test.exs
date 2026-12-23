@@ -335,7 +335,7 @@ defmodule Zahlungs.ServicesTest do
       assert Services.record(elsewhere, ctx.product.id, cash("12000")) ==
                {:error, :no_deposit_account}
 
-      {:ok, _} = Zahlungs.Deposits.update_account(ctx.account, %{active: false})
+      change_deposit_account(ctx.account, %{active: false})
 
       assert Services.record(ctx.cashier, ctx.product.id, cash("12000")) ==
                {:error, :no_deposit_account}

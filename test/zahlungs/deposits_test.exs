@@ -10,29 +10,14 @@ defmodule Zahlungs.DepositsTest do
   import Zahlungs.StoresFixtures
   import Zahlungs.ServicesFixtures
 
-  alias Zahlungs.{Deposits, Services, Shifts, Stores}
+  alias Zahlungs.{Deposits, Services, Shifts}
+  alias Zahlungs.Deposits.Account
 
   describe "accounts" do
-    test "creates and renames an account; names are unique per organization" do
-      name = "Pusat #{System.unique_integer([:positive])}"
-
-      assert {:ok, account} = Deposits.create_account(%{name: name})
-      assert account.active
-
-      assert {:error, changeset} = Deposits.create_account(%{name: name})
-      assert errors_on(changeset)[:name]
-
-      other = organization_fixture()
-      assert {:ok, _} = in_org(other, fn -> Deposits.create_account(%{name: name}) end)
-
-      assert {:ok, renamed} = Deposits.update_account(account, %{name: name <> " baru"})
-      assert renamed.name == name <> " baru"
-    end
-
     test "a name of spaces only is refused, not a crash" do
       account = deposit_account_fixture()
 
-      assert {:error, changeset} = Deposits.update_account(account, %{name: "   "})
+      changeset = Account.changeset(account, %{name: "   "})
       assert errors_on(changeset)[:name]
     end
 
@@ -41,38 +26,9 @@ defmodule Zahlungs.DepositsTest do
 
       refute other.id in Enum.map(Deposits.list_accounts(), & &1.id)
       assert_raise Ecto.NoResultsError, fn -> Deposits.get_account!(other.id) end
-    end
-
-    test "account_options lists active accounts only" do
-      active = deposit_account_fixture()
-      inactive = deposit_account_fixture(%{active: false})
-      ids = Enum.map(Deposits.account_options(), fn {_name, id} -> id end)
-
-      assert active.id in ids
-      refute inactive.id in ids
-      assert Deposits.active_account?(active.id)
-      refute Deposits.active_account?(inactive.id)
-      refute Deposits.active_account?(nil)
-    end
-  end
-
-  describe "a store's account" do
-    test "a store takes only an active account of its own organization" do
-      store = default_store()
-      active = deposit_account_fixture()
-      inactive = deposit_account_fixture(%{active: false})
-      foreign = in_org(organization_fixture(), fn -> deposit_account_fixture() end)
-
-      assert {:ok, store} = Stores.update_store(store, %{deposit_account_id: active.id})
-      assert store.deposit_account_id == active.id
-
-      for account <- [inactive, foreign] do
-        assert {:error, changeset} = Stores.update_store(store, %{deposit_account_id: account.id})
-        assert "akun deposit tidak aktif" in errors_on(changeset).deposit_account_id
-      end
-
-      assert {:ok, store} = Stores.update_store(store, %{deposit_account_id: nil})
-      assert is_nil(store.deposit_account_id)
+      refute Deposits.any_account?()
+      deposit_account_fixture()
+      assert Deposits.any_account?()
     end
   end
 
@@ -201,7 +157,7 @@ defmodule Zahlungs.DepositsTest do
       assert_money(Deposits.estimated_balance(ctx.account), "-10150")
       assert_money(Deposits.estimated_balance(other), "0")
 
-      {:ok, _} = Deposits.update_account(other, %{active: false})
+      change_deposit_account(other, %{active: false})
 
       assert Services.record(ctx.cashier, service_product_fixture().id, %{
                "customer_ref" => "081234567890",
@@ -239,7 +195,7 @@ defmodule Zahlungs.DepositsTest do
   end
 
   describe "api mode" do
-    alias Zahlungs.Deposits.{Account, Credentials}
+    alias Zahlungs.Deposits.Credentials
     alias Zahlungs.Services.Provider
 
     test "credentials are stored encrypted and read back" do
@@ -257,40 +213,40 @@ defmodule Zahlungs.DepositsTest do
     test "saving without re-entering the credentials keeps them" do
       account = api_account_fixture()
 
-      assert {:ok, renamed} =
-               Deposits.update_account(account, %{
-                 "name" => "Baru #{System.unique_integer([:positive])}",
-                 "credentials" => %{"secret" => ""}
-               })
+      renamed =
+        change_deposit_account(account, %{
+          "name" => "Baru #{System.unique_integer([:positive])}",
+          "credentials" => %{"secret" => ""}
+        })
 
       assert Deposits.provider(renamed) == {:ok, Provider.Fake, %{"secret" => "rahasia-uji"}}
     end
 
     test "api mode needs a known provider and its credentials" do
-      assert {:error, changeset} =
-               Deposits.create_account(%{
-                 "name" => "A #{System.unique_integer([:positive])}",
-                 "mode" => "api",
-                 "provider" => "nope",
-                 "credentials" => %{"secret" => "x"}
-               })
+      changeset =
+        Account.changeset(%Account{}, %{
+          "name" => "A #{System.unique_integer([:positive])}",
+          "mode" => "api",
+          "provider" => "nope",
+          "credentials" => %{"secret" => "x"}
+        })
 
       assert errors_on(changeset)[:provider]
 
-      assert {:error, changeset} =
-               Deposits.create_account(%{
-                 "name" => "B #{System.unique_integer([:positive])}",
-                 "mode" => "api",
-                 "provider" => "fake"
-               })
+      changeset =
+        Account.changeset(%Account{}, %{
+          "name" => "B #{System.unique_integer([:positive])}",
+          "mode" => "api",
+          "provider" => "fake"
+        })
 
       assert errors_on(changeset)[:credentials]
 
-      assert {:error, changeset} =
-               Deposits.create_account(%{
-                 "name" => "C #{System.unique_integer([:positive])}",
-                 "mode" => "x"
-               })
+      changeset =
+        Account.changeset(%Account{}, %{
+          "name" => "C #{System.unique_integer([:positive])}",
+          "mode" => "x"
+        })
 
       assert errors_on(changeset)[:mode]
     end
@@ -308,8 +264,8 @@ defmodule Zahlungs.DepositsTest do
       account = api_account_fixture()
       assert account.callback_token =~ ~r/^[A-Za-z0-9_-]{40,}$/
 
-      {:ok, again} =
-        Deposits.update_account(account, %{"name" => "Lagi #{System.unique_integer([:positive])}"})
+      again =
+        change_deposit_account(account, %{"name" => "Lagi #{System.unique_integer([:positive])}"})
 
       assert again.callback_token == account.callback_token
 

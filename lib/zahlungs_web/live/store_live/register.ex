@@ -111,7 +111,6 @@ defmodule ZahlungsWeb.StoreLive.Register do
       <.form for={@store_form} id="branch-store-form" phx-change="validate_store" phx-submit="next">
         <.store_fields
           form={@store_form}
-          deposit_account_options={Zahlungs.Deposits.account_options()}
           org_business_type={Zahlungs.Organizations.business_type(@current_user.organization_id)}
         />
 

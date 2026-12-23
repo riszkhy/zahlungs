@@ -826,7 +826,7 @@ defmodule Zahlungs.ServicesApiTest do
 
     test "switching the account to manual leaves pending api services to the provider", ctx do
       tx = record_pulsa(ctx, "081234567899")
-      {:ok, _} = Zahlungs.Deposits.update_account(ctx.account, %{"mode" => "manual"})
+      change_deposit_account(ctx.account, %{"mode" => "manual"})
 
       assert Services.mark_success(tx, ctx.cashier, nil) == {:error, :not_manual}
 
@@ -875,7 +875,7 @@ defmodule Zahlungs.ServicesApiTest do
 
       manual_cashier = user_fixture()
       manual_shift = shift_fixture(manual_cashier, "0")
-      {:ok, _} = Zahlungs.Deposits.update_account(ctx.account, %{"mode" => "manual"})
+      change_deposit_account(ctx.account, %{"mode" => "manual"})
 
       {:ok, _} =
         Services.record(manual_cashier, ctx.pulsa.id, %{

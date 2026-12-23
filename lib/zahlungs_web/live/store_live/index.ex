@@ -189,7 +189,6 @@ defmodule ZahlungsWeb.StoreLive.Index do
       <.form for={@form} id="store-form" phx-change="validate" phx-submit="save">
         <.store_fields
           form={@form}
-          deposit_account_options={Zahlungs.Deposits.account_options()}
           org_business_type={@org_type}
         />
 

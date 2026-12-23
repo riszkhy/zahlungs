@@ -52,10 +52,12 @@ defmodule ZahlungsWeb.ServiceLiveTest do
       refute rendered =~ "Catat dan terima uang"
     end
 
-    test "without a deposit account it says the admin must set one up" do
+    test "without a deposit account it says who starts them" do
       rendered = ServiceLive.Index |> mount_live(user_on_shift_fixture()) |> html()
 
-      assert rendered =~ "belum punya akun deposit aktif"
+      assert rendered =~
+               "Layanan belum aktif di toko ini. Minta admin menghubungi pengelola Zahlungs."
+
       refute rendered =~ "Catat dan terima uang"
     end
   end

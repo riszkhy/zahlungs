@@ -9,10 +9,6 @@ defmodule ZahlungsWeb.StoreLive.FormFields do
 
   attr :form, Phoenix.HTML.Form, required: true
 
-  attr :deposit_account_options, :list,
-    default: [],
-    doc: "active deposit accounts as `{name, id}`, for the PPOB services the store sells"
-
   attr :org_business_type, :string,
     default: "retail",
     doc: "the organization's type, which a store without its own follows"
@@ -38,13 +34,6 @@ defmodule ZahlungsWeb.StoreLive.FormFields do
     <p class="mt-1 text-xs text-gray-500">
       Tidak bisa diubah selama ada shift yang masih buka di cabang ini.
     </p>
-    <.input
-      field={@form[:deposit_account_id]}
-      type="select"
-      label="Akun deposit (untuk layanan PPOB)"
-      prompt="— Belum ada —"
-      options={@deposit_account_options}
-    />
 
     <div id="store-location" phx-hook="StoreLocation" class="mt-2 grid grid-cols-2 gap-3">
       <.input field={@form[:latitude]} type="text" label="Latitude" inputmode="decimal" />

@@ -2,19 +2,19 @@ defmodule ZahlungsWeb.DepositLive.Index do
   @moduledoc """
   Admin page for PPOB deposit accounts: each account with its estimated
   balance; per account, top-ups (from the admin's own drawer or from outside
-  it), reconciling against the provider's balance, and the entries.
+  it), reconciling against the provider's balance, and the entries. The accounts
+  themselves are the platform operator's to change (`PlatformLive.Deposits`).
   """
   use ZahlungsWeb, :live_view
 
   alias Zahlungs.{Deposits, Services, Shifts}
-  alias Zahlungs.Deposits.Account
   alias ZahlungsWeb.AmountInput
 
   @impl true
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(:page_title, "Deposit")
+     |> assign(:page_title, "Akun deposit sendiri")
      |> assign(:has_shift, Shifts.current_shift(socket.assigns.current_user) != nil)
      |> load_rows()}
   end
@@ -25,60 +25,15 @@ defmodule ZahlungsWeb.DepositLive.Index do
   end
 
   defp apply_action(socket, :index, _params),
-    do: assign(socket, account: nil, account_form: nil, reconcile: nil)
-
-  defp apply_action(socket, :new, _params) do
-    assign(socket,
-      account: %Account{},
-      account_form: to_form(Deposits.change_account(%Account{})),
-      reconcile: nil
-    )
-  end
-
-  defp apply_action(socket, :edit, %{"id" => id}) do
-    account = Deposits.get_account!(id)
-
-    assign(socket,
-      account: account,
-      account_form: to_form(Deposits.change_account(account)),
-      reconcile: nil
-    )
-  end
+    do: assign(socket, account: nil, reconcile: nil)
 
   defp apply_action(socket, :show, %{"id" => id}) do
     socket
-    |> assign(account: Deposits.get_account!(id), account_form: nil, reconcile: nil)
+    |> assign(account: Deposits.get_account!(id), reconcile: nil)
     |> load_account()
   end
 
   @impl true
-  def handle_event("validate_account", %{"account" => params}, socket) do
-    changeset =
-      socket.assigns.account |> Deposits.change_account(params) |> Map.put(:action, :validate)
-
-    {:noreply, assign(socket, :account_form, to_form(changeset))}
-  end
-
-  def handle_event("save_account", %{"account" => params}, socket) do
-    result =
-      case socket.assigns.account do
-        %Account{id: nil} -> Deposits.create_account(params)
-        account -> Deposits.update_account(account, params)
-      end
-
-    case result do
-      {:ok, account} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Akun deposit #{account.name} disimpan.")
-         |> load_rows()
-         |> push_patch(to: ~p"/admin/deposits")}
-
-      {:error, changeset} ->
-        {:noreply, assign(socket, :account_form, to_form(changeset))}
-    end
-  end
-
   def handle_event("topup", %{"topup" => params}, socket) do
     params = Map.update(params, "amount", "", &digits/1)
 
@@ -180,35 +135,6 @@ defmodule ZahlungsWeb.DepositLive.Index do
     )
   end
 
-  # The URL for the provider chosen in the form (saved or not): one that names
-  # the service itself has no token; another needs the account's token, which
-  # exists once the account is saved in api mode.
-  defp callback_url(account, form) do
-    chosen = %{account | provider: form_field(form, :provider)}
-
-    cond do
-      Deposits.callback_by_ref?(chosen) -> url(~p"/api/ppob/callback")
-      account.callback_token -> url(~p"/api/ppob/callback/#{account.callback_token}")
-      true -> nil
-    end
-  end
-
-  # A public credential as typed in this form, else as stored (for the stored
-  # provider only).
-  defp public_value(account, form, key) do
-    typed = get_in(form.params, ["credentials", key])
-
-    cond do
-      is_binary(typed) -> typed
-      credentials_kept?(account, form) -> Deposits.public_credential_values(account)[key]
-      true -> nil
-    end
-  end
-
-  # Stored credentials belong to the stored provider only.
-  defp credentials_kept?(account, form),
-    do: Deposits.credentials_saved?(account) and account.provider == form_field(form, :provider)
-
   # Amounts arrive as typed ("250.000", "250.000,00").
   defp digits(value), do: AmountInput.parse(value)
 
@@ -223,27 +149,21 @@ defmodule ZahlungsWeb.DepositLive.Index do
   defp review_message(:keep, _failed), do: "Transaksi tetap gagal."
   defp review_message(:success, _transaction), do: "Transaksi dijadikan berhasil."
 
-  defp form_field(form, field), do: Ecto.Changeset.get_field(form.source, field)
-
-  defp mode_options,
-    do: [
-      {"Manual (diproses di aplikasi penyedia)", "manual"},
-      {"API (Zahlungs mengirim ke penyedia)", "api"}
-    ]
-
   @impl true
   def render(assigns) do
     ~H"""
     <.header>
-      Deposit
+      Akun deposit sendiri
       <:subtitle>Saldo di penyedia PPOB; perkiraan dari isi ulang dikurangi modal layanan</:subtitle>
       <:actions>
         <.link navigate={~p"/admin/service-balance"} class="chip">Saldo layanan</.link>
-        <.link patch={~p"/admin/deposits/new"}><.button>Akun baru</.button></.link>
       </:actions>
     </.header>
 
-    <.table id="deposit-accounts" rows={@rows}>
+    <p :if={@rows == []} class="mt-4 text-sm text-gray-500">
+      Usaha Anda tidak punya akun deposit sendiri.
+    </p>
+    <.table :if={@rows != []} id="deposit-accounts" rows={@rows}>
       <:col :let={row} label="Akun">{row.account.name}</:col>
       <:col :let={row} label="Perkiraan saldo">{format_money(row.balance)}</:col>
       <:col :let={row} label="Status">
@@ -253,9 +173,6 @@ defmodule ZahlungsWeb.DepositLive.Index do
       </:col>
       <:action :let={row}>
         <.link patch={~p"/admin/deposits/#{row.account}"}>Buka</.link>
-      </:action>
-      <:action :let={row}>
-        <.link patch={~p"/admin/deposits/#{row.account}/edit"}>Ubah</.link>
       </:action>
     </.table>
 
@@ -381,75 +298,6 @@ defmodule ZahlungsWeb.DepositLive.Index do
       </div>
     </section>
 
-    <.modal :if={@account_form} id="deposit-account-modal" show on_cancel={JS.patch(~p"/admin/deposits")}>
-      <h3 class="text-lg font-semibold">{if @account.id, do: "Ubah akun deposit", else: "Akun deposit baru"}</h3>
-      <.form for={@account_form} id="deposit-account-form" phx-change="validate_account" phx-submit="save_account" class="mt-4">
-        <.input field={@account_form[:name]} type="text" label="Nama (mis. Pusat, Konter cabang 2)" required />
-        <.input field={@account_form[:mode]} type="select" label="Cara memproses layanan" options={mode_options()} />
-
-        <div :if={form_field(@account_form, :mode) == "api"}>
-          <.input
-            field={@account_form[:provider]}
-            type="select"
-            label="Penyedia"
-            prompt="Pilih penyedia"
-            options={Zahlungs.Services.Provider.options()}
-          />
-
-          <%!-- Secret credentials are write-only: the inputs start empty, and a blank one keeps what is stored. A public one (a member ID) shows its stored value. --%>
-          <div :for={{key, label, kind} <- Deposits.credential_fields(form_field(@account_form, :provider))} class="mt-2 text-sm">
-            <label for={"credential-#{key}"} class="block">
-              {label}
-              <span :if={kind == :secret and credentials_kept?(@account, @account_form)} class="text-xs text-gray-500">
-                (tersimpan, kosongkan bila tidak diganti)
-              </span>
-            </label>
-            <input
-              :if={kind == :text}
-              type="text"
-              name={"account[credentials][#{key}]"}
-              id={"credential-#{key}"}
-              value={public_value(@account, @account_form, key)}
-              autocomplete="off"
-              class="form-control"
-            />
-            <div :if={kind == :secret} class="flex items-center gap-2">
-              <%!-- The browser keeps what is typed: a re-render (every phx-change) would otherwise reset it to the empty value. --%>
-              <input
-                type="password"
-                name={"account[credentials][#{key}]"}
-                id={"credential-#{key}"}
-                phx-update="ignore"
-                value=""
-                autocomplete="new-password"
-                class="form-control min-w-0 flex-1"
-              />
-              <button
-                type="button"
-                phx-click={
-                  JS.toggle_attribute({"type", "text", "password"}, to: "#credential-#{key}")
-                  |> JS.toggle(to: "#show-#{key}")
-                  |> JS.toggle(to: "#hide-#{key}")
-                }
-                class="chip"
-                aria-controls={"credential-#{key}"}
-              >
-                <span id={"show-#{key}"}>Tampilkan</span>
-                <span id={"hide-#{key}"} class="hidden">Sembunyikan</span>
-              </button>
-            </div>
-          </div>
-
-          <p :if={callback_url(@account, @account_form)} class="mt-3 text-sm">
-            URL callback untuk penyedia:
-            <code class="block break-all rounded bg-gray-50 p-2 text-xs">{callback_url(@account, @account_form)}</code>
-          </p>
-        </div>
-
-        <.input field={@account_form[:active]} type="checkbox" label="Aktif" />
-        <div class="mt-6"><.button class="w-full">Simpan</.button></div>
-      </.form>
-    </.modal>
     """
   end
 end

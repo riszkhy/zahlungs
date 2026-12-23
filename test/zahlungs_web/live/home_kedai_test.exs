@@ -11,7 +11,7 @@ defmodule ZahlungsWeb.HomeKedaiTest do
   import Zahlungs.ShiftsFixtures
   import Zahlungs.StoresFixtures
 
-  alias Zahlungs.{Deposits, Tables, TableOrders}
+  alias Zahlungs.{Tables, TableOrders}
 
   setup do
     {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
@@ -72,7 +72,7 @@ defmodule ZahlungsWeb.HomeKedaiTest do
     test "a deactivated deposit account counts as none", %{conn: conn} = ctx do
       account = deposit_account_fixture()
       assign_account(ctx.store, account)
-      {:ok, _} = Deposits.update_account(account, %{active: false})
+      change_deposit_account(account, %{active: false})
 
       labels = conn |> shortcuts(ctx.cashier) |> Enum.map(&elem(&1, 0))
       assert "Penjualan" in labels

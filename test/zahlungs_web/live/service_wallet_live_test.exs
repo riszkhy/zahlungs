@@ -24,22 +24,34 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
     entry
   end
 
-  test "is for admins only, and the deposit page links to it", %{conn: conn} do
+  test "is for admins only, and the menu and the deposit page link to it", %{conn: conn} do
     {admin, cashier} = {admin(), user_fixture()}
     path = "/admin/service-balance"
 
     assert conn |> get(path) |> redirected_to() == "/users/log_in"
     assert build_conn() |> log_in_user(cashier) |> get(path) |> redirected_to() == "/"
 
-    assert build_conn() |> log_in_user(admin) |> get(path) |> html_response(200) =~
-             "Saldo layanan"
+    page = build_conn() |> log_in_user(admin) |> get(path) |> html_response(200)
+    assert page =~ ~r/href="#{path}"[^>]*>\s*Saldo layanan/
+    refute page =~ ~r/>\s*Deposit\s*</
 
     assert build_conn() |> log_in_user(admin) |> get("/admin/deposits") |> html_response(200) =~
              ~s(href="#{path}")
   end
 
-  test "without entries says so, and that services don't use the balance yet" do
+  test "without central services or an account, says who starts them" do
     page = ServiceWalletLive |> mount_live(admin()) |> html()
+
+    assert page =~ "Layanan belum diaktifkan untuk usaha Anda. Hubungi pengelola Zahlungs."
+    refute page =~ "/admin/deposits"
+  end
+
+  test "without entries says so, and that services don't use the balance yet" do
+    admin = admin()
+    Zahlungs.ServicesFixtures.deposit_account_fixture()
+    page = ServiceWalletLive |> mount_live(admin) |> html()
+
+    assert page =~ ~r/href="\/admin\/deposits"[^>]*>\s*Akun deposit sendiri/
 
     assert page =~ "Belum ada saldo."
 
@@ -460,11 +472,11 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
 
       assert home.() =~ "Saldo layanan habis: Rp 0"
       top_up!(ctx.operator, ctx.org, "100000", "x")
-      refute home.() =~ "Saldo layanan"
+      refute home.() =~ ~r/Saldo layanan (habis|menipis)/
       Repo.update_all(where(Organization, id: ^ctx.org.id), set: [service_source: "own"])
       attrs = %{"amount" => "-100000", "note" => "uji"}
       {:ok, _} = ServiceWallets.correct(ctx.operator, ctx.org.id, attrs)
-      refute home.() =~ "Saldo layanan"
+      refute home.() =~ ~r/Saldo layanan (habis|menipis)/
     end
   end
 end

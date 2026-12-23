@@ -47,58 +47,33 @@ defmodule ZahlungsWeb.DepositLiveTest do
       assert rendered =~ "Rp 500.000,00"
     end
 
-    test "a new account is saved" do
-      name = "Konter #{System.unique_integer([:positive])}"
+    test "are neither made nor changed here", %{conn: conn} do
+      admin = admin_fixture()
+      account = deposit_account_fixture()
 
-      socket =
-        DepositLive.Index
-        |> mount_live(admin_fixture(), action: :new)
-        |> event("save_account", %{"account" => %{"name" => name}})
+      for socket <- [mount_live(DepositLive.Index, admin), show(admin, account)] do
+        refute html(socket) =~ "Akun baru"
+        refute html(socket) =~ "/admin/deposits/#{account.id}/edit"
 
-      assert flash(socket, :info) =~ "disimpan"
-      assert live_redirect(socket) == "/admin/deposits"
-      assert Enum.any?(Deposits.list_accounts(), &(&1.name == name))
+        # A crafted event finds no handler.
+        assert_raise FunctionClauseError, fn ->
+          event(socket, "save_account", %{"account" => %{"name" => "Buatan"}})
+        end
+      end
+
+      conn = log_in_user(conn, admin)
+      assert conn |> get("/admin/deposits/#{account.id}/edit") |> html_response(404)
+      # "new" is now read as an account's id.
+      assert_error_sent(400, fn -> get(conn, "/admin/deposits/new") end)
+    end
+
+    test "without one, the page says where the balance is" do
+      rendered = DepositLive.Index |> mount_live(admin_fixture()) |> html()
+      assert rendered =~ "Usaha Anda tidak punya akun deposit sendiri."
     end
   end
 
   describe "an api account" do
-    test "the form asks for the provider's credentials and never shows them back" do
-      admin = admin_fixture()
-      name = "API #{System.unique_integer([:positive])}"
-
-      socket =
-        DepositLive.Index
-        |> mount_live(admin, action: :new)
-        |> event("validate_account", %{
-          "account" => %{"name" => name, "mode" => "api", "provider" => "fake"}
-        })
-
-      assert html(socket) =~ "Secret callback"
-
-      socket =
-        event(socket, "save_account", %{
-          "account" => %{
-            "name" => name,
-            "mode" => "api",
-            "provider" => "fake",
-            "credentials" => %{"secret" => "sangat-rahasia-123"}
-          }
-        })
-
-      assert flash(socket, :info) =~ "disimpan"
-      account = Enum.find(Deposits.list_accounts(), &(&1.name == name))
-      assert Deposits.api?(account)
-
-      rendered =
-        DepositLive.Index
-        |> mount_live(admin, action: :edit, params: %{"id" => "#{account.id}"})
-        |> html()
-
-      refute rendered =~ "sangat-rahasia-123"
-      assert rendered =~ "tersimpan"
-      assert rendered =~ "/api/ppob/callback/#{account.callback_token}"
-    end
-
     test "the connection is tested and the provider's balance fills the reconciling" do
       admin = admin_fixture()
       account = api_account_fixture()
@@ -121,125 +96,6 @@ defmodule ZahlungsWeb.DepositLiveTest do
 
       refute rendered =~ "Tes koneksi"
       refute rendered =~ "Ambil saldo dari penyedia"
-    end
-  end
-
-  describe "an SBI account" do
-    test "asks for SBI's credentials and shows the callback URL without a token" do
-      admin = admin_fixture()
-      name = "SBI #{System.unique_integer([:positive])}"
-      attrs = %{"name" => name, "mode" => "api", "provider" => "sbi"}
-
-      socket =
-        DepositLive.Index
-        |> mount_live(admin, action: :new)
-        |> event("validate_account", %{"account" => attrs})
-
-      rendered = html(socket)
-      assert rendered =~ "Member ID"
-      assert rendered =~ "PIN"
-      assert rendered =~ "Password"
-
-      credentials = %{"member_id" => "MM77", "pin" => "4321", "password" => "kata-sandi-sbi"}
-      event(socket, "save_account", %{"account" => Map.put(attrs, "credentials", credentials)})
-      account = Enum.find(Deposits.list_accounts(), &(&1.name == name))
-
-      rendered =
-        DepositLive.Index
-        |> mount_live(admin, action: :edit, params: %{"id" => "#{account.id}"})
-        |> html()
-
-      refute rendered =~ "kata-sandi-sbi"
-      refute rendered =~ "4321"
-      assert rendered =~ "/api/ppob/callback<"
-      refute rendered =~ account.callback_token
-    end
-  end
-
-  describe "SBI's credential inputs" do
-    defp sbi_form(socket) do
-      event(socket, "validate_account", %{
-        "account" => %{"name" => "SBI", "mode" => "api", "provider" => "sbi"}
-      })
-    end
-
-    test "the member ID is plain text; PIN and password are hidden with a show toggle" do
-      rendered =
-        DepositLive.Index |> mount_live(admin_fixture(), action: :new) |> sbi_form() |> html()
-
-      assert rendered =~ ~r/<input type="text" name="account\[credentials\]\[member_id\]"/
-      assert rendered =~ ~r/<input[^>]*type="password"[^>]*id="credential-pin"/
-      assert rendered =~ ~r/<input[^>]*type="password"[^>]*id="credential-password"/
-      assert rendered =~ "Tampilkan"
-      assert rendered =~ "#credential-pin"
-      refute rendered =~ ~r/id="credential-member_id"[^>]*type="password"/
-    end
-
-    test "PIN and password are left to the browser, so a re-render never empties them" do
-      rendered =
-        DepositLive.Index |> mount_live(admin_fixture(), action: :new) |> sbi_form() |> html()
-
-      for key <- ["pin", "password"] do
-        assert rendered =~ ~r/<input[^>]*id="credential-#{key}"[^>]*phx-update="ignore"/
-      end
-
-      refute rendered =~ ~r/<input[^>]*id="credential-member_id"[^>]*phx-update="ignore"/
-    end
-
-    test "a saved member ID is shown back; PIN and password never are" do
-      admin = admin_fixture()
-
-      account =
-        deposit_account_fixture(%{
-          mode: "api",
-          provider: "sbi",
-          credentials: %{"member_id" => "MM77", "pin" => "4321", "password" => "kata-sandi-sbi"}
-        })
-
-      rendered =
-        DepositLive.Index
-        |> mount_live(admin, action: :edit, params: %{"id" => "#{account.id}"})
-        |> html()
-
-      assert rendered =~ ~s(value="MM77")
-      refute rendered =~ "4321"
-      refute rendered =~ "kata-sandi-sbi"
-    end
-  end
-
-  describe "switching an account's provider in the form" do
-    test "the callback URL and the saved hint follow the chosen provider" do
-      admin = admin_fixture()
-      account = api_account_fixture()
-
-      socket =
-        DepositLive.Index
-        |> mount_live(admin, action: :edit, params: %{"id" => "#{account.id}"})
-
-      assert html(socket) =~ account.callback_token
-      assert html(socket) =~ "tersimpan"
-
-      socket =
-        event(socket, "validate_account", %{
-          "account" => %{"name" => account.name, "mode" => "api", "provider" => "sbi"}
-        })
-
-      rendered = html(socket)
-      assert rendered =~ "/api/ppob/callback<"
-      refute rendered =~ account.callback_token
-      # The fake provider's secret is no SBI credential.
-      refute rendered =~ "tersimpan"
-    end
-
-    test "a new SBI account shows its callback URL before saving" do
-      socket =
-        DepositLive.Index
-        |> mount_live(admin_fixture(), action: :new)
-        |> event("validate_account", %{
-          "account" => %{"name" => "SBI", "mode" => "api", "provider" => "sbi"}
-        })
-
-      assert html(socket) =~ "/api/ppob/callback<"
     end
   end
 
