@@ -173,6 +173,8 @@ defmodule ZahlungsWeb.ServiceLive.History do
 
   defp cashier(%{user: user}), do: user.name || user.email
 
+  # The operator's name isn't the organization's to know.
+  defp corrector(%{source: "central"}), do: "pengelola Zahlungs"
   defp corrector(%{corrected_by: %{} = admin}), do: admin.name || admin.email
   defp corrector(_transaction), do: "admin"
 

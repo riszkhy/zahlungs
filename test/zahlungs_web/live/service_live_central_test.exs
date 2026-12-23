@@ -14,7 +14,7 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
   import ZahlungsWeb.LiveDriver
 
   alias Zahlungs.{Accounts, CentralServices, Repo, Services, ServiceWallets}
-  alias Zahlungs.Services.{CentralCatalog, Transaction}
+  alias Zahlungs.Services.{CentralCatalog, CentralDesk, Transaction}
   alias Zahlungs.Services.Provider.Sbi.StubClient
   alias ZahlungsWeb.ServiceLive
 
@@ -195,6 +195,34 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
     assert html(screen(ctx.cashier)) =~ "pengelola Zahlungs akan meninjau"
 
     assert Zahlungs.Home.admin_overview(store_scope()).actions[:in_review] == 0
+  end
+
+  test "a correction is by pengelola Zahlungs, without a name", %{conn: conn} = ctx do
+    top_up(ctx, 10_400)
+    StubClient.expect("topup", success())
+    service = record(ctx)
+    set = [name: "Nama Pengelola"]
+    Repo.update_all(from(u in "users", where: u.id == ^ctx.operator.id), set: set)
+
+    act = &CentralDesk.act(ctx.operator, service.id, &1, %{"reason" => "alasan uji"})
+    {:ok, _} = act.("correct_failed")
+    history = conn |> log_in_user(ctx.admin) |> get("/services/history") |> html_response(200)
+    assert history =~ "Dikoreksi pengelola Zahlungs"
+    assert history =~ "alasan uji"
+
+    {:ok, _} = act.("correct_success")
+
+    for path <- [
+          "/services/history",
+          "/admin/service-balance",
+          "/services",
+          "/services/#{service.id}/receipt"
+        ] do
+      page = conn |> log_in_user(ctx.admin) |> get(path) |> html_response(200)
+
+      for secret <- ["Nama Pengelola", ctx.operator.email | @secrets],
+          do: refute(page =~ secret, "#{secret} on #{path}")
+    end
   end
 
   test "a cashier's home offers Layanan without a deposit account", %{conn: conn} = ctx do

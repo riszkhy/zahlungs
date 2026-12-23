@@ -360,6 +360,14 @@ Kelola user (admin):
   `/platform/services/account`: akun SBI pengelola dan Tes koneksi.
   `/platform/services/copy`: menyalin produk dari satu usaha. Usaha
   hanya melihat harga usahanya, tidak pernah modal atau untung pengelola.
+- **/platform/services/transactions** (hanya `superadmin`): "Transaksi" layanan
+  pusat semua usaha. "Perlu ditangani (N)": jawaban SBI yang bertentangan dan
+  layanan yang diproses 10 menit atau lebih; "Semua": dengan saringan tanggal,
+  usaha, status, dan nomor atau kode. Jadikan gagal/berhasil, tandai manual, dan
+  Koreksi status selalu lewat popup yang menyebut akibatnya pada Saldo usaha dan
+  uang pelanggan. Cek status SBI hanya bertanya, tidak pernah mengirim.
+- **/platform/services/reconcile** (hanya `superadmin`): "Rekonsiliasi SBI",
+  layanan pusat semua usaha dicocokkan dengan riwayat SBI satu tanggal.
 - **/platform/brands** (hanya `superadmin`): "Awalan nomor", empat angka
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu
