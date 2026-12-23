@@ -16,7 +16,14 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
 
   @impl true
   def mount(_params, _session, socket),
-    do: {:ok, assign(socket, page_title: "Akun deposit usaha", form_key: 0, organization: nil)}
+    do:
+      {:ok,
+       assign(socket,
+         page_title: "Akun deposit usaha",
+         form_key: 0,
+         picks: %{},
+         organization: nil
+       )}
 
   @impl true
   def handle_params(params, _url, socket),
@@ -87,15 +94,22 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
     form = Map.merge(socket.assigns.form, Map.take(params, ~w(name mode provider active)))
     public = for {key, _label, :text} <- Deposits.credential_fields(form["provider"]), do: key
 
-    # The inputs of a provider just chosen aren't in the params yet.
-    public =
+    typed =
       case params["credentials"] do
         %{} = credentials -> Map.take(credentials, public)
-        _ -> socket.assigns.public
+        _ -> %{}
       end
 
+    public = Map.merge(stored_public(socket.assigns.account, form["provider"]), typed)
     assign(socket, form: form, public: public, errors: [])
   end
+
+  # What is stored is there again when its own provider is chosen back: the
+  # inputs of a provider just chosen aren't in the params yet.
+  defp stored_public(%{provider: provider} = account, provider),
+    do: Deposits.public_credential_values(account)
+
+  defp stored_public(_account, _other_provider), do: %{}
 
   @impl true
   def handle_event("validate", %{"account" => params}, socket),
@@ -119,13 +133,24 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
     end
   end
 
+  # Kept here until it is saved: saving one store sends every select again,
+  # which would put the others back to what is stored.
+  def handle_event("pick", %{"store_id" => store_id, "account_id" => account_id}, socket),
+    do: {:noreply, update(socket, :picks, &Map.put(&1, store_id, account_id))}
+
   def handle_event("assign", %{"store_id" => store_id, "account_id" => account_id}, socket) do
     %{current_user: operator, organization: organization} = socket.assigns
 
     socket =
       case Desk.assign_store(operator, organization.id, store_id, account_id) do
-        {:ok, store} -> socket |> load(organization.id) |> assigned_flash(store)
-        {:error, reason} -> put_flash(socket, :error, error_message(reason))
+        {:ok, store} ->
+          socket
+          |> update(:picks, &Map.delete(&1, to_string(store.id)))
+          |> load(organization.id)
+          |> assigned_flash(store)
+
+        {:error, reason} ->
+          put_flash(socket, :error, error_message(reason))
       end
 
     {:noreply, socket}
@@ -231,6 +256,7 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
         <form
           :for={store <- @stores}
           id={"store-account-#{store.id}"}
+          phx-change="pick"
           phx-submit="assign"
           class="mt-3 flex max-w-xl flex-wrap items-end gap-3"
         >
@@ -243,7 +269,7 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
               label={if store.active, do: store.name, else: "#{store.name} (toko nonaktif)"}
               prompt="Tidak ada"
               options={account_options(@accounts, store)}
-              value={store.deposit_account_id}
+              value={Map.get(@picks, to_string(store.id), store.deposit_account_id)}
             />
           </div>
           <.md_button variant="outlined" type="submit" phx-disable-with="Menyimpan...">

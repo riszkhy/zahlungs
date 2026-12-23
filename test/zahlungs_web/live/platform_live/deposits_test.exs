@@ -204,6 +204,53 @@ defmodule ZahlungsWeb.PlatformLive.DepositsTest do
     assert account_of(ctx) == nil
   end
 
+  test "the member ID is there again after choosing another provider and back", ctx do
+    account = sbi_account()
+
+    params = %{"name" => account.name, "mode" => "api"}
+    # The browser sends the inputs that were there when the provider was chosen.
+    shown = %{"member_id" => "MM77", "pin" => "", "password" => ""}
+    away = Map.merge(params, %{"provider" => "", "credentials" => shown})
+
+    back =
+      ctx
+      |> edit(account.id)
+      |> event("validate", %{"account" => away})
+      |> event("validate", %{"account" => Map.put(params, "provider", "sbi")})
+
+    assert html(back) =~ ~s(value="MM77")
+  end
+
+  test "saving one store keeps what is picked for another", ctx do
+    [first, second] = for name <- ["A", "B"], do: deposit_account_fixture(%{name: name <> " Uji"})
+    other = in_org(ctx.org, fn -> store_fixture() end)
+
+    select = fn socket, store ->
+      [_, options] =
+        Regex.run(~r/id="store-account-select-#{store.id}".*?>(.*?)<\/select>/s, html(socket))
+
+      case Regex.run(~r/<option selected[^>]*value="(\d+)"/, options) do
+        [_, id] -> String.to_integer(id)
+        nil -> nil
+      end
+    end
+
+    picked =
+      event(list(ctx), "pick", %{"store_id" => "#{other.id}", "account_id" => "#{second.id}"})
+
+    params = %{"store_id" => "#{ctx.store.id}", "account_id" => "#{first.id}"}
+    saved = picked |> event("pick", params) |> event("assign", params)
+    assert select.(saved, ctx.store) == first.id
+    assert select.(saved, other) == second.id
+
+    # Once saved, the store shows what is stored, not the pick.
+    {:ok, _} = Deposits.Desk.assign_store(ctx.operator, ctx.org.id, ctx.store.id, second.id)
+    params = %{"store_id" => "#{other.id}", "account_id" => "#{second.id}"}
+    assert saved |> event("assign", params) |> select.(ctx.store) == second.id
+
+    event(saved, "pick", %{"store_id" => %{}, "account_id" => []})
+  end
+
   test "crafted ids change nothing", ctx do
     account = deposit_account_fixture()
     other = organization_fixture()

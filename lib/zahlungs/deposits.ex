@@ -116,7 +116,7 @@ defmodule Zahlungs.Deposits do
   @doc """
   The adapter and credentials stored on the account, whatever its mode now:
   services sent while it was in api mode are still settled with the provider
-  after the admin switches it to manual.
+  after it is switched to manual.
   """
   def connection(%Account{provider: key, credentials: encrypted}) do
     with {:ok, adapter} <- Provider.adapter(key),
