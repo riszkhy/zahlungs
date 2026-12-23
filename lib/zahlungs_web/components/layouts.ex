@@ -89,6 +89,7 @@ defmodule ZahlungsWeb.Layouts do
     do: [
       {"Organisasi", ~p"/platform/organizations"},
       {"Saldo usaha", ~p"/platform/balances"},
+      {"Layanan pusat", ~p"/platform/services"},
       {"Monitoring", ~p"/platform/monitoring"},
       {"Awalan nomor", ~p"/platform/brands"}
     ]

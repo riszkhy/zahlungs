@@ -1,0 +1,375 @@
+defmodule Zahlungs.CentralServices do
+  @moduledoc """
+  Central services, stage 2 (spec
+  `docs/superpowers/specs/2026-12-23-layanan-pusat-design.md`): the platform
+  operator's one account at the provider, and one list of products with the
+  price an organization will pay ("harga usaha"). **No service sale uses it yet**:
+  organizations sell through their own deposit accounts.
+
+  Every function takes the acting user and refuses anyone but the platform
+  operator, by the role in the database (`{:error, :not_platform_admin}`).
+  """
+
+  import Ecto.Query, warn: false
+
+  alias Zahlungs.{Accounts, Deposits, Repo, Services, ServiceWallets}
+  alias Zahlungs.Accounts.User
+  alias Zahlungs.CentralServices.{Account, Product}
+  alias Zahlungs.Deposits.Credentials
+  alias Zahlungs.Services.{Pricing, Provider}
+
+  ## The account
+
+  @doc "The account, `{:ok, account | nil}`."
+  def get_account(%User{} = operator) do
+    with :ok <- check_operator(operator), do: {:ok, Repo.get(Account, 1)}
+  end
+
+  @doc """
+  Saves the account: `"provider"` and `"credentials"` (a map; a blank one keeps
+  what is stored for that provider). `{:ok, account}` or `{:error, changeset}`.
+  """
+  def save_account(%User{} = operator, attrs) do
+    with {:ok, stored} <- get_account(operator) do
+      stored
+      |> Account.changeset(attrs)
+      |> Repo.insert(
+        on_conflict: {:replace, [:provider, :credentials, :updated_at]},
+        conflict_target: []
+      )
+    end
+  end
+
+  @doc "The adapter and the decrypted credentials, or `{:error, :credentials}`."
+  def connection(%Account{provider: key, credentials: encrypted}) do
+    with {:ok, adapter} <- Provider.adapter(key),
+         {:ok, credentials} <- Credentials.decrypt(encrypted) do
+      {:ok, adapter, credentials}
+    else
+      _ -> {:error, :credentials}
+    end
+  end
+
+  @doc "The stored credentials that aren't secret (SBI: the member ID)."
+  def public_values(%Account{} = account) do
+    public = for {key, _label, :text} <- Deposits.credential_fields(account.provider), do: key
+
+    case connection(account) do
+      {:ok, _adapter, credentials} -> Map.take(credentials, public)
+      {:error, :credentials} -> %{}
+    end
+  end
+
+  @doc """
+  Asks the provider whether the account works: `{:ok, balance}` (nil when it
+  has none to tell), or `{:error, reason}`, `:no_account` or a message.
+  """
+  def check(%User{} = operator) do
+    with {:ok, %Account{} = account} <- get_account(operator),
+         {:ok, adapter, credentials} <- connection(account) do
+      ask_balance(adapter, credentials)
+    else
+      {:ok, nil} -> {:error, :no_account}
+      {:error, :credentials} -> {:error, "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."}
+      error -> error
+    end
+  end
+
+  defp ask_balance(adapter, credentials) do
+    if Code.ensure_loaded?(adapter) and function_exported?(adapter, :balance, 1),
+      do: adapter.balance(credentials),
+      else: with(:ok <- adapter.ping(credentials), do: {:ok, nil})
+  end
+
+  ## Harga usaha
+
+  @doc """
+  What an organization pays for the product: cost + margin, rounded up; nil
+  for a bill (see `business_bill_price/3`).
+  """
+  def business_price(%Product{} = product) do
+    unless Product.bill?(product) do
+      product.margin_type
+      |> Pricing.margin(product.margin_value, product.cost)
+      |> Decimal.add(product.cost)
+      |> Pricing.round_up(product.price_rounding)
+    end
+  end
+
+  @doc "What an organization pays for a bill: the provider's total + the fee per month, rounded up."
+  def business_bill_price(%Product{} = product, provider_total, months) do
+    product.margin_value
+    |> Decimal.mult(months)
+    |> Decimal.add(provider_total)
+    |> Pricing.round_up(product.price_rounding)
+  end
+
+  ## Products
+
+  @doc """
+  The products by name, `{:ok, products}`. Options: `:category`, `:search` (part of
+  the name or code), `:limit` and `:offset`.
+  """
+  def list_products(%User{} = operator, opts \\ []) do
+    with :ok <- check_operator(operator) do
+      {:ok,
+       opts
+       |> products_query()
+       |> order_by([p], [p.name, p.id])
+       |> page(opts[:limit], opts[:offset])
+       |> Repo.all()}
+    end
+  end
+
+  @doc "How many products `list_products/2` has with the same filters."
+  def count_products(%User{} = operator, opts \\ []) do
+    with :ok <- check_operator(operator),
+         do: {:ok, opts |> products_query() |> Repo.aggregate(:count)}
+  end
+
+  defp products_query(opts),
+    do: Product |> in_category(opts[:category]) |> matching(String.trim(opts[:search] || ""))
+
+  defp in_category(query, category) when category in [nil, ""], do: query
+  defp in_category(query, category), do: where(query, [p], p.category == ^category)
+
+  defp matching(query, ""), do: query
+
+  # The text is literal: % and _ too.
+  defp matching(query, text) do
+    pattern = "%" <> String.replace(text, ~r/[\\%_]/, "\\\\\\0") <> "%"
+    where(query, [p], like(p.name, ^pattern) or like(p.provider_code, ^pattern))
+  end
+
+  defp page(query, nil, _offset), do: query
+  defp page(query, limit, offset), do: query |> limit(^limit) |> offset(^(offset || 0))
+
+  def get_product(%User{} = operator, id) do
+    with :ok <- check_operator(operator) do
+      case Repo.get(Product, id) do
+        nil -> {:error, :not_found}
+        product -> {:ok, product}
+      end
+    end
+  end
+
+  def change_product(%Product{} = product, attrs \\ %{}), do: Product.changeset(product, attrs)
+
+  def create_product(%User{} = operator, attrs) do
+    with :ok <- check_operator(operator),
+         do: %Product{} |> Product.changeset(attrs) |> Repo.insert()
+  end
+
+  def update_product(%User{} = operator, %Product{} = product, attrs) do
+    with :ok <- check_operator(operator) do
+      product
+      |> Product.changeset(attrs)
+      |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
+    end
+  end
+
+  @doc "Deletes the product; fine when it was already gone."
+  def delete_product(%User{} = operator, %Product{} = product) do
+    with :ok <- check_operator(operator), do: Repo.delete(product, allow_stale: true)
+  end
+
+  @doc "The provider's public price list, as `Services.search_provider_catalog/2`; needs no account."
+  def search_catalog(%User{} = operator, query) do
+    with {:ok, account} <- get_account(operator),
+         do:
+           Services.search_provider_catalog(if(account, do: account.provider, else: "sbi"), query)
+  end
+
+  ## Prices from the provider
+
+  @doc """
+  What the provider's prices would change, saving nothing:
+  `{:ok, %{rows: rows, unanswered: n}}`, a row only for a product whose cost or
+  status differs (`%{product, new_cost, old_price, new_price, vendor_price, status}`;
+  a bill's cost and prices stay), `unanswered` the products the provider said
+  nothing about. `{:error, :no_account | :unavailable}`, the latter also when
+  it answered about none.
+  """
+  def price_update(%User{} = operator) do
+    with {:ok, products} <- list_products(operator),
+         {:ok, %Account{} = account} <- get_account(operator),
+         {:ok, prices} <- ask_prices(account, Enum.map(products, & &1.provider_code)) do
+      {answered, unanswered} =
+        Enum.split_with(products, &Map.has_key?(prices, &1.provider_code))
+
+      rows = for product <- answered, do: price_row(product, prices[product.provider_code])
+      {:ok, %{rows: Enum.filter(rows, &changed?/1), unanswered: length(unanswered)}}
+    else
+      {:ok, nil} -> {:error, :no_account}
+      {:error, :not_platform_admin} = error -> error
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp ask_prices(_account, []), do: {:ok, %{}}
+
+  defp ask_prices(account, codes) do
+    with {:ok, adapter, credentials} <- connection(account),
+         true <- Code.ensure_loaded?(adapter) and function_exported?(adapter, :prices, 2),
+         {:ok, prices} when prices != %{} <- adapter.prices(credentials, codes) do
+      {:ok, prices}
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp price_row(product, info) do
+    new_cost =
+      if Product.bill?(product) or not price?(info.price), do: product.cost, else: info.price
+
+    %{
+      product: product,
+      new_cost: new_cost,
+      old_price: business_price(product),
+      new_price: business_price(%{product | cost: new_cost}),
+      vendor_price: info.price,
+      status: info.status
+    }
+  end
+
+  defp price?(price), do: price != nil and Decimal.gt?(price, 0)
+
+  defp changed?(%{product: product} = row) do
+    not Decimal.equal?(row.new_cost, product.cost) or
+      row.status != (product.provider_status || "normal")
+  end
+
+  @doc """
+  Saves the rows of `price_update/1`: only the cost and what the provider said,
+  so a margin changed since stays; a product deleted or given another code
+  since is skipped. `{:ok, count}`.
+  """
+  def apply_price_update(%User{} = operator, rows) do
+    with :ok <- check_operator(operator) do
+      now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+      Repo.transaction(fn -> rows |> Enum.map(&save_price(&1, now)) |> Enum.sum() end)
+    end
+  end
+
+  defp save_price(%{product: product} = row, now) do
+    cost = if Product.bill?(product), do: [], else: [cost: row.new_cost]
+
+    {count, _} =
+      Repo.update_all(
+        from(p in Product,
+          where: p.id == ^product.id and p.provider_code == ^product.provider_code
+        ),
+        set:
+          cost ++
+            [
+              provider_price: row.vendor_price,
+              provider_status: row.status,
+              provider_checked_at: now,
+              updated_at: now
+            ]
+      )
+
+    count
+  end
+
+  ## Copying from an organization
+
+  @doc """
+  What can be copied from an organization's products:
+  `{:ok, %{organization, products, without_code, already, repeated}}`. The counts
+  are the products left out: without a provider code, with a code that is
+  already here, and with the code of another one in `products` (the first by
+  name is taken). The only place that reads another organization's products.
+  """
+  def copyable(%User{} = operator, organization_id) do
+    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id) do
+      theirs =
+        Repo.all(
+          from(p in Services.Product,
+            where: p.organization_id == ^organization.id and is_nil(p.deleted_at),
+            order_by: [p.name, p.id]
+          ),
+          skip_org_id: true
+        )
+
+      here = Repo.all(from p in Product, select: p.provider_code) |> MapSet.new(&code_key/1)
+      {without_code, coded} = Enum.split_with(theirs, &(code_key(&1.provider_code) == ""))
+      {already, new} = Enum.split_with(coded, &(code_key(&1.provider_code) in here))
+      products = Enum.uniq_by(new, &code_key(&1.provider_code))
+
+      {:ok,
+       %{
+         organization: organization,
+         products: products,
+         without_code: length(without_code),
+         already: length(already),
+         repeated: length(new) - length(products)
+       }}
+    end
+  end
+
+  # As the unique index compares them: case aside.
+  defp code_key(code), do: (code || "") |> String.trim() |> String.downcase()
+
+  @doc """
+  Copies the chosen products of an organization (ids), all or none, with the
+  operator's `margins`: `"margin_type"`, `"margin_value"`, `"price_rounding"` and, for
+  bills, `"bill_fee"` per month. The organization's own margins aren't copied
+  and its products don't change. `{:ok, count}` or `{:error, reason}`:
+  `:none_chosen`, `:changed` (one of them can't be copied any more), or the
+  changeset of the product that was refused.
+  """
+  def copy(operator, organization_id, product_ids, margins)
+
+  def copy(%User{} = operator, organization_id, product_ids, margins) do
+    Repo.transaction(fn ->
+      with {:ok, %{products: products}} <- copyable(operator, organization_id),
+           {:ok, chosen} <- choose(products, Enum.uniq(product_ids)),
+           :ok <- insert_copies(chosen, margins) do
+        length(chosen)
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp choose(_products, []), do: {:error, :none_chosen}
+
+  defp choose(products, ids) do
+    chosen = Enum.filter(products, &(&1.id in ids))
+    if length(chosen) == length(ids), do: {:ok, chosen}, else: {:error, :changed}
+  end
+
+  defp insert_copies(products, margins) do
+    Enum.reduce_while(products, :ok, fn product, :ok ->
+      case %Product{} |> Product.changeset(copy_attrs(product, margins)) |> Repo.insert() do
+        {:ok, _copy} -> {:cont, :ok}
+        {:error, changeset} -> {:halt, {:error, copy_error(changeset)}}
+      end
+    end)
+  end
+
+  # Another tab may have added the code since it was looked at.
+  defp copy_error(%{errors: errors} = changeset),
+    do: if(errors[:provider_code], do: :changed, else: changeset)
+
+  @copied ~w(name category operator provider_code provider_check_code owner_check ask_months
+             cost active)a
+
+  defp copy_attrs(product, margins) do
+    margin = if Services.Product.bill?(product), do: "bill_fee", else: "margin_value"
+
+    product
+    |> Map.take(@copied)
+    |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    |> Map.merge(%{
+      "margin_type" => margins["margin_type"],
+      "margin_value" => margins[margin] || "",
+      "price_rounding" => margins["price_rounding"]
+    })
+  end
+
+  defp check_operator(user) do
+    if Accounts.platform_admin?(user), do: :ok, else: {:error, :not_platform_admin}
+  end
+end

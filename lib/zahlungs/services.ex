@@ -33,7 +33,7 @@ defmodule Zahlungs.Services do
   alias Zahlungs.TransferAccounts
   alias Zahlungs.Shifts.Shift
   alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, Commissions, Dispatcher, Inquiry}
-  alias Zahlungs.Services.Product
+  alias Zahlungs.Services.{Pricing, Product}
   alias Zahlungs.Services.{Provider, Reconciliation, Ref, Transaction}
 
   @category_labels [
@@ -1198,7 +1198,9 @@ defmodule Zahlungs.Services do
     Enum.find(Deposits.list_active_accounts(), &(Deposits.api?(&1) and catalog_adapter(&1)))
   end
 
-  defp catalog_adapter(%Deposits.Account{provider: key}) do
+  defp catalog_adapter(%Deposits.Account{provider: key}), do: catalog_adapter(key)
+
+  defp catalog_adapter(key) do
     case Provider.adapter(key) do
       {:ok, adapter} ->
         if Code.ensure_loaded?(adapter) and function_exported?(adapter, :catalog, 1),
@@ -1214,11 +1216,15 @@ defmodule Zahlungs.Services do
   (case aside), at most #{@catalog_results}. The catalog is kept in memory for a while
   (`Zahlungs.Services.CatalogCache`), never stored.
   """
-  def search_catalog(%Deposits.Account{} = account, query) do
+  def search_catalog(%Deposits.Account{provider: key}, query),
+    do: search_provider_catalog(key, query)
+
+  @doc "`search_catalog/2` by the provider's key: the catalog needs no account."
+  def search_provider_catalog(key, query) do
     words = query |> to_string() |> String.downcase() |> String.split(~r/\s+/, trim: true)
 
-    with adapter when adapter != nil <- catalog_adapter(account),
-         {:ok, items} <- CatalogCache.fetch(account.provider, fn -> adapter.catalog([]) end) do
+    with adapter when adapter != nil <- catalog_adapter(key),
+         {:ok, items} <- CatalogCache.fetch(key, fn -> adapter.catalog([]) end) do
       {:ok, items |> Enum.filter(&catalog_match?(&1, words)) |> Enum.take(@catalog_results)}
     else
       _ -> {:error, :unavailable}
@@ -1872,18 +1878,10 @@ defmodule Zahlungs.Services do
 
   defp bill_margin(%Product{margin_value: fee}, _bill, sheets), do: Decimal.mult(fee, sheets)
 
-  defp margin(%Product{margin_type: "percent", margin_value: percent}, base) do
-    base |> Decimal.mult(percent) |> Decimal.div(100) |> Decimal.round(0, :ceiling)
-  end
+  defp margin(%Product{margin_type: type, margin_value: value}, base),
+    do: Pricing.margin(type, value, base)
 
-  defp margin(%Product{margin_value: amount}, _base), do: amount
-
-  # Up to the product's multiple of rupiah; a price already on it stays.
-  defp rounded(%Product{price_rounding: step}, price) when is_integer(step) and step > 0 do
-    price |> Decimal.div(step) |> Decimal.round(0, :ceiling) |> Decimal.mult(step)
-  end
-
-  defp rounded(_product, price), do: price
+  defp rounded(%Product{price_rounding: step}, price), do: Pricing.round_up(price, step)
 
   defp to_decimal(nil), do: Decimal.new(0)
   defp to_decimal(%Decimal{} = d), do: d

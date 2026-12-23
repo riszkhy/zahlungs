@@ -213,7 +213,7 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 
 ## 8. Layanan PPOB lewat API
 
-- **Jangan mengganti `SECRET_KEY_BASE`** setelah ada akun deposit mode API:
+- **Jangan mengganti `SECRET_KEY_BASE`** setelah ada akun deposit mode API atau akun SBI pusat:
   kredensial penyedia dienkripsi dengan kunci turunannya. Bila terpaksa
   diganti, isi ulang kredensial tiap akun di `/admin/deposits` (Tes koneksi
   akan gagal sampai diisi ulang).

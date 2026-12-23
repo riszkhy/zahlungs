@@ -28,7 +28,7 @@ Status: diimplementasikan di branch `feat/saas-multi-owner`.
 
 | Role | Milik | Bisa apa |
 | --- | --- | --- |
-| `superadmin` | tidak ada organisasi | Hanya `/platform`: meninjau organisasi, mencatat tagihan, memantau keadaan toko, mengisi saldo usaha |
+| `superadmin` | tidak ada organisasi | Hanya `/platform`: meninjau organisasi, mencatat tagihan, memantau keadaan toko, mengisi saldo usaha, menyusun layanan pusat |
 | `admin` | satu organisasi | Semua toko organisasinya (pendaftar pertama = pemilik) |
 | `cashier` | satu toko | Berjualan di tokonya |
 
@@ -87,6 +87,12 @@ Admin usaha bisa mengajukan isi saldo dengan foto bukti transfer
 (`Zahlungs.TopupRequests`); saldo baru bertambah setelah super admin menyetujui.
 Pengajuan tertutup selama tidak ada rekening aktif di `/platform/balances/account`.
 Bukti hanya bisa dibuka admin usaha itu dan super admin.
+
+**Layanan pusat** (`/platform/services`, `Zahlungs.CentralServices`) adalah akun
+SBI dan daftar produk milik pengelola untuk semua usaha. Tabelnya tanpa
+`organization_id`, jadi setiap fungsinya memeriksa peran superadmin di database.
+Belum dipakai untuk penjualan: usaha masih memakai produk dan akun depositnya
+sendiri.
 
 ## Menjalankan
 
