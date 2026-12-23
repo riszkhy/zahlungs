@@ -180,7 +180,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralProfit do
         </thead>
         <tbody class="divide-y divide-outline-variant tabular-nums">
           <tr :for={{name, row} <- @rows}>
-            <td class="break-words py-2 pr-3">{name}</td>
+            <td class="!whitespace-normal py-2 pr-3 [overflow-wrap:anywhere]">{name}</td>
             <td class="px-3 py-2 text-right">{row.count}</td>
             <td class="whitespace-nowrap px-3 py-2 text-right">{format_price(row.price)}</td>
             <td class="whitespace-nowrap px-3 py-2 text-right">{format_price(row.cost)}</td>
