@@ -12,7 +12,7 @@ defmodule Zahlungs.CentralServices do
 
   import Ecto.Query, warn: false
 
-  alias Zahlungs.{Accounts, Deposits, Repo, Services}
+  alias Zahlungs.{Accounts, Deposits, Repo, Services, ServiceWallets}
   alias Zahlungs.Accounts.User
   alias Zahlungs.CentralServices.{Account, Product}
   alias Zahlungs.Deposits.Credentials
@@ -270,6 +270,103 @@ defmodule Zahlungs.CentralServices do
       )
 
     count
+  end
+
+  ## Copying from an organization
+
+  @doc """
+  What can be copied from an organization's products:
+  `{:ok, %{organization, products, without_code, already, repeated}}`. The counts
+  are the products left out: without a provider code, with a code that is
+  already here, and with the code of another one in `products` (the first by
+  name is taken). The only place that reads another organization's products.
+  """
+  def copyable(%User{} = operator, organization_id) do
+    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id) do
+      theirs =
+        Repo.all(
+          from(p in Services.Product,
+            where: p.organization_id == ^organization.id and is_nil(p.deleted_at),
+            order_by: [p.name, p.id]
+          ),
+          skip_org_id: true
+        )
+
+      here = Repo.all(from p in Product, select: p.provider_code) |> MapSet.new(&code_key/1)
+      {without_code, coded} = Enum.split_with(theirs, &(code_key(&1.provider_code) == ""))
+      {already, new} = Enum.split_with(coded, &(code_key(&1.provider_code) in here))
+      products = Enum.uniq_by(new, &code_key(&1.provider_code))
+
+      {:ok,
+       %{
+         organization: organization,
+         products: products,
+         without_code: length(without_code),
+         already: length(already),
+         repeated: length(new) - length(products)
+       }}
+    end
+  end
+
+  # As the unique index compares them: case aside.
+  defp code_key(code), do: (code || "") |> String.trim() |> String.downcase()
+
+  @doc """
+  Copies the chosen products of an organization (ids), all or none, with the
+  operator's `margins`: `"margin_type"`, `"margin_value"`, `"price_rounding"` and, for
+  bills, `"bill_fee"` per month. The organization's own margins aren't copied
+  and its products don't change. `{:ok, count}` or `{:error, reason}`:
+  `:none_chosen`, `:changed` (one of them can't be copied any more), or the
+  changeset of the product that was refused.
+  """
+  def copy(operator, organization_id, product_ids, margins)
+
+  def copy(%User{} = operator, organization_id, product_ids, margins) do
+    Repo.transaction(fn ->
+      with {:ok, %{products: products}} <- copyable(operator, organization_id),
+           {:ok, chosen} <- choose(products, Enum.uniq(product_ids)),
+           :ok <- insert_copies(chosen, margins) do
+        length(chosen)
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  defp choose(_products, []), do: {:error, :none_chosen}
+
+  defp choose(products, ids) do
+    chosen = Enum.filter(products, &(&1.id in ids))
+    if length(chosen) == length(ids), do: {:ok, chosen}, else: {:error, :changed}
+  end
+
+  defp insert_copies(products, margins) do
+    Enum.reduce_while(products, :ok, fn product, :ok ->
+      case %Product{} |> Product.changeset(copy_attrs(product, margins)) |> Repo.insert() do
+        {:ok, _copy} -> {:cont, :ok}
+        {:error, changeset} -> {:halt, {:error, copy_error(changeset)}}
+      end
+    end)
+  end
+
+  # Another tab may have added the code since it was looked at.
+  defp copy_error(%{errors: errors} = changeset),
+    do: if(errors[:provider_code], do: :changed, else: changeset)
+
+  @copied ~w(name category operator provider_code provider_check_code owner_check ask_months
+             cost active)a
+
+  defp copy_attrs(product, margins) do
+    margin = if Services.Product.bill?(product), do: "bill_fee", else: "margin_value"
+
+    product
+    |> Map.take(@copied)
+    |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    |> Map.merge(%{
+      "margin_type" => margins["margin_type"],
+      "margin_value" => margins[margin] || "",
+      "price_rounding" => margins["price_rounding"]
+    })
   end
 
   defp check_operator(user) do

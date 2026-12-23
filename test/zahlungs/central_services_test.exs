@@ -5,6 +5,8 @@ defmodule Zahlungs.CentralServicesTest do
   import Ecto.Query
   import Zahlungs.AccountsFixtures
   import Zahlungs.CentralServicesFixtures
+  import Zahlungs.ServicesFixtures
+  import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, CentralServices}
   alias Zahlungs.Services.Provider.Sbi.StubClient
@@ -164,6 +166,9 @@ defmodule Zahlungs.CentralServicesTest do
 
       assert product_errors(operator, %{"margin_type" => "percent", "margin_value" => "101"}).margin_value ==
                ["paling banyak 100%"]
+
+      # Not read as 0, which would sell at cost.
+      assert product_errors(operator, %{"margin_value" => " "}).margin_value == ["wajib diisi"]
 
       assert Map.has_key?(product_errors(operator, %{"category" => "entah"}), :category)
       assert Map.has_key?(product_errors(operator, %{"operator" => "entah"}), :operator)
@@ -341,6 +346,140 @@ defmodule Zahlungs.CentralServicesTest do
       for user <- not_operators() do
         assert CentralServices.price_update(user) == {:error, :not_platform_admin}
         assert CentralServices.apply_price_update(user, []) == {:error, :not_platform_admin}
+      end
+    end
+  end
+
+  describe "copying from an organization" do
+    @margins %{
+      "margin_type" => "amount",
+      "margin_value" => "300",
+      "price_rounding" => "500",
+      "bill_fee" => "700"
+    }
+
+    defp copyable(operator, org) do
+      {:ok, copyable} = CentralServices.copyable(operator, org.id)
+      copyable
+    end
+
+    defp org_with_products do
+      org = organization_fixture()
+
+      products =
+        in_org(org, fn ->
+          %{
+            pulsa:
+              service_product_fixture(%{
+                name: "Pulsa A",
+                operator: "telkomsel",
+                provider_code: "A10",
+                active: false
+              }),
+            token:
+              service_product_fixture(%{
+                name: "Token B",
+                category: "token_pln",
+                provider_code: "B20",
+                owner_check: false,
+                margin_type: "percent",
+                margin_value: "5"
+              }),
+            bill:
+              service_product_fixture(%{
+                name: "Tagihan C",
+                category: "tagihan",
+                provider_code: "CPLN",
+                cost: "2500",
+                ask_months: true,
+                margin_type: "percent",
+                margin_value: "2"
+              })
+          }
+        end)
+
+      {org, products}
+    end
+
+    defp ids(products), do: products |> Map.values() |> Enum.map(& &1.id)
+
+    test "offers what has a code and isn't there yet", %{operator: operator} do
+      {org, %{pulsa: pulsa, token: token, bill: bill}} = org_with_products()
+      central_product_fixture(operator, %{"provider_code" => "b20"})
+
+      in_org(org, fn ->
+        service_product_fixture(%{name: "Tanpa kode"})
+        service_product_fixture(%{name: "Pulsa Z", provider_code: "a10 "})
+        gone = service_product_fixture(%{name: "Lama", provider_code: "OLD"})
+        {:ok, _} = Zahlungs.Services.delete_product(gone)
+      end)
+
+      in_org(organization_fixture(), fn -> service_product_fixture(%{provider_code: "X1"}) end)
+
+      copyable = copyable(operator, org)
+      assert Enum.map(copyable.products, & &1.id) == [pulsa.id, bill.id]
+      refute token.id in Enum.map(copyable.products, & &1.id)
+      assert %{without_code: 1, already: 1, repeated: 1} = copyable
+      assert copyable.organization.id == org.id
+      assert CentralServices.copyable(operator, 0) == {:error, :not_found}
+    end
+
+    test "takes the products with the operator's margins", %{operator: operator} do
+      {org, products} = org_with_products()
+      rows = fn -> in_org(org, fn -> Zahlungs.Services.list_products() end) end
+      before = rows.()
+
+      assert CentralServices.copy(operator, org.id, ids(products), @margins) == {:ok, 3}
+      assert rows.() == before
+
+      {:ok, [pulsa, bill, token]} = CentralServices.list_products(operator)
+
+      assert %{name: "Pulsa A", operator: "telkomsel", provider_code: "A10", active: false} =
+               pulsa
+
+      assert Decimal.equal?(pulsa.cost, 10_150)
+      assert Decimal.equal?(CentralServices.business_price(pulsa), 10_500)
+      assert %{category: "token_pln", owner_check: false, margin_type: "amount"} = token
+      assert Decimal.equal?(token.margin_value, 300)
+      assert %{category: "tagihan", ask_months: true, margin_type: "amount"} = bill
+      assert Decimal.equal?(bill.cost, 2500)
+      assert Decimal.equal?(bill.margin_value, 700)
+
+      assert %{products: [], already: 3} = copyable(operator, org)
+    end
+
+    test "is all or nothing", %{operator: operator} do
+      {org, products} = org_with_products()
+      {other, foreign} = org_with_products()
+      all = ids(products)
+      copy = fn ids, margins -> CentralServices.copy(operator, org.id, ids, margins) end
+
+      assert copy.([], @margins) == {:error, :none_chosen}
+      assert copy.([foreign.pulsa.id | all], @margins) == {:error, :changed}
+      assert {:error, %Ecto.Changeset{}} = copy.(all, %{@margins | "margin_value" => "-1"})
+      # The bill comes after a product that was already written.
+      assert {:error, changeset} = copy.(all, %{@margins | "bill_fee" => ""})
+      assert errors_on(changeset).margin_value == ["wajib diisi"]
+      assert CentralServices.list_products(operator) == {:ok, []}
+
+      # Another tab was first with one of them.
+      central_product_fixture(operator, %{"provider_code" => "CPLN"})
+      assert copy.(all, @margins) == {:error, :changed}
+      assert CentralServices.count_products(operator) == {:ok, 1}
+
+      # Without bills their fee isn't needed.
+      assert copy.([products.pulsa.id], %{@margins | "bill_fee" => ""}) == {:ok, 1}
+      assert %{already: 2} = copyable(operator, other)
+    end
+
+    test "is the platform operator's only" do
+      {org, products} = org_with_products()
+
+      for user <- not_operators() do
+        assert CentralServices.copyable(user, org.id) == {:error, :not_platform_admin}
+
+        assert CentralServices.copy(user, org.id, ids(products), @margins) ==
+                 {:error, :not_platform_admin}
       end
     end
   end

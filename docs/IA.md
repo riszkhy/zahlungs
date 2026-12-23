@@ -347,6 +347,12 @@ Kelola user (admin):
   juga di judul tab): Setujui dengan jumlah yang masuk, atau Tolak. Rekening
   tujuan (boleh beberapa, dipilih admin di popup) diatur di
   `/platform/balances/account`; tanpa yang aktif, pengajuan tertutup.
+- **/platform/services** (hanya `superadmin`): "Layanan pusat", daftar produk
+  layanan untuk semua usaha dengan modal, untung pengelola dan harga usaha;
+  Perbarui harga menampilkan perubahan dari SBI sebelum disimpan.
+  `/platform/services/account`: akun SBI pengelola dan Tes koneksi.
+  `/platform/services/copy`: menyalin produk dari satu usaha. Belum dipakai
+  untuk penjualan, dan usaha belum melihatnya.
 - **/platform/brands** (hanya `superadmin`): "Awalan nomor", empat angka
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu

@@ -63,6 +63,7 @@ defmodule Zahlungs.CentralServices.Product do
     |> validate_inclusion(:margin_type, Services.Product.margin_types(), message: "tidak dikenal")
     |> validate_cost()
     |> validate_margin()
+    |> require_margin(attrs)
     |> forget_provider_answer()
     |> unique_constraint(:provider_code, message: "sudah ada di daftar")
   end
@@ -118,6 +119,15 @@ defmodule Zahlungs.CentralServices.Product do
         else: changeset
     end)
   end
+
+  # A blank one would be cast to the default, 0: sold at cost, unnoticed.
+  defp require_margin(changeset, %{"margin_value" => value}) when is_binary(value) do
+    if String.trim(value) == "",
+      do: add_error(changeset, :margin_value, "wajib diisi"),
+      else: changeset
+  end
+
+  defp require_margin(changeset, _attrs), do: changeset
 
   # What the provider said was about the old code.
   defp forget_provider_answer(changeset) do

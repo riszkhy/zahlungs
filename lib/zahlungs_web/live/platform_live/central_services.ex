@@ -335,6 +335,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
         >
           Perbarui harga
         </.md_button>
+        <.md_button variant="outlined" navigate={~p"/platform/services/copy"}>
+          Salin dari usaha
+        </.md_button>
       </div>
 
       <section
@@ -656,7 +659,8 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
     """
   end
 
-  defp rounding_options,
+  @doc "The choices for rounding harga usaha; also for the copy page."
+  def rounding_options,
     do: [
       {"Tidak dibulatkan", "0"},
       {"Ke atas 100", "100"},
