@@ -444,6 +444,17 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   defp quoted(form, _socket), do: form
 
   # Reloads the product so the screen shows what it costs now.
+  # What was checked with the provider carries the old price: check it again.
+  defp price_changed(%{assigns: %{inquiry: %Services.Inquiry{}}} = socket, product) do
+    socket = load_products(socket)
+    fresh = Enum.find(socket.assigns.products, &(&1.id == product.id))
+    check = if Product.bill?(product), do: "Cek tagihan", else: "Cek pelanggan"
+
+    socket
+    |> assign(selected: fresh, inquiry: nil, preview: nil)
+    |> put_flash(:error, "Harga #{product.name} berubah. #{check} lagi untuk harga barunya.")
+  end
+
   defp price_changed(socket, product) do
     socket = load_products(socket)
     fresh = Enum.find(socket.assigns.products, &(&1.id == product.id))

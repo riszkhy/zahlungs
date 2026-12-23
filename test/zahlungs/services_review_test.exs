@@ -11,11 +11,20 @@ defmodule Zahlungs.ServicesReviewTest do
   import Zahlungs.StoresFixtures
   import Zahlungs.ServicesFixtures
 
+  import Ecto.Query, only: [from: 2]
+
   alias Zahlungs.{Services, Shifts}
   alias Zahlungs.Services.Transaction
 
   defp d(value), do: Decimal.new(value)
-  defp fresh(tx), do: Repo.get!(Transaction, tx.id)
+
+  defp fresh(tx) do
+    Repo.one!(
+      from t in Transaction,
+        where: t.id == ^tx.id,
+        select_merge: %{provider_payload: t.provider_payload}
+    )
+  end
 
   setup do
     account = api_account_fixture()

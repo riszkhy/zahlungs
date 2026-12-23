@@ -60,7 +60,9 @@ defmodule Zahlungs.Services.Transaction do
     # raw answer, and the tariff/power from a token PLN check.
     field :provider_code, :string
     field :quoted_cost, :decimal
-    field :provider_payload, :string, redact: true
+    # The raw answer, only for looking into a problem: it may tell of the
+    # operator's account, so it isn't read unless a query selects it.
+    field :provider_payload, :string, load_in_query: false, redact: true
     field :customer_details, :string
     # A paid bill's reference at its biller, and the meter's reading (PLN).
     field :bill_reference, :string

@@ -9,7 +9,6 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
   import Ecto.Query
   import Zahlungs.AccountsFixtures
   import Zahlungs.CentralServicesFixtures
-  import Zahlungs.ServicesFixtures
   import Zahlungs.ShiftsFixtures
   import Zahlungs.StoresFixtures
   import ZahlungsWeb.LiveDriver
@@ -47,7 +46,7 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
     }
 
     {:ok, 2} = CentralCatalog.set_margins(admin, [pulsa.id, bill.id], margins)
-    %{operator: operator, admin: admin, cashier: user_on_shift_fixture()}
+    %{operator: operator, admin: admin, cashier: user_on_shift_fixture(), bill: bill}
   end
 
   defp top_up(ctx, amount) do
@@ -144,6 +143,21 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
       refute rendered =~ "Admin penyedia"
       refute rendered =~ "2.519"
       refute rendered =~ "102.519"
+
+      # The operator raises its fee meanwhile: the old price isn't said to be the
+      # new one, and the bill has to be checked again.
+      top_up(ctx, 200_000)
+
+      {:ok, _} =
+        CentralServices.update_product(ctx.operator, ctx.bill, %{"margin_value" => "900"})
+
+      bill_pay = Map.merge(@pay, %{"customer_ref" => "123456789012", "amount_paid" => "200000"})
+      socket = socket |> event("review", %{"service" => bill_pay}) |> event("confirm_record")
+
+      assert flash(socket, :error) =~ "berubah. Cek tagihan lagi"
+      refute flash(socket, :error) =~ "104.519"
+      assert socket.assigns.inquiry == nil
+      assert html(socket) =~ "Cek tagihan"
     end
   end
 
@@ -234,8 +248,10 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
 
     # Nor in what a log or an error report would print of a service.
     for service <- Services.list_transactions(store_scope()),
-        secret <- @secrets,
-        do: refute(inspect(service, limit: :infinity) =~ secret)
+        secret <- @secrets do
+      refute inspect(service, limit: :infinity) =~ secret
+      refute inspect(Map.from_struct(service), limit: :infinity) =~ secret
+    end
 
     {:ok, files} =
       conn
