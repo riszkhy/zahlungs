@@ -29,10 +29,23 @@ defmodule Zahlungs.Services do
   alias Zahlungs.Repo
 
   alias Zahlungs.Accounts.User
-  alias Zahlungs.{Accounts, Deposits, LocalTime, Organizations, Scope, Shifts, Stores}
+
+  alias Zahlungs.{
+    Accounts,
+    CentralServices,
+    Deposits,
+    LocalTime,
+    Organizations,
+    Scope,
+    ServiceWallets,
+    Shifts,
+    Stores
+  }
+
   alias Zahlungs.TransferAccounts
   alias Zahlungs.Shifts.Shift
-  alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, Commissions, Dispatcher, Inquiry}
+  alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, CentralCatalog, Commissions}
+  alias Zahlungs.Services.{Dispatcher, Inquiry}
   alias Zahlungs.Services.{Pricing, Product}
   alias Zahlungs.Services.{Provider, Reconciliation, Ref, Transaction}
 
@@ -80,8 +93,16 @@ defmodule Zahlungs.Services do
 
   Options: `:category`, `:operator`, `:active` (`true`/`false`), and
   `:limit` / `:offset` for a page.
+
+  An organization on central services has the platform operator's products it
+  priced instead (`Zahlungs.Services.CentralCatalog`), its own out of sight.
   """
-  def list_products(opts \\ []) do
+  def list_products(opts \\ []),
+    do: if(central?(), do: CentralCatalog.list_products(opts), else: list_own_products(opts))
+
+  defp central?, do: CentralServices.source(Repo.get_org_id()) == "central"
+
+  defp list_own_products(opts) do
     opts
     |> products_query()
     |> order_by([p], [p.name, p.id])
@@ -91,12 +112,14 @@ defmodule Zahlungs.Services do
 
   @doc "Counts the products `list_products/1` lists with the same filters."
   def count_products(opts \\ []) do
-    opts |> products_query() |> Repo.aggregate(:count)
+    if central?(),
+      do: CentralCatalog.count_products(opts),
+      else: opts |> products_query() |> Repo.aggregate(:count)
   end
 
   defp products_query(opts) do
     Product
-    |> where([p], is_nil(p.deleted_at))
+    |> where([p], is_nil(p.deleted_at) and is_nil(p.central_product_id))
     |> filter(:category, opts[:category])
     |> filter(:operator, opts[:operator])
     |> filter(:active, opts[:active])
@@ -116,9 +139,12 @@ defmodule Zahlungs.Services do
   defp filter(query, :operator, operator), do: where(query, [p], p.operator == ^operator)
   defp filter(query, :active, active), do: where(query, [p], p.active == ^active)
 
-  @doc "Gets a product that isn't deleted (raises otherwise)."
+  @doc "Gets one of the organization's own products that isn't deleted (raises otherwise)."
   def get_product!(id) do
-    Repo.one!(from p in Product, where: p.id == ^id and is_nil(p.deleted_at))
+    Repo.one!(
+      from p in Product,
+        where: p.id == ^id and is_nil(p.deleted_at) and is_nil(p.central_product_id)
+    )
   end
 
   def create_product(attrs \\ %{}) do
@@ -200,8 +226,9 @@ defmodule Zahlungs.Services do
 
     with {:ok, shift} <- open_shift(user),
          store = Stores.get_store!(shift.store_id),
-         {:ok, account} <- api_account(store),
-         {:ok, product} <- sellable_product(product_id),
+         {:ok, seller} <- seller(store, CentralServices.source(store.organization_id)),
+         :ok <- if(seller.channel == "api", do: :ok, else: {:error, :not_api}),
+         {:ok, product} <- sellable_product(product_id, seller.source),
          {:ok, kind} <- checkable(product),
          {:ok, months} <- months_asked(product, kind, opts[:months]),
          changeset =
@@ -210,7 +237,8 @@ defmodule Zahlungs.Services do
                store_id: store.id,
                user_id: user.id,
                service_product_id: product.id,
-               deposit_account_id: account.id,
+               source: seller.source,
+               deposit_account_id: seller.account && seller.account.id,
                ref_id: Ref.generate("Q", store.id),
                kind: kind,
                months: months
@@ -218,18 +246,40 @@ defmodule Zahlungs.Services do
              %{customer_ref: customer_ref || ""}
            ),
          {:ok, inquiry} <- Ecto.Changeset.apply_action(changeset, :insert),
-         {:ok, answer} <- ask_provider(account, product, inquiry),
+         {:ok, answer} <- seller |> ask_provider(product, inquiry) |> own_words(seller),
          :ok <- same_months(months, answer) do
       changeset
       |> Inquiry.answer_changeset(answer)
       |> Ecto.Changeset.put_change(:expires_at, NaiveDateTime.add(now(), @inquiry_lifetime))
       |> Repo.insert()
       |> case do
-        {:ok, inquiry} -> {:ok, %{inquiry | service_product: product}}
+        {:ok, inquiry} -> {:ok, quoted(%{inquiry | service_product: product})}
         error -> error
       end
     end
   end
+
+  # A central bill leaves with its price instead of the provider's total: the
+  # difference with its cost is the operator's fee.
+  defp quoted(%Inquiry{source: "central", kind: "bill"} = inquiry) do
+    price = inquiry_price(inquiry)
+    %{inquiry | quoted: price, provider_total: nil, provider_admin: nil}
+  end
+
+  defp quoted(inquiry), do: inquiry
+
+  # The provider's refusals may tell of the operator's account or prices. These
+  # are `Provider.Sbi.Reply`'s own words about the customer's number.
+  @harmless_refusals ["Tagihan belum tersedia.", "Nomor meter diblokir."]
+
+  defp own_words({:error, {:rejected, message}}, %{source: "central"})
+       when message not in @harmless_refusals do
+    Logger.warning("Central service check refused: #{message}")
+
+    {:error, {:rejected, "Penyedia menolak pengecekan ini. Hubungi pengelola Zahlungs."}}
+  end
+
+  defp own_words(answer, _seller), do: answer
 
   @doc """
   What an inquired bill costs the customer and the shop: `%{price, cost}`. The
@@ -241,6 +291,12 @@ defmodule Zahlungs.Services do
     {:ok, price} = price_for(product, nil)
     price
   end
+
+  def inquiry_price(%Inquiry{quoted: %{} = quoted}), do: quoted
+
+  def inquiry_price(%Inquiry{service_product: %Product{central_product_id: id} = product} = bill)
+      when id != nil,
+      do: CentralCatalog.bill_price(product, bill.provider_total || bill.bill_amount, bill.sheets)
 
   def inquiry_price(%Inquiry{service_product: %Product{} = product} = inquiry) do
     total = inquiry.provider_total || inquiry.bill_amount
@@ -259,10 +315,30 @@ defmodule Zahlungs.Services do
     end
   end
 
-  defp api_account(store) do
+  # Who sells in the store now: the platform operator, through the provider, or
+  # the store's own deposit account in its mode.
+  defp seller(_store, "central"),
+    do: {:ok, %{source: "central", account: nil, channel: "api"}}
+
+  defp seller(store, _own) do
     case Deposits.get_active_account(store.deposit_account_id) do
-      nil -> {:error, :no_deposit_account}
-      account -> if Deposits.api?(account), do: {:ok, account}, else: {:error, :not_api}
+      nil ->
+        {:error, :no_deposit_account}
+
+      account ->
+        channel = if Deposits.api?(account), do: "api", else: "manual"
+        {:ok, %{source: "own", account: account, channel: channel}}
+    end
+  end
+
+  @doc """
+  How the store sells services now: `"api"` (through the provider, also on
+  central services), `"manual"`, or nil when it can't.
+  """
+  def sales_channel(%Stores.Store{} = store) do
+    case seller(store, CentralServices.source(store.organization_id)) do
+      {:ok, seller} -> seller.channel
+      {:error, _reason} -> nil
     end
   end
 
@@ -313,8 +389,13 @@ defmodule Zahlungs.Services do
   defp parse_months(_months), do: {:error, :invalid_months}
 
   # The provider gets @inquiry_timeout; past that it counts as unavailable.
-  defp ask_provider(account, product, inquiry) do
-    case Deposits.provider(account) do
+  defp ask_provider(seller, product, inquiry) do
+    connection =
+      if seller.source == "central",
+        do: CentralServices.provider_connection(),
+        else: Deposits.provider(seller.account)
+
+    case connection do
       {:ok, adapter, credentials} ->
         task =
           Task.async(fn ->
@@ -344,8 +425,10 @@ defmodule Zahlungs.Services do
   @doc """
   Records a service when the cashier takes the money: status `processing`, on
   the cashier's open shift, in that shift's store, against the store's deposit
-  account. The price and cost are worked out here and copied onto the
-  transaction.
+  account, or, for an organization on central services, through the platform
+  operator's account and against the organization's prepaid balance: its cost
+  (harga usaha) is cut here, in the same transaction. The price and cost are
+  worked out here and copied onto the transaction.
 
   `attrs` (string keys): `"customer_ref"`, `"bill_amount"` (tagihan PLN only),
   `"payment_method"` (default `"cash"`), `"transfer_account_id"` (transfer only),
@@ -353,8 +436,8 @@ defmodule Zahlungs.Services do
   `"expected_price"`: the price the cashier quoted, when the screen knows it.
 
   Returns `{:ok, transaction}` or `{:error, reason}`: `:payment_method_off`, `:no_open_shift`,
-  `:no_deposit_account`, `:product_unavailable`, `:bill_required`,
-  `:insufficient_payment`, `:price_changed` (the product's price is no longer the
+  `:no_deposit_account`, `:insufficient_balance` (central), `:product_unavailable`,
+  `:bill_required`, `:insufficient_payment`, `:price_changed` (the product's price is no longer the
   quoted one), `:transfer_account_required`, `:transfer_account_off`,
   `:transfer_account_changed` (`"transfer_expected"`, the label shown, differs), or a
   changeset (the customer number).
@@ -375,12 +458,13 @@ defmodule Zahlungs.Services do
         {:error, reason} -> Repo.rollback(reason)
       end
     end
-    |> Repo.transaction()
+    |> Repo.retry_transaction()
     |> dispatch_api()
   end
 
   # An api service goes to the provider only once it is committed.
   defp dispatch_api({:ok, %Transaction{channel: "api"} = transaction} = result) do
+    announce_wallet(transaction)
     Dispatcher.dispatch(transaction)
     result
   end
@@ -391,11 +475,11 @@ defmodule Zahlungs.Services do
   defp insert_transaction(user, product_id, attrs) do
     with {:ok, shift} <- Shifts.lock_current_shift(user),
          store = Stores.get_store!(shift.store_id),
-         {:ok, account} <- store_account(store),
-         {:ok, product} <- sellable_product(product_id),
-         channel = if(Deposits.api?(account), do: "api", else: "manual"),
+         {:ok, seller} <- seller(store, CentralServices.lock_source(store.organization_id)),
+         {:ok, product} <- sellable_product(product_id, seller.source),
+         channel = seller.channel,
          :ok <- sellable_through(channel, product),
-         {:ok, bill} <- bill_details(channel, product, store, attrs),
+         {:ok, bill} <- bill_details(seller, product, store, attrs),
          {:ok, %{price: price, cost: cost}} <- priced(product, bill),
          :ok <- check_quoted_price(attrs["expected_price"], price),
          {:ok, payment} <- settle(attrs, price),
@@ -414,11 +498,13 @@ defmodule Zahlungs.Services do
         shift_id: shift.id,
         user_id: user.id,
         service_product_id: product.id,
-        deposit_account_id: account.id,
+        source: seller.source,
+        deposit_account_id: seller.account && seller.account.id,
         code: code,
         ref_id: transaction_ref(channel, store, code, bill.inquiry),
         provider_code: if(channel == "api", do: product.provider_code),
         quoted_cost: cost,
+        provider_cost: provider_cost(seller, product, bill.inquiry),
         channel: channel,
         category: product.category,
         product_name: product.name,
@@ -441,8 +527,34 @@ defmodule Zahlungs.Services do
       })
       |> Ecto.Changeset.change(transfer)
       |> Repo.insert()
+      |> follow_wallet()
     end
   end
+
+  # What the operator is about to pay for a central service: a bill's total
+  # from its inquiry, else the product's cost.
+  defp provider_cost(%{source: "own"}, _product, _inquiry), do: nil
+
+  defp provider_cost(_central, _product, %Inquiry{kind: "bill"} = inquiry),
+    do: inquiry.provider_total || inquiry.bill_amount
+
+  defp provider_cost(_central, product, _inquiry), do: CentralCatalog.provider_cost(product)
+
+  # After every change of a service's status, last in its transaction: the
+  # wallet is the last row locked. Only a new service can be refused.
+  defp follow_wallet({:ok, %Transaction{source: "central"} = transaction}),
+    do: ServiceWallets.follow(transaction, organization_id(transaction))
+
+  defp follow_wallet(result), do: result
+
+  # After the commit.
+  defp announce_wallet(%Transaction{source: "central"} = transaction),
+    do: transaction |> organization_id() |> ServiceWallets.announce_change()
+
+  defp announce_wallet(_own), do: :ok
+
+  defp organization_id(%Transaction{store_id: store_id}),
+    do: Repo.get!(Stores.Store, store_id, skip_org_id: true).organization_id
 
   # A bill from an inquiry is priced from the provider's answer; anything else
   # from the product.
@@ -477,9 +589,14 @@ defmodule Zahlungs.Services do
   # inquiry, locked and checked here: the shift's store, the same product,
   # unused, not expired. Anything else (a token without the check, like
   # pulsa) is entered.
-  defp bill_details("api", %Product{category: category} = product, store, attrs)
+  defp bill_details(
+         %{channel: "api", source: source},
+         %Product{category: category} = product,
+         store,
+         attrs
+       )
        when category == "tagihan" or (category == "token_pln" and product.owner_check) do
-    case lock_inquiry(attrs["inquiry_id"], store, product) do
+    case lock_inquiry(attrs["inquiry_id"], store, product, source) do
       nil ->
         {:error, :inquiry_expired}
 
@@ -497,7 +614,7 @@ defmodule Zahlungs.Services do
     end
   end
 
-  defp bill_details(_channel, product, _store, attrs) do
+  defp bill_details(_seller, product, _store, attrs) do
     {:ok,
      %{
        amount: bill_amount(product, attrs),
@@ -510,7 +627,8 @@ defmodule Zahlungs.Services do
      }}
   end
 
-  defp lock_inquiry(id, store, product) do
+  # One made for the other source was priced, and is known, elsewhere.
+  defp lock_inquiry(id, store, product, source) do
     case Integer.parse(to_string(id)) do
       {id, ""} ->
         now = now()
@@ -519,7 +637,7 @@ defmodule Zahlungs.Services do
           from i in Inquiry,
             where:
               i.id == ^id and i.store_id == ^store.id and i.service_product_id == ^product.id and
-                is_nil(i.used_at) and i.expires_at > ^now,
+                i.source == ^source and is_nil(i.used_at) and i.expires_at > ^now,
             lock: "FOR UPDATE"
         )
 
@@ -585,9 +703,8 @@ defmodule Zahlungs.Services do
   # Inside claim_for_sending/1's transaction, on the locked row.
   defp claim(%Transaction{status: "processing", channel: "api", sent_at: nil} = transaction) do
     enter_store_organization(transaction)
-    account = Deposits.get_account!(transaction.deposit_account_id)
 
-    case Deposits.connection(account) do
+    case connection_for(transaction) do
       {:ok, adapter, credentials} ->
         {:ok, sent} = transaction |> Ecto.Changeset.change(sent_at: now()) |> Repo.update()
         {:ok, sent, adapter, credentials, provider_request(sent)}
@@ -598,6 +715,14 @@ defmodule Zahlungs.Services do
   end
 
   defp claim(_transaction), do: :skip
+
+  # The account that sent a service, or will: the one of its own source, whatever
+  # the organization sells through now. In the organization of its store.
+  defp connection_for(%Transaction{source: "central"}),
+    do: CentralServices.provider_connection()
+
+  defp connection_for(%Transaction{deposit_account_id: id}),
+    do: id |> Deposits.get_account!() |> Deposits.connection()
 
   @doc false
   # What the provider is sent about a service (pay and status alike).
@@ -660,7 +785,7 @@ defmodule Zahlungs.Services do
         nil -> :already_final
       end
     end
-    |> Repo.transaction()
+    |> Repo.retry_transaction()
     |> tap(fn
       {:ok, %Transaction{} = updated} -> broadcast(updated)
       _ -> :ok
@@ -668,25 +793,57 @@ defmodule Zahlungs.Services do
   end
 
   defp settle_result(transaction, result) do
+    changes = result_changes(transaction, result)
+
     {:ok, updated} =
       transaction
-      |> Ecto.Changeset.change(result_changes(transaction, result))
-      |> Ecto.Changeset.change(answer_copies(result))
+      |> Ecto.Changeset.change(for_organization(transaction, changes, result))
+      |> Ecto.Changeset.change(answer_copies(transaction, result))
       |> Repo.update()
+      |> follow_wallet()
 
     note_vendor_price(updated, result)
     updated
   end
 
-  defp answer_copies(result) do
+  # The provider's words may tell of the operator's account or prices: for a
+  # central service they go to `provider_note`, and the organization reads what
+  # they come down to.
+  defp for_organization(%Transaction{source: "central"}, changes, result) do
+    message =
+      case changes[:status] do
+        "success" -> nil
+        "failed" -> "Gagal di penyedia"
+        nil -> "Belum ada jawaban penyedia"
+      end
+
+    changes |> Map.put(:provider_message, message) |> Map.merge(provider_note(result))
+  end
+
+  defp for_organization(_own, changes, _result), do: changes
+
+  defp provider_note(result) do
+    case Map.get(result, :message) do
+      nil -> %{}
+      message -> %{provider_note: clip(message, 255)}
+    end
+  end
+
+  # What the provider charged is a central service's `provider_cost`: the
+  # difference is the operator's, and harga usaha stays as it was cut.
+  defp answer_copies(transaction, result) do
+    cost = if transaction.source == "central", do: :provider_cost, else: :cost
+
     %{
-      cost: Map.get(result, :actual_cost),
-      provider_payload: clip(Map.get(result, :payload), 4000),
-      bill_reference: clip(Map.get(result, :bill_reference), 64),
-      meter_reading: clip(Map.get(result, :meter_reading), 40)
+      cost => Map.get(result, :actual_cost),
+      :provider_payload => clip(Map.get(result, :payload), 4000),
+      :bill_reference => clip(Map.get(result, :bill_reference), 64),
+      :meter_reading => clip(Map.get(result, :meter_reading), 40)
     }
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
+
+  defp note_vendor_price(%Transaction{source: "central"}, _result), do: :ok
 
   # The provider charges more than the product's cost: the admin should see it.
   defp note_vendor_price(%Transaction{service_product_id: id}, %{actual_cost: %Decimal{} = cost}) do
@@ -704,18 +861,15 @@ defmodule Zahlungs.Services do
          %Transaction{status: "success"} = transaction,
          %{status: :refunded} = r
        ),
-       do: hold(transaction, "Penyedia melaporkan refund: " <> (Map.get(r, :message) || "-"))
+       do: hold(transaction, "Penyedia melaporkan refund", r)
 
   defp hold_contradiction(%Transaction{status: "success"} = transaction, %{status: :failed} = r),
-    do:
-      hold(
-        transaction,
-        "Penyedia melaporkan gagal setelah berhasil: " <> (Map.get(r, :message) || "-")
-      )
+    do: hold(transaction, "Penyedia melaporkan gagal setelah berhasil", r)
 
   # The token/SN comes along, for the admin who decides it was a success.
   defp hold_contradiction(%Transaction{status: "failed"} = transaction, %{status: :success} = r) do
-    hold(transaction, "Penyedia melaporkan berhasil setelah transaksi gagal", %{
+    save_review(transaction, %{
+      review_reason: "Penyedia melaporkan berhasil setelah transaksi gagal",
       token_sn: r |> Map.get(:token_sn) |> clip(64),
       provider_ref: clip(Map.get(r, :provider_ref), 255) || transaction.provider_ref
     })
@@ -723,12 +877,16 @@ defmodule Zahlungs.Services do
 
   defp hold_contradiction(_transaction, _result), do: :already_final
 
-  defp hold(transaction, reason, changes \\ %{}) do
-    {:ok, held} =
-      transaction
-      |> Ecto.Changeset.change(Map.put(changes, :review_reason, clip(reason, 255)))
-      |> Repo.update()
+  defp hold(%Transaction{source: "central"} = transaction, reason, result),
+    do: save_review(transaction, Map.put(provider_note(result), :review_reason, reason))
 
+  defp hold(transaction, reason, result) do
+    reason = "#{reason}: #{Map.get(result, :message) || "-"}"
+    save_review(transaction, %{review_reason: clip(reason, 255)})
+  end
+
+  defp save_review(transaction, changes) do
+    {:ok, held} = transaction |> Ecto.Changeset.change(changes) |> Repo.update()
     held
   end
 
@@ -802,9 +960,8 @@ defmodule Zahlungs.Services do
   # What the provider says about a sent service now; no answer is pending.
   defp provider_status(transaction) do
     enter_store_organization(transaction)
-    account = Deposits.get_account!(transaction.deposit_account_id)
 
-    with {:ok, adapter, credentials} <- Deposits.connection(account),
+    with {:ok, adapter, credentials} <- connection_for(transaction),
          {:ok, result} <- adapter.status(credentials, provider_request(transaction)) do
       result
     else
@@ -845,6 +1002,9 @@ defmodule Zahlungs.Services do
         Repo.one!(from t in Transaction, where: t.id == ^id and t.store_id in ^Stores.store_ids())
 
       cond do
+        transaction.source == "central" ->
+          {:error, :central}
+
         transaction.channel != "api" ->
           {:error, :not_api}
 
@@ -925,7 +1085,8 @@ defmodule Zahlungs.Services do
   """
   def handle_callback(token, params, headers) do
     with {:ok, account} <- callback_account(token),
-         {:ok, ref_id, result} <- verify_callback(account, params, headers),
+         {:ok, ref_id, result} <-
+           account |> Deposits.connection() |> verify_callback(params, headers),
          {:ok, transaction} <- account_transaction(account, ref_id) do
       case apply_result(transaction.id, result) do
         {:ok, %Transaction{}} -> {:ok, :applied}
@@ -948,8 +1109,8 @@ defmodule Zahlungs.Services do
   def handle_ref_callback(params, headers) do
     Enum.find_value(ref_readers(), {:error, :unknown_ref}, fn {key, adapter} ->
       with {:ok, ref_id} <- adapter.callback_ref(params),
-           {:ok, transaction, account} <- ref_transaction(ref_id, key) do
-        settle_callback(transaction, account, params, headers)
+           {:ok, transaction} <- ref_transaction(ref_id, key) do
+        settle_callback(transaction, params, headers)
       else
         _ -> nil
       end
@@ -966,16 +1127,20 @@ defmodule Zahlungs.Services do
     with %Transaction{} = transaction <-
            Repo.one(from t in Transaction, where: t.ref_id == ^ref_id and t.channel == "api"),
          _ = enter_store_organization(transaction),
-         %Deposits.Account{provider: ^adapter_key} = account <-
-           Deposits.get_account!(transaction.deposit_account_id) do
-      {:ok, transaction, account}
+         ^adapter_key <- provider_key(transaction) do
+      {:ok, transaction}
     else
       _ -> :error
     end
   end
 
-  defp settle_callback(transaction, account, params, headers) do
-    case verify_callback(account, params, headers) do
+  defp provider_key(%Transaction{source: "central"}), do: CentralServices.provider_key()
+
+  defp provider_key(%Transaction{deposit_account_id: id}),
+    do: Deposits.get_account!(id).provider
+
+  defp settle_callback(transaction, params, headers) do
+    case transaction |> connection_for() |> verify_callback(params, headers) do
       {:ok, ref_id, result} when ref_id == transaction.ref_id ->
         case apply_result(transaction.id, result) do
           {:ok, %Transaction{}} -> {:ok, :applied}
@@ -999,12 +1164,11 @@ defmodule Zahlungs.Services do
   end
 
   # Credentials that can't be read can't vouch for a signature either.
-  defp verify_callback(account, params, headers) do
-    case Deposits.connection(account) do
-      {:ok, adapter, credentials} -> adapter.verify_callback(credentials, params, headers)
-      {:error, :credentials} -> {:error, :invalid_signature}
-    end
-  end
+  defp verify_callback({:ok, adapter, credentials}, params, headers),
+    do: adapter.verify_callback(credentials, params, headers)
+
+  defp verify_callback({:error, :credentials}, _params, _headers),
+    do: {:error, :invalid_signature}
 
   defp account_transaction(account, ref_id) when is_binary(ref_id) do
     case Repo.one(
@@ -1022,7 +1186,8 @@ defmodule Zahlungs.Services do
   @doc "Subscribes to `{:service_changed, transaction_id}` for a store's services."
   def subscribe(store_id), do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(store_id))
 
-  defp broadcast(%Transaction{id: id, store_id: store_id}) do
+  defp broadcast(%Transaction{id: id, store_id: store_id} = transaction) do
+    announce_wallet(transaction)
     Phoenix.PubSub.broadcast(Zahlungs.PubSub, topic(store_id), {:service_changed, id})
   end
 
@@ -1066,6 +1231,9 @@ defmodule Zahlungs.Services do
   # `locked` is the row as the database has it, under its lock.
   defp apply_mark(locked, user, attrs) do
     cond do
+      locked.source == "central" ->
+        {:error, :central}
+
       locked.channel == "api" and not (user.role == "admin" and awaiting_too_long?(locked)) ->
         {:error, :not_manual}
 
@@ -1312,7 +1480,9 @@ defmodule Zahlungs.Services do
   success, counting against the deposit again. Locks the row. While in review
   a failure is not refunded (`confirm_refund/2` → `{:error, :in_review}`).
 
-  Returns `{:ok, transaction}` or `{:error, :forbidden | :not_in_review}`.
+  Returns `{:ok, transaction}` or `{:error, :forbidden | :not_in_review |
+  :central}`, the last for a central service: that is the platform operator's
+  to decide, for it moves the organization's prepaid balance.
   """
   def resolve_review(%Transaction{id: id}, %User{role: "admin"} = admin, decision)
       when decision in [:keep, :refund, :success] do
@@ -1330,6 +1500,8 @@ defmodule Zahlungs.Services do
   end
 
   def resolve_review(%Transaction{}, %User{}, _decision), do: {:error, :forbidden}
+
+  defp review(%Transaction{source: "central"}, _admin, _decision), do: {:error, :central}
 
   defp review(%Transaction{review_reason: reason} = transaction, admin, :keep)
        when is_binary(reason) do
@@ -1408,7 +1580,8 @@ defmodule Zahlungs.Services do
   The role is read from the database; a service outside the admin's
   organization raises `Ecto.NoResultsError`. Returns `{:ok, transaction}` or
   `{:error, :not_admin | :not_final | :same_status | :refunded | :in_review |
-  :reason_required | :invalid_token_sn}`, changing nothing.
+  :reason_required | :invalid_token_sn | :central}` (as in
+  `resolve_review/3`), changing nothing.
   """
   def correct_status(%User{} = admin, %Transaction{id: id}, to, reason, opts \\ [])
       when to in ["failed", "success"] do
@@ -1429,6 +1602,7 @@ defmodule Zahlungs.Services do
   end
 
   @doc "Whether an admin may correct this service's status now (`correct_status/5`)."
+  def correctable?(%Transaction{source: "central"}), do: false
   def correctable?(%Transaction{review_reason: reason}) when is_binary(reason), do: false
   def correctable?(%Transaction{status: "success"}), do: true
   def correctable?(%Transaction{} = transaction), do: Transaction.awaiting_refund?(transaction)
@@ -1465,6 +1639,9 @@ defmodule Zahlungs.Services do
   end
 
   defp correction_token_sn(_sn), do: {:ok, nil}
+
+  defp correct(%Transaction{source: "central"}, _admin, _to, _reason, _sn),
+    do: {:error, :central}
 
   defp correct(%Transaction{review_reason: review}, _admin, _to, _reason, _sn)
        when is_binary(review),
@@ -1726,10 +1903,15 @@ defmodule Zahlungs.Services do
     )
   end
 
-  @doc "How many services of the scope's store(s) wait for an admin's review."
+  @doc """
+  How many services of the scope's store(s) wait for an admin's review. A
+  central one waits for the platform operator's, so it isn't counted.
+  """
   def count_in_review(%Scope{} = scope) do
     Repo.aggregate(
-      from(t in for_store(Transaction, scope), where: not is_nil(t.review_reason)),
+      from(t in for_store(Transaction, scope),
+        where: not is_nil(t.review_reason) and t.source == "own"
+      ),
       :count
     )
   end
@@ -1817,21 +1999,16 @@ defmodule Zahlungs.Services do
 
   defp now, do: NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
 
-  defp store_account(%{deposit_account_id: id}) do
-    case Deposits.get_active_account(id) do
-      nil -> {:error, :no_deposit_account}
-      account -> {:ok, account}
-    end
+  # Active and not deleted: a screen left open may still offer one that isn't.
+  defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id)
+
+  defp find_sellable(id, _own) do
+    [active: true] |> products_query() |> where([p], p.id == ^id) |> Repo.one()
   end
 
-  # Active and not deleted: a screen left open may still offer one that isn't.
-  defp sellable_product(id) do
+  defp sellable_product(id, source) do
     with {id, ""} <- Integer.parse(to_string(id)),
-         %Product{} = product <-
-           Repo.one(
-             from p in Product,
-               where: p.id == ^id and p.active == true and is_nil(p.deleted_at)
-           ) do
+         %Product{} = product <- find_sellable(id, source) do
       {:ok, product}
     else
       _ -> {:error, :product_unavailable}

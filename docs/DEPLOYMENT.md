@@ -227,6 +227,14 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 - Di produksi hanya **Smart Biller Indonesia (SBI)** yang bisa dipilih;
   "Penyedia tiruan (uji coba)" hanya ada di dev.
 
+### Layanan pusat (satu akun SBI untuk banyak usaha)
+
+- Akun SBI pengelola diisi di `/platform/services/account`; syarat servernya
+  sama dengan di bawah (IP tetap, callback terdaftar).
+- Usaha dipindahkan satu per satu di `/platform/balances/:id`. Jangan pindahkan
+  usaha sungguhan sebelum halaman koreksi dan tinjauan untuk pengelola selesai
+  (tahap 3b), dan sebelum SBI memastikan penjualan ulang lewat satu akun boleh.
+
 ### SBI: syarat server
 
 - **IP publik tetap.** SBI menolak permintaan dari IP yang belum didaftarkan

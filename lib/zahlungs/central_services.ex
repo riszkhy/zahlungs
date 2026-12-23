@@ -1,13 +1,15 @@
 defmodule Zahlungs.CentralServices do
   @moduledoc """
-  Central services, stage 2 (spec
-  `docs/superpowers/specs/2026-12-23-layanan-pusat-design.md`): the platform
-  operator's one account at the provider, and one list of products with the
-  price an organization will pay ("harga usaha"). **No service sale uses it yet**:
-  organizations sell through their own deposit accounts.
+  Central services, stages 2 and 3 (specs
+  `docs/superpowers/specs/2026-12-23-layanan-pusat-design.md` and
+  `2026-12-23-jual-layanan-pusat-design.md`): the platform operator's one
+  account at the provider, one list of products with the price an organization
+  pays ("harga usaha"), and which organizations sell them (`source/1`).
 
-  Every function takes the acting user and refuses anyone but the platform
-  operator, by the role in the database (`{:error, :not_platform_admin}`).
+  Every function that takes an acting user refuses anyone but the platform
+  operator, by the role in the database (`{:error, :not_platform_admin}`). The
+  others are for `Zahlungs.Services`: they check nobody, and what they return
+  (cost, credentials) must not reach an organization.
   """
 
   import Ecto.Query, warn: false
@@ -16,6 +18,7 @@ defmodule Zahlungs.CentralServices do
   alias Zahlungs.Accounts.User
   alias Zahlungs.CentralServices.{Account, Product}
   alias Zahlungs.Deposits.Credentials
+  alias Zahlungs.Organizations.Organization
   alias Zahlungs.Services.{Pricing, Provider}
 
   ## The account
@@ -50,6 +53,20 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
+  @doc """
+  `connection/1` of the operator's account, for sending a service and hearing
+  about it: background work, without an acting user.
+  """
+  def provider_connection do
+    case Repo.get(Account, 1) do
+      nil -> {:error, :credentials}
+      account -> connection(account)
+    end
+  end
+
+  @doc "The key of the operator's provider, or nil without an account; also for background work."
+  def provider_key, do: Repo.one(from a in Account, where: a.id == 1, select: a.provider)
+
   @doc "The stored credentials that aren't secret (SBI: the member ID)."
   def public_values(%Account{} = account) do
     public = for {key, _label, :text} <- Deposits.credential_fields(account.provider), do: key
@@ -79,6 +96,67 @@ defmodule Zahlungs.CentralServices do
     if Code.ensure_loaded?(adapter) and function_exported?(adapter, :balance, 1),
       do: adapter.balance(credentials),
       else: with(:ok <- adapter.ping(credentials), do: {:ok, nil})
+  end
+
+  ## Which organizations use it
+
+  @doc """
+  Whose services the organization sells now, from the database: `"own"` (its
+  deposit accounts) or `"central"`. A service already recorded keeps the source
+  on its own row.
+  """
+  def source(organization_id),
+    do:
+      Repo.one(from o in Organization, where: o.id == ^organization_id, select: o.service_source)
+
+  @doc """
+  `source/1` inside a transaction that records by it: `set_source/3` waits for
+  that transaction to end.
+  """
+  def lock_source(organization_id) do
+    Repo.one(
+      from o in Organization,
+        where: o.id == ^organization_id,
+        select: o.service_source,
+        lock: "LOCK IN SHARE MODE"
+    )
+  end
+
+  @doc """
+  Switches an organization to `"central"` or back to `"own"`, noting who and
+  when; the source it already has changes nothing. `{:ok, organization}` or
+  `{:error, :not_platform_admin | :not_found | :invalid | :no_account}`, the last
+  for central without the operator's account.
+  """
+  def set_source(%User{} = operator, organization_id, source) when source in ["own", "central"] do
+    with {:ok, account} <- get_account(operator),
+         {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
+         :ok <- if(source == "central" and is_nil(account), do: {:error, :no_account}, else: :ok) do
+      Repo.transaction(fn ->
+        Organization
+        |> where([o], o.id == ^organization.id)
+        |> lock("FOR UPDATE")
+        |> Repo.one!()
+        |> switch(source, operator)
+      end)
+    end
+  end
+
+  def set_source(%User{} = operator, _organization_id, _source) do
+    with :ok <- check_operator(operator), do: {:error, :invalid}
+  end
+
+  defp switch(%Organization{service_source: source} = organization, source, _operator),
+    do: organization
+
+  defp switch(organization, source, operator) do
+    organization
+    |> Ecto.Changeset.change(
+      service_source: source,
+      service_source_at: NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second),
+      service_source_by_id: operator.id
+    )
+    |> Repo.update!()
   end
 
   ## Harga usaha
@@ -168,9 +246,20 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  @doc "Deletes the product; fine when it was already gone."
+  @doc """
+  Deletes the product; fine when it was already gone. `{:error, :in_use}` once
+  an organization has priced it: it can only be turned off.
+  """
   def delete_product(%User{} = operator, %Product{} = product) do
-    with :ok <- check_operator(operator), do: Repo.delete(product, allow_stale: true)
+    with :ok <- check_operator(operator),
+         {:error, _changeset} <-
+           product
+           |> Ecto.Changeset.change()
+           |> Ecto.Changeset.foreign_key_constraint(:id,
+             name: :service_products_central_product_id_fkey
+           )
+           |> Repo.delete(allow_stale: true),
+         do: {:error, :in_use}
   end
 
   @doc "The provider's public price list, as `Services.search_provider_catalog/2`; needs no account."
@@ -287,6 +376,7 @@ defmodule Zahlungs.CentralServices do
         Repo.all(
           from(p in Services.Product,
             where: p.organization_id == ^organization.id and is_nil(p.deleted_at),
+            where: is_nil(p.central_product_id),
             order_by: [p.name, p.id]
           ),
           skip_org_id: true

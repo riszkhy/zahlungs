@@ -4,7 +4,13 @@ defmodule Zahlungs.AccountsFixtures do
   entities via the `Zahlungs.Accounts` context.
   """
 
-  def unique_user_email, do: "user#{System.unique_integer()}@example.com"
+  # Random too: `unique_integer/0` starts the same in every run, and tests that
+  # really commit may run beside another `mix test` on the same database.
+  def unique_user_email do
+    random = Base.encode16(:crypto.strong_rand_bytes(4), case: :lower)
+    "user#{System.unique_integer()}-#{random}@example.com"
+  end
+
   def valid_user_password, do: "hello world!"
 
   def valid_user_attributes(attrs \\ %{}) do

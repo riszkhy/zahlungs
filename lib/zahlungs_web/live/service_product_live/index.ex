@@ -6,7 +6,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.Services
+  alias Zahlungs.{CentralServices, Services}
   alias Zahlungs.Services.Brand
   alias Zahlungs.Services.Product
   alias ZahlungsWeb.AmountInput
@@ -18,6 +18,13 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   @impl true
   def mount(_params, _session, socket) do
+    # Its own products are out of sight while it sells the platform operator's.
+    if CentralServices.source(socket.assigns.current_user.organization_id) == "central",
+      do: {:ok, push_navigate(socket, to: ~p"/admin/services/central")},
+      else: mount_own(socket)
+  end
+
+  defp mount_own(socket) do
     {:ok,
      socket
      |> assign(page_title: "Produk layanan", category: "", operator: "")

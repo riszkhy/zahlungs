@@ -37,6 +37,30 @@ defmodule Zahlungs.Repo do
     get_org_id() || raise "no current organization: build a Zahlungs.Scope first"
   end
 
+  # MariaDB's "Record has changed since last read" (innodb_snapshot_isolation: a
+  # row locked after another transaction changed it) and a deadlock. Either way
+  # this transaction did nothing and can simply run again.
+  @run_again [1020, 1213]
+
+  @doc """
+  `transaction/1` for work that ends by locking a row many write at once, such
+  as an organization's service balance: run again, on fresh data, when the
+  database says another transaction got there first. `fun` must do nothing but
+  database work. Inside another transaction, the outer one has to run again,
+  so the error is left to it.
+  """
+  def retry_transaction(fun, attempts \\ 10) do
+    transaction(fun)
+  rescue
+    error in MyXQL.Error ->
+      if attempts > 1 and error.mysql.code in @run_again and not in_transaction?() do
+        Process.sleep(:rand.uniform(30))
+        retry_transaction(fun, attempts - 1)
+      else
+        reraise error, __STACKTRACE__
+      end
+  end
+
   @impl true
   def default_options(_operation), do: [org_id: get_org_id()]
 

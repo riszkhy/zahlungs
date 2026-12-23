@@ -1,7 +1,8 @@
 defmodule Zahlungs.ServiceWallets.Entry do
   @moduledoc """
-  One change of an organization's service balance: a `topup`, or a
-  `correction` with its reason. `amount` is signed, `balance_after` is the
+  One change of an organization's service balance: a `topup`, a
+  `correction` with its reason, or a central service's cost: `service` when it
+  is cut, `service_return` when it comes back. `amount` is signed, `balance_after` is the
   balance it left. Never updated or deleted: a mistake is put right by a
   correction. The organization, kind, `balance_after` and recorder are set by
   `Zahlungs.ServiceWallets`.
@@ -19,6 +20,7 @@ defmodule Zahlungs.ServiceWallets.Entry do
 
     belongs_to :organization, Zahlungs.Organizations.Organization
     belongs_to :recorded_by, Zahlungs.Accounts.User
+    belongs_to :service_transaction, Zahlungs.Services.Transaction
 
     timestamps()
   end

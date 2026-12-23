@@ -16,7 +16,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   import ZahlungsWeb.ServiceWalletEntries, only: [assign_page: 3, entries: 1]
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
-  alias Zahlungs.{ServiceWallets, TopupAccounts, TopupRequests}
+  alias Zahlungs.{CentralServices, ServiceWallets, TopupAccounts, TopupRequests}
   alias Zahlungs.TopupRequests.Proofs
   alias ZahlungsWeb.AmountInput
 
@@ -32,6 +32,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     {:ok,
      socket
      |> assign(page_title: "Saldo layanan", organization_id: organization_id)
+     |> assign(:central?, CentralServices.source(organization_id) == "central")
      |> assign(page: 1, requests_page: 1, asking: nil, pending_proof: nil)
      |> assign(:accounts, TopupAccounts.list(active_only: true))
      |> allow_upload(:proof,
@@ -255,7 +256,10 @@ defmodule ZahlungsWeb.ServiceWalletLive do
         <.md_button :if={@accounts != []} type="button" phx-click="open_request">Ajukan isi saldo</.md_button>
       </div>
       <p class="mt-3 max-w-xl rounded-md3-md bg-surface-container-highest px-4 py-2 text-body-md text-on-surface-variant">
-        Saldo ini belum dipakai untuk layanan. Layanan masih memotong akun deposit Anda sendiri.
+        {if @central?,
+          do: "Setiap layanan memotong saldo ini sebesar harga usahanya. Kalau gagal, saldo kembali.",
+          else:
+            "Saldo ini belum dipakai untuk layanan. Layanan masih memotong akun deposit Anda sendiri."}
       </p>
 
       <section :if={@requests_total > 0}>

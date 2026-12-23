@@ -80,8 +80,9 @@ Setiap usaha punya saldo layanan yang dibayar di muka ke pengelola
 (`Zahlungs.ServiceWallets`). Super admin menambah dan mengoreksinya di
 `/platform/balances`; admin usaha hanya melihat saldo dan mutasi usahanya sendiri
 di `/admin/service-balance`. Mutasi tidak bisa diubah atau dihapus; kesalahan
-dibetulkan dengan koreksi beralasan. Penjualan layanan **belum** memotong saldo
-ini: akun deposit milik usaha masih dipakai sampai tahap 3.
+dibetulkan dengan koreksi beralasan. Penjualan layanan memotong saldo ini
+hanya untuk usaha yang memakai layanan pusat (di bawah); usaha lain tetap
+memakai akun depositnya sendiri.
 
 Admin usaha bisa mengajukan isi saldo dengan foto bukti transfer
 (`Zahlungs.TopupRequests`); saldo baru bertambah setelah super admin menyetujui.
@@ -91,8 +92,21 @@ Bukti hanya bisa dibuka admin usaha itu dan super admin.
 **Layanan pusat** (`/platform/services`, `Zahlungs.CentralServices`) adalah akun
 SBI dan daftar produk milik pengelola untuk semua usaha. Tabelnya tanpa
 `organization_id`, jadi setiap fungsinya memeriksa peran superadmin di database.
-Belum dipakai untuk penjualan: usaha masih memakai produk dan akun depositnya
-sendiri.
+
+
+Super admin memindahkan usaha satu per satu ke layanan pusat di
+`/platform/balances/:id` (`organizations.service_source`), dan bisa
+mengembalikannya; produk dan akun deposit milik usaha tetap tersimpan. Setelah
+pindah, admin usaha mengatur untungnya sendiri di `/admin/services/central`, dan
+tiap layanan memotong Saldo usaha sebesar harga usaha, dikembalikan sekali bila
+gagal. Layanan yang masih diproses selesai lewat akun yang mengirimnya.
+
+Yang tidak pernah terlihat oleh usaha: modal dan biaya sebenarnya dari SBI,
+untung pengelola, dan pesan asli SBI (bisa memuat saldo akun pusat).
+
+Koreksi, tinjauan, penandaan manual, dan rekonsiliasi layanan pusat belum ada di
+halaman pengelola (tahap 3b). **Jangan pindahkan usaha sungguhan sebelum itu
+selesai**, dan pastikan SBI mengizinkan penjualan ulang lewat satu akun.
 
 ## Menjalankan
 

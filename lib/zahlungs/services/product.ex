@@ -8,6 +8,8 @@ defmodule Zahlungs.Services.Product do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias Zahlungs.Services.Pricing
+
   @categories ~w(pulsa paket_data token_pln tagihan)
   @margin_types ~w(amount percent)
   @price_roundings [0, 100, 500, 1000]
@@ -44,6 +46,12 @@ defmodule Zahlungs.Services.Product do
     field :provider_checked_at, :naive_datetime
     field :active, :boolean, default: true
     field :deleted_at, :naive_datetime
+
+    # Set on the row of an organization on central services: the platform
+    # operator's product it sells. Such a row holds only the margin
+    # (`margin_value`; a bill's is `api_extra_fee`), the rounding and `active`; the
+    # rest is filled in when it is read (`Zahlungs.Services.CentralCatalog`).
+    belongs_to :central_product, Zahlungs.CentralServices.Product
 
     belongs_to :organization, Zahlungs.Organizations.Organization
 
@@ -90,6 +98,25 @@ defmodule Zahlungs.Services.Product do
     |> validate_number(:margin_value, greater_than_or_equal_to: 0)
     |> validate_number(:api_extra_fee, greater_than_or_equal_to: 0)
     |> validate_cost()
+    |> Zahlungs.Organizations.put_organization()
+  end
+
+  @doc "The organization's margin on a central product (`Zahlungs.Services.CentralCatalog`)."
+  def margin_changeset(%__MODULE__{central_product_id: id} = product, attrs) when id != nil do
+    fields = [:margin_type, :margin_value, :api_extra_fee, :price_rounding]
+
+    changeset =
+      product
+      |> cast(attrs, fields, message: fn _field, _meta -> "harus angka" end)
+      |> validate_required(fields, message: "wajib diisi")
+      |> validate_inclusion(:margin_type, @margin_types, message: "tidak dikenal")
+      |> validate_inclusion(:price_rounding, @price_roundings, message: "tidak dikenal")
+
+    changeset
+    |> Pricing.validate_margin(:margin_value, get_field(changeset, :margin_type))
+    |> Pricing.validate_margin(:api_extra_fee, "amount")
+    |> Pricing.require_typed(:margin_value, attrs)
+    |> Pricing.require_typed(:api_extra_fee, attrs)
     |> Zahlungs.Organizations.put_organization()
   end
 

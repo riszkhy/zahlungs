@@ -339,7 +339,14 @@ Kelola user (admin):
   dibayar di muka tiap usaha, dengan pencarian nama. `/platform/balances/:id`:
   mutasi, Tambah saldo (usaha aktif), dan Koreksi (alasan wajib, boleh sampai
   minus), masing-masing dengan konfirmasi saldo sebelum dan sesudah. Admin usaha
-  melihat miliknya di `/admin/service-balance`. Belum dipakai penjualan layanan.
+  melihat miliknya di `/admin/service-balance`. Di halaman yang sama pengelola memindahkan usaha ke
+  layanan pusat, atau kembali ke akun depositnya sendiri, dengan konfirmasi.
+- **Layanan pusat bagi usaha**: untuk usaha yang dipindahkan, `/admin/services`
+  membuka `/admin/services/central`: produk pengelola dengan harga usaha, dan
+  untung usaha yang diatur admin (tanpa untung, produk belum dijual). Kasir
+  menjual di `/services` seperti biasa dan Saldo usaha terpotong; bila kurang:
+  "Saldo tidak cukup, hubungi admin." Koreksi dan tinjauan layanan ini urusan
+  pengelola, bukan admin usaha.
 - **Pengajuan isi saldo**: di `/admin/service-balance`, admin usaha mentransfer ke
   rekening pengelola lalu mengirim jumlah dan foto buktinya; statusnya Menunggu,
   Disetujui, Ditolak (dengan alasan), atau Dibatalkan, paling banyak 3 yang
@@ -351,8 +358,8 @@ Kelola user (admin):
   layanan untuk semua usaha dengan modal, untung pengelola dan harga usaha;
   Perbarui harga menampilkan perubahan dari SBI sebelum disimpan.
   `/platform/services/account`: akun SBI pengelola dan Tes koneksi.
-  `/platform/services/copy`: menyalin produk dari satu usaha. Belum dipakai
-  untuk penjualan, dan usaha belum melihatnya.
+  `/platform/services/copy`: menyalin produk dari satu usaha. Usaha
+  hanya melihat harga usahanya, tidak pernah modal atau untung pengelola.
 - **/platform/brands** (hanya `superadmin`): "Awalan nomor", empat angka
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu

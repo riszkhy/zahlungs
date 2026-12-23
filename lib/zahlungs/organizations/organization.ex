@@ -33,6 +33,13 @@ defmodule Zahlungs.Organizations.Organization do
     field :accepts_transfer, :boolean, default: false
     field :accepts_credit, :boolean, default: false
 
+    # Whose services it sells: "own" (its deposit accounts) or "central" (the
+    # platform operator's, against its prepaid balance); who switched it last,
+    # and when. Only CentralServices.set_source/3 writes these.
+    field :service_source, :string, default: "own"
+    field :service_source_at, :naive_datetime
+    belongs_to :service_source_by, Zahlungs.Accounts.User
+
     belongs_to :reviewed_by, Zahlungs.Accounts.User
 
     timestamps()

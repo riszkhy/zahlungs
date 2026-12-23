@@ -3,7 +3,8 @@ defmodule Zahlungs.ServiceWallets do
   The prepaid balance each organization keeps with the platform operator for
   services (spec `docs/superpowers/specs/2026-12-22-saldo-usaha-design.md`).
   The operator tops it up and corrects it; the organization's admin reads it.
-  No service sale uses it yet.
+  A central service cuts its harga usaha from it, and gives it back when it
+  fails (`follow/2`).
 
   The balance is stored and every change of it is an entry. Both are written
   by `record/2` alone, under a lock on the wallet, so they always agree.
@@ -19,6 +20,7 @@ defmodule Zahlungs.ServiceWallets do
   alias Zahlungs.Accounts.User
   alias Zahlungs.Organizations.Organization
   alias Zahlungs.Repo
+  alias Zahlungs.Services.Transaction
   alias Zahlungs.ServiceWallets.{Entry, Wallet}
 
   @max_id 9_223_372_036_854_775_807
@@ -134,7 +136,7 @@ defmodule Zahlungs.ServiceWallets do
   defp write(operator, organization_id, kind, attrs) do
     with {:ok, organization} <- get_organization(operator, organization_id),
          {:ok, entry} <-
-           Repo.transaction(fn ->
+           Repo.retry_transaction(fn ->
              record_checked(organization.id, entry(operator, organization, kind, attrs))
            end) do
       announce_change(organization.id)
@@ -172,6 +174,50 @@ defmodule Zahlungs.ServiceWallets do
 
   defp active?(organization_id) do
     Repo.exists?(from o in Organization, where: o.id == ^organization_id and o.status == "active")
+  end
+
+  @doc """
+  Makes the balance follow a central service's status, inside the caller's
+  transaction and with the service's row locked: its cost is off the balance
+  while it is `processing` or `success`, and back on it once `failed`. What
+  was already done (`wallet_charged`) isn't done again, so it may be called
+  after any change. An own service does nothing.
+
+  `{:ok, transaction}`, or `{:error, :insufficient_balance}` for a new service
+  the balance can't pay; nothing is written then. A failure turned back into
+  a success was served, so it is cut even below zero. The caller calls
+  `announce_change/1` after its commit.
+  """
+  def follow(%Transaction{source: "central"} = service, organization_id) do
+    case {service.status in ["processing", "success"], service.wallet_charged} do
+      {true, false} -> charge(service, organization_id)
+      {false, true} -> {:ok, move(service, organization_id, "service_return", service.cost)}
+      _as_it_should_be -> {:ok, service}
+    end
+  end
+
+  def follow(%Transaction{} = service, _organization_id), do: {:ok, service}
+
+  defp charge(service, organization_id) do
+    balance = lock_wallet(organization_id).balance
+
+    if service.status == "processing" and Decimal.lt?(balance, service.cost),
+      do: {:error, :insufficient_balance},
+      else: {:ok, move(service, organization_id, "service", Decimal.negate(service.cost))}
+  end
+
+  defp move(service, organization_id, kind, amount) do
+    entry =
+      Ecto.Changeset.change(%Entry{},
+        organization_id: organization_id,
+        kind: kind,
+        amount: amount,
+        note: "#{service.code} · #{service.product_name}",
+        service_transaction_id: service.id
+      )
+
+    record(organization_id, entry)
+    service |> Ecto.Changeset.change(wallet_charged: kind == "service") |> Repo.update!()
   end
 
   # The one place that changes a balance. Runs inside a transaction.

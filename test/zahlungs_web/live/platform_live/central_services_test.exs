@@ -51,7 +51,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
 
       page = build_conn() |> log_in_user(operator) |> get(path) |> html_response(200)
       assert page =~ "Layanan pusat"
-      assert page =~ "Belum dipakai untuk penjualan"
+      assert page =~ "Dijual oleh usaha yang memakai layanan pusat"
     end
   end
 

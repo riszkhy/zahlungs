@@ -1,7 +1,7 @@
 defmodule ZahlungsWeb.ServiceProductExportController do
   use ZahlungsWeb, :controller
 
-  alias Zahlungs.{LocalTime, Services}
+  alias Zahlungs.{CentralServices, LocalTime, Services}
   alias Zahlungs.Services.{Brand, Product}
   alias ZahlungsWeb.Xlsx
 
@@ -35,10 +35,17 @@ defmodule ZahlungsWeb.ServiceProductExportController do
     today = LocalTime.today(conn.assigns.current_scope.store)
     filename = "produk-layanan-#{if category == "", do: "semua", else: category}-#{today}.xlsx"
 
-    send_download(conn, {:binary, Xlsx.build("Produk layanan", @header, rows)},
+    send_download(conn, {:binary, Xlsx.build("Produk layanan", header(conn), rows)},
       filename: filename,
       content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
+  end
+
+  # On central services the cost is what the balance pays: harga usaha.
+  defp header(conn) do
+    if CentralServices.source(conn.assigns.current_user.organization_id) == "central",
+      do: Enum.map(@header, &if(&1 == "Modal", do: "Harga usaha", else: &1)),
+      else: @header
   end
 
   defp row(%Product{} = product) do
@@ -49,13 +56,18 @@ defmodule ZahlungsWeb.ServiceProductExportController do
       product.provider_code,
       product.cost,
       if(product.margin_type == "percent", do: "Persen", else: "Rupiah"),
-      product.margin_value,
+      margin(product),
       price(product),
       product.price_rounding,
       if(product.active, do: "Aktif", else: "Nonaktif"),
       vendor_status(product.provider_status)
     ]
   end
+
+  defp margin(%Product{central_product_id: id, category: "tagihan"} = product) when id != nil,
+    do: product.api_extra_fee
+
+  defp margin(product), do: product.margin_value
 
   # A bill's price depends on the bill, so it is left empty.
   defp price(product) do
