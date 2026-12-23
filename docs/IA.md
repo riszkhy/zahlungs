@@ -368,6 +368,14 @@ Kelola user (admin):
   uang pelanggan. Cek status SBI hanya bertanya, tidak pernah mengirim.
 - **/platform/services/reconcile** (hanya `superadmin`): "Rekonsiliasi SBI",
   layanan pusat semua usaha dicocokkan dengan riwayat SBI satu tanggal.
+- **/platform/services/profit** (hanya `superadmin`): "Laporan untung", harga
+  usaha dikurangi modal SBI dari layanan pusat yang berhasil, per usaha dan per
+  kategori, untuk rentang tanggal. Yang tidak ikut dihitung disebut di bawahnya.
+- **Saldo menipis**: untuk usaha pada layanan pusat, Beranda admin ("Perlu
+  tindakan") dan `/admin/service-balance` memperingatkan bila saldo di bawah
+  batas (awalnya Rp 100.000, diubah admin di halaman itu) atau habis.
+  `/platform/balances` menandai Menipis dan Habis, dengan saringan "Perlu diisi
+  (N)". Kasir tidak melihat saldo.
 - **/platform/brands** (hanya `superadmin`): "Awalan nomor", empat angka
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu

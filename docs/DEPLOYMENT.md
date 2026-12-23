@@ -234,7 +234,10 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 - Usaha dipindahkan satu per satu di `/platform/balances/:id`. Jangan pindahkan
   usaha sungguhan sebelum SBI memastikan penjualan ulang lewat satu akun boleh.
 - Setelah usaha pertama pindah, buka `/platform/services/transactions` tiap hari
-  dan cocokkan kemarin di `/platform/services/reconcile`.
+  dan cocokkan kemarin di `/platform/services/reconcile`. Usaha yang saldonya
+  menipis terlihat di `/platform/balances` ("Perlu diisi"). Saldo Anda sendiri di
+  SBI belum diperingatkan otomatis: cek dengan Tes koneksi di
+  `/platform/services/account`.
 
 ### SBI: syarat server
 

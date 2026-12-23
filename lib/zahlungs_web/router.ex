@@ -113,6 +113,7 @@ defmodule ZahlungsWeb.Router do
       live "/services/account", PlatformLive.CentralAccount, :index
       live "/services/transactions", PlatformLive.CentralTransactions, :index
       live "/services/reconcile", PlatformLive.CentralReconcile, :index
+      live "/services/profit", PlatformLive.CentralProfit, :index
       live "/services/copy", PlatformLive.CentralCopy, :index
       live "/services/copy/:id", PlatformLive.CentralCopy, :show
       live "/services/:id/edit", PlatformLive.CentralServices, :edit
