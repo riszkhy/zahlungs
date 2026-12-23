@@ -1,6 +1,6 @@
 # Saldo menipis dan laporan untung (tahap 4 layanan terpusat) — desain
 
-Tanggal: 2026-12-23 · Status: menunggu persetujuan · Branch `feat/saldo-menipis-laporan-untung`
+Tanggal: 2026-12-23 · Status: disetujui 2026-12-23 · Branch `feat/saldo-menipis-laporan-untung`
 
 ## Latar belakang
 
