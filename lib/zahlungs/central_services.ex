@@ -16,6 +16,7 @@ defmodule Zahlungs.CentralServices do
   alias Zahlungs.Accounts.User
   alias Zahlungs.CentralServices.{Account, Product}
   alias Zahlungs.Deposits.Credentials
+  alias Zahlungs.Organizations.Organization
   alias Zahlungs.Services.{Pricing, Provider}
 
   ## The account
@@ -79,6 +80,54 @@ defmodule Zahlungs.CentralServices do
     if Code.ensure_loaded?(adapter) and function_exported?(adapter, :balance, 1),
       do: adapter.balance(credentials),
       else: with(:ok <- adapter.ping(credentials), do: {:ok, nil})
+  end
+
+  ## Which organizations use it
+
+  @doc """
+  Whose services the organization sells now, from the database: `"own"` (its
+  deposit accounts) or `"central"`. A service already recorded keeps the source
+  on its own row.
+  """
+  def source(organization_id),
+    do:
+      Repo.one(from o in Organization, where: o.id == ^organization_id, select: o.service_source)
+
+  @doc """
+  Switches an organization to `"central"` or back to `"own"`, noting who and
+  when; the source it already has changes nothing. `{:ok, organization}` or
+  `{:error, :not_platform_admin | :not_found | :invalid | :no_account}`, the last
+  for central without the operator's account.
+  """
+  def set_source(%User{} = operator, organization_id, source) when source in ["own", "central"] do
+    with {:ok, account} <- get_account(operator),
+         {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
+         :ok <- if(source == "central" and is_nil(account), do: {:error, :no_account}, else: :ok) do
+      Repo.transaction(fn ->
+        Organization
+        |> where([o], o.id == ^organization.id)
+        |> lock("FOR UPDATE")
+        |> Repo.one!()
+        |> switch(source, operator)
+      end)
+    end
+  end
+
+  def set_source(%User{} = operator, _organization_id, _source) do
+    with :ok <- check_operator(operator), do: {:error, :invalid}
+  end
+
+  defp switch(%Organization{service_source: source} = organization, source, _operator),
+    do: organization
+
+  defp switch(organization, source, operator) do
+    organization
+    |> Ecto.Changeset.change(
+      service_source: source,
+      service_source_at: NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second),
+      service_source_by_id: operator.id
+    )
+    |> Repo.update!()
   end
 
   ## Harga usaha

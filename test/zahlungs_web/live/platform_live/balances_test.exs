@@ -3,6 +3,7 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
   use ZahlungsWeb.ConnCase, async: false
 
   import Zahlungs.AccountsFixtures
+  import Zahlungs.CentralServicesFixtures
   import Zahlungs.StoresFixtures
   import ZahlungsWeb.LiveDriver
 
@@ -73,6 +74,50 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
 
     assert socket |> event("search", %{"q" => "tidak ada #{word}"}) |> html() =~
              "Tidak ada usaha dengan nama itu."
+  end
+
+  describe "the source of an organization's services" do
+    setup do
+      clear_central_services()
+      %{operator: superadmin_fixture(), org: organization_fixture(name: "Toko Contoh")}
+    end
+
+    test "is switched after a confirmation that names the organization", ctx do
+      central_account_fixture(ctx.operator)
+      socket = show(ctx.org, ctx.operator)
+      assert text(socket) =~ "Layanan: akun sendiri"
+
+      popup = event(socket, "ask_source", %{"to" => "central"})
+      assert text(popup) =~ "Pakai layanan pusat untuk Toko Contoh?"
+      assert text(popup) =~ "Jangan dipakai untuk usaha sungguhan dulu"
+      assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
+
+      socket = event(popup, "confirm_source")
+      assert flash(socket, :info) == "Toko Contoh sekarang memakai layanan pusat."
+      assert text(socket) =~ "Layanan: layanan pusat"
+      refute text(socket) =~ "untuk Toko Contoh?"
+
+      socket = socket |> event("ask_source", %{"to" => "own"}) |> event("confirm_source")
+      assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
+      assert text(socket) =~ "Layanan: akun sendiri"
+    end
+
+    test "stays without a popup, after Batal, and without an SBI account", ctx do
+      socket = show(ctx.org, ctx.operator)
+      event(socket, "confirm_source")
+
+      refused = socket |> event("ask_source", %{"to" => "central"}) |> event("confirm_source")
+      assert flash(refused, :error) =~ "Isi akun SBI pusat dulu"
+
+      central_account_fixture(ctx.operator)
+
+      socket
+      |> event("ask_source", %{"to" => "central"})
+      |> event("cancel_source")
+      |> event("confirm_source")
+
+      assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
+    end
   end
 
   describe "a top-up" do

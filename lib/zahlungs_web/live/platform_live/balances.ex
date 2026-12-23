@@ -11,6 +11,10 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   confirmation right after the review appears (`:confirm_pause_ms`) is the
   second click of a double click on "Lanjut", and does nothing either.
 
+  An organization's page also switches whose services it sells
+  (`CentralServices.set_source/3`), after a popup: `switching` is the source
+  asked for, or nil.
+
   Top-up requests (`Zahlungs.TopupRequests`) are on both pages: the waiting ones
   of every organization on the list, all of its own on an organization's page.
   Deciding on one is `ZahlungsWeb.TopupReview`'s popup.
@@ -21,7 +25,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
 
   import ZahlungsWeb.TopupRequestList, only: [assign_requests: 3, requests: 1]
 
-  alias Zahlungs.{ServiceWallets, TopupAccounts, TopupRequests}
+  alias Zahlungs.{CentralServices, ServiceWallets, TopupAccounts, TopupRequests}
   alias ZahlungsWeb.{AmountInput, TopupRequestList, TopupReview}
 
   @kinds ~w(topup correction)
@@ -50,7 +54,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         if connected?(socket), do: ServiceWallets.subscribe(organization.id)
 
         socket
-        |> assign(popup: nil, checking: nil, organization: organization)
+        |> assign(popup: nil, checking: nil, switching: nil, organization: organization)
         |> assign(page: 1, requests_page: 1)
         |> load()
 
@@ -74,6 +78,21 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     if event == "check_request", do: follow_balance(socket)
     # A decision, or finding one made elsewhere, closes the popup.
     {:noreply, if(socket.assigns.checking, do: socket, else: reload(socket))}
+  end
+
+  def handle_event("ask_source", %{"to" => to}, socket) when to in ["own", "central"],
+    do: {:noreply, assign(socket, :switching, to)}
+
+  def handle_event("cancel_source", _params, socket),
+    do: {:noreply, assign(socket, :switching, nil)}
+
+  def handle_event("confirm_source", _params, %{assigns: %{switching: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("confirm_source", _params, socket) do
+    %{current_user: operator, organization: organization, switching: source} = socket.assigns
+    result = CentralServices.set_source(operator, organization.id, source)
+    {:noreply, socket |> assign(:switching, nil) |> source_flash(result) |> load()}
   end
 
   def handle_event("open", %{"kind" => kind}, socket) when kind in @kinds do
@@ -199,6 +218,20 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     |> push_navigate(to: ~p"/platform/balances")
   end
 
+  defp source_flash(socket, {:ok, organization}) do
+    put_flash(
+      socket,
+      :info,
+      "#{organization.name} sekarang memakai #{source_label(organization)}."
+    )
+  end
+
+  defp source_flash(socket, {:error, reason}),
+    do: put_flash(socket, :error, error_message(reason))
+
+  defp source_label(%{service_source: "central"}), do: "layanan pusat"
+  defp source_label(_own), do: "akun sendiri"
+
   ## The popup
 
   defp form_step(kind, params, errors \\ %{}),
@@ -257,6 +290,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     do: "Saldo #{organization.name} dikoreksi #{signed(entry.amount)}."
 
   defp error_message(:not_active), do: "Usaha ini tidak aktif, saldonya tidak bisa ditambah."
+  defp error_message(:no_account), do: "Isi akun SBI pusat dulu di menu Layanan pusat."
   defp error_message(:not_found), do: "Usaha tidak ditemukan."
   defp error_message(:not_platform_admin), do: "Hanya pengelola yang bisa mengubah saldo."
   defp error_message(%Ecto.Changeset{}), do: "Belum dicatat. Periksa jumlah dan catatannya."
@@ -384,6 +418,17 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
           >
             {format_price(@balance)}
           </p>
+          <p id="service-source" class="mt-1 text-body-md text-on-surface-variant">
+            Layanan: {source_label(@organization)}
+            <.md_button
+              variant="text"
+              type="button"
+              phx-click="ask_source"
+              phx-value-to={other_source(@organization)}
+            >
+              {source_action(other_source(@organization))}
+            </.md_button>
+          </p>
         </div>
         <div class="flex flex-wrap gap-2">
           <.md_button :if={active?(@organization)} type="button" phx-click="open" phx-value-kind="topup">
@@ -421,6 +466,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       <p :if={@total == 0} class="mt-2 text-body-md text-on-surface-variant">Belum ada mutasi.</p>
       <.entries entries={@entries} page={@page} total={@total} show_recorder />
 
+      <.source_dialog :if={@switching} to={@switching} organization={@organization} />
       <.form_dialog :if={@popup && @popup.step == :form} popup={@popup} organization={@organization} />
       <.review_dialog
         :if={@popup && @popup.step == :review}
@@ -429,6 +475,48 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         balance={@balance}
       />
     </div>
+    """
+  end
+
+  defp other_source(%{service_source: "central"}), do: "own"
+  defp other_source(_own), do: "central"
+
+  defp source_action("central"), do: "Pakai layanan pusat"
+  defp source_action("own"), do: "Kembali ke akun sendiri"
+
+  attr :to, :string, required: true
+  attr :organization, :map, required: true
+
+  defp source_dialog(assigns) do
+    ~H"""
+    <.md_dialog id="source-dialog" show on_cancel={JS.push("cancel_source")}>
+      <:title>{source_action(@to)} untuk {@organization.name}?</:title>
+      <div class="mt-4 space-y-3 text-body-md">
+        <p :if={@to == "central"}>
+          Usaha ini akan menjual produk Anda lewat akun SBI pusat, dan setiap layanan memotong saldo
+          usahanya. Adminnya perlu mengatur harga jual dulu.
+        </p>
+        <p :if={@to == "own"}>
+          Usaha ini kembali menjual produknya sendiri lewat akun depositnya sendiri. Harga jual
+          layanan pusat dan saldo usahanya tetap tersimpan.
+        </p>
+        <p>Layanan yang masih diproses tetap diselesaikan lewat akun yang mengirimnya.</p>
+        <p
+          :if={@to == "central"}
+          role="alert"
+          class="rounded-md3-md bg-warning-container px-4 py-2 text-on-warning-container"
+        >
+          Koreksi dan tinjauan layanan pusat belum tersedia di halaman pengelola. Jangan dipakai untuk
+          usaha sungguhan dulu.
+        </p>
+      </div>
+      <:actions>
+        <.md_button variant="text" type="button" phx-click="cancel_source">Batal</.md_button>
+        <.md_button type="button" phx-click="confirm_source" phx-disable-with="Mengganti...">
+          {source_action(@to)}
+        </.md_button>
+      </:actions>
+    </.md_dialog>
     """
   end
 
