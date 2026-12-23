@@ -1,0 +1,318 @@
+defmodule Zahlungs.ServicesCentralDeskTest do
+  @moduledoc """
+  The platform operator settling, correcting and reviewing central services
+  (`Zahlungs.Services.CentralDesk`), and the organization's balance with it.
+  """
+  # Not async: the operator's products and account are the whole platform's.
+  use Zahlungs.DataCase, async: false
+
+  import Zahlungs.AccountsFixtures
+  import Zahlungs.CentralServicesFixtures
+  import Zahlungs.ServicesFixtures
+  import Zahlungs.ShiftsFixtures
+  import Zahlungs.StoresFixtures
+
+  alias Zahlungs.{Accounts, CentralServices, Services, ServiceWallets, Shifts}
+  alias Zahlungs.Services.{CentralCatalog, CentralDesk, Transaction}
+  alias Zahlungs.Services.Provider.Sbi.StubClient
+
+  setup do
+    clear_central_services()
+    org = default_org()
+    operator = superadmin_fixture()
+    {:ok, admin} = Accounts.set_user_role(user_fixture(), "admin")
+    central_account_fixture(operator)
+    {:ok, _} = CentralServices.set_source(operator, org.id, "central")
+    central = central_product_fixture(operator, %{"name" => "Pulsa Contoh"})
+    margins = %{"margin_type" => "amount", "margin_value" => "1600", "price_rounding" => "0"}
+    {:ok, 1} = CentralCatalog.set_margins(admin, [central.id], margins)
+    [product] = Services.list_products()
+
+    %{
+      operator: operator,
+      org: org,
+      admin: admin,
+      product: product,
+      cashier: user_on_shift_fixture()
+    }
+  end
+
+  defp top_up(ctx, amount),
+    do: {:ok, _} = ServiceWallets.top_up(ctx.operator, ctx.org.id, %{"amount" => "#{amount}"})
+
+  defp balance(ctx), do: Decimal.to_integer(ServiceWallets.balance(ctx.org.id))
+
+  # Sold for 12.000 at harga usaha 10.400, and still processing.
+  defp sold(ctx) do
+    StubClient.expect("topup", {:error, :timeout})
+
+    {:ok, service} =
+      Services.record(ctx.cashier, ctx.product.id, %{
+        "customer_ref" => "081234567890",
+        "payment_method" => "cash",
+        "amount_paid" => "12000"
+      })
+
+    row(service)
+  end
+
+  defp sold(ctx, status) do
+    service = sold(ctx)
+    {:ok, _} = Services.apply_result(service.id, %{status: status, message: "kata SBI"})
+    row(service)
+  end
+
+  defp aged(service, seconds) do
+    old = NaiveDateTime.add(NaiveDateTime.utc_now(), -seconds) |> NaiveDateTime.truncate(:second)
+    Repo.update_all(where(Transaction, id: ^service.id), set: [inserted_at: old])
+    row(service)
+  end
+
+  defp row(%{id: id}) do
+    Repo.one!(
+      from t in Transaction,
+        where: t.id == ^id,
+        select_merge: %{provider_cost: t.provider_cost, provider_note: t.provider_note}
+    )
+  end
+
+  # What the service's entries add up to: what it holds of the balance now.
+  defp held(%{id: id}) do
+    from(e in "service_wallet_entries",
+      where: e.service_transaction_id == ^id,
+      select: sum(e.amount)
+    )
+    |> Repo.one()
+    |> Decimal.to_integer()
+  end
+
+  defp assert_state(ctx, service, status, balance) do
+    service = row(service)
+    assert service.status == status
+    assert balance(ctx) == balance
+    assert service.wallet_charged == (status != "failed")
+    assert held(service) == if(status == "failed", do: 0, else: -10_400)
+    service
+  end
+
+  defp same(decimal, number), do: Decimal.equal?(decimal, Decimal.new(number))
+
+  defp act(ctx, service, action, attrs \\ %{}),
+    do: CentralDesk.act(ctx.operator, service.id, action, attrs)
+
+  describe "a correction" do
+    test "of a success gives the balance back; the customer's money waits", ctx do
+      top_up(ctx, 50_000)
+      service = sold(ctx, :success)
+      assert_state(ctx, service, "success", 39_600)
+      assert CentralDesk.actions(service) == ["correct_failed"]
+      ServiceWallets.subscribe(ctx.org.id)
+      Services.subscribe(service.store_id)
+
+      assert {:ok, _} = act(ctx, service, "correct_failed", %{"reason" => " tidak masuk "})
+      service = assert_state(ctx, service, "failed", 50_000)
+      assert Transaction.awaiting_refund?(service)
+      assert [%{id: id}] = Services.list_refunds_due(store_scope())
+      assert id == service.id
+      assert service.correction_reason == "tidak masuk"
+      assert service.corrected_by_id == ctx.operator.id
+      org_id = ctx.org.id
+      assert_received {:service_wallet_changed, ^org_id}
+      assert_received {:service_changed, ^id}
+
+      shift = Shifts.current_shift(ctx.cashier)
+      assert same(Shifts.expected_cash(shift), 12_000)
+      assert {:ok, _} = Services.confirm_refund(service, ctx.cashier)
+      assert same(Shifts.expected_cash(shift), 0)
+      assert balance(ctx) == 50_000
+    end
+
+    test "of a failure cuts it again, even below zero", ctx do
+      top_up(ctx, 10_400)
+      service = sold(ctx, :failed)
+
+      {:ok, _} =
+        ServiceWallets.correct(ctx.operator, ctx.org.id, %{"amount" => "-10400", "note" => "uji"})
+
+      assert CentralDesk.actions(service) == ["correct_success"]
+      attrs = %{"reason" => "ternyata masuk", "token_sn" => " 123 "}
+      assert {:ok, _} = act(ctx, service, "correct_success", attrs)
+      service = assert_state(ctx, service, "success", -10_400)
+      assert service.token_sn == "123"
+    end
+
+    test "isn't there once the money was handed back", ctx do
+      top_up(ctx, 10_400)
+      service = sold(ctx, :failed)
+      {:ok, _} = Services.confirm_refund(service, ctx.cashier)
+      service = row(service)
+
+      assert CentralDesk.actions(service) == []
+      assert act(ctx, service, "correct_success", %{"reason" => "uji"}) == {:error, :changed}
+      assert_state(ctx, service, "failed", 10_400)
+    end
+  end
+
+  describe "a review" do
+    setup ctx do
+      top_up(ctx, 50_000)
+      :ok
+    end
+
+    test "of a success: refund it, or keep it", ctx do
+      [refund, keep] = [sold(ctx, :success), sold(ctx, :success)]
+      for s <- [refund, keep], do: {:ok, _} = Services.apply_result(s.id, %{status: :refunded})
+      assert CentralDesk.actions(row(refund)) == ["refund", "keep"]
+      assert act(ctx, refund, "correct_failed", %{"reason" => "uji"}) == {:error, :changed}
+
+      assert {:ok, _} = act(ctx, refund, "refund")
+      refund = assert_state(ctx, refund, "failed", 39_600)
+      assert {refund.review_reason, refund.reviewed_by_id} == {nil, ctx.operator.id}
+
+      assert {:ok, _} = act(ctx, keep, "keep")
+      keep = assert_state(ctx, keep, "success", 39_600)
+      assert {keep.review_reason, keep.reviewed_by_id} == {nil, ctx.operator.id}
+    end
+
+    test "of a failure: accept it; once refunded only keep it", ctx do
+      [accept, refunded] = [sold(ctx, :failed), sold(ctx, :failed)]
+      {:ok, _} = Services.confirm_refund(refunded, ctx.cashier)
+      for s <- [accept, refunded], do: {:ok, _} = Services.apply_result(s.id, %{status: :success})
+      assert CentralDesk.actions(row(accept)) == ["accept", "keep"]
+      assert CentralDesk.actions(row(refunded)) == ["keep"]
+
+      assert {:ok, _} = act(ctx, accept, "accept")
+      assert_state(ctx, accept, "success", 39_600)
+
+      assert act(ctx, refunded, "accept") == {:error, :changed}
+      assert {:ok, _} = act(ctx, refunded, "keep")
+      assert row(refunded).review_reason == nil
+      assert_state(ctx, refunded, "failed", 39_600)
+    end
+  end
+
+  describe "a mark by hand" do
+    setup ctx do
+      top_up(ctx, 50_000)
+      :ok
+    end
+
+    test "only from 10 minutes", ctx do
+      service = ctx |> sold() |> aged(595)
+      assert CentralDesk.actions(service) == []
+      assert act(ctx, service, "mark_success") == {:error, :changed}
+
+      service = aged(service, 600)
+      assert CentralDesk.actions(service) == ["mark_success", "mark_failed"]
+      assert {:ok, _} = act(ctx, service, "mark_success", %{"token_sn" => "123"})
+      service = assert_state(ctx, service, "success", 39_600)
+      assert {service.token_sn, service.resolved_by_id} == {"123", ctx.operator.id}
+      assert service.corrected_at == nil
+
+      failed = ctx |> sold() |> aged(600)
+      assert {:ok, _} = act(ctx, failed, "mark_failed", %{"reason" => "tidak ada di SBI"})
+      failed = assert_state(ctx, failed, "failed", 39_600)
+
+      assert {failed.failure_reason, failed.resolved_by_id} ==
+               {"tidak ada di SBI", ctx.operator.id}
+
+      assert Transaction.awaiting_refund?(failed)
+    end
+
+    test "is put to review by a contradicting answer, whose cost is kept", ctx do
+      service = ctx |> sold() |> aged(600)
+      {:ok, _} = act(ctx, service, "mark_failed", %{"reason" => "uji"})
+
+      late = %{status: :success, token_sn: "9", actual_cost: Decimal.new(10_150)}
+      {:ok, _} = Services.apply_result(service.id, late)
+      service = assert_state(ctx, service, "failed", 50_000)
+      assert service.review_reason
+      assert same(service.provider_cost, 10_150)
+
+      assert {:ok, _} = act(ctx, service, "accept")
+      assert_state(ctx, service, "success", 39_600)
+    end
+  end
+
+  test "reasons and SN are checked", ctx do
+    top_up(ctx, 50_000)
+    waiting = ctx |> sold() |> aged(600)
+    done = sold(ctx, :success)
+
+    for {service, action} <- [{waiting, "mark_failed"}, {done, "correct_failed"}],
+        reason <- [nil, "  ", String.duplicate("a", 201)] do
+      assert act(ctx, service, action, %{"reason" => reason}) == {:error, :reason_required}
+    end
+
+    long = %{"token_sn" => String.duplicate("1", 65)}
+    assert act(ctx, waiting, "mark_success", long) == {:error, :invalid_token_sn}
+    assert act(ctx, waiting, "apa saja") == {:error, :changed}
+    assert_state(ctx, waiting, "processing", 29_200)
+  end
+
+  test "is only for a superadmin by the database, and only for central services", ctx do
+    top_up(ctx, 50_000)
+    service = sold(ctx, :success)
+    attrs = %{"reason" => "uji"}
+    former = superadmin_fixture()
+    Repo.update_all(from(u in "users", where: u.id == ^former.id), set: [role: "cashier"])
+
+    for user <- [ctx.admin, ctx.cashier, former] do
+      refused = {:error, :not_platform_admin}
+      assert CentralDesk.act(user, service.id, "correct_failed", attrs) == refused
+      assert CentralDesk.get(user, service.id) == refused
+      assert CentralDesk.effect(user, service, "correct_failed") == refused
+    end
+
+    assert Services.correct_status(ctx.admin, service, "failed", "uji") == {:error, :central}
+    assert_state(ctx, service, "success", 39_600)
+
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    assign_account(default_store(), api_account_fixture())
+    own = service_fixture(ctx.cashier, service_product_fixture(%{provider_code: "X"}))
+    assert CentralDesk.get(ctx.operator, own.id) == {:error, :not_found}
+    assert act(ctx, own, "correct_failed", attrs) == {:error, :not_found}
+
+    for id <- ["abc", nil, 0, "99999999999999999999"] do
+      assert act(ctx, %{id: id}, "correct_failed", attrs) == {:error, :not_found}
+    end
+  end
+
+  test "works for an organization back on its own account, and a suspended one", ctx do
+    top_up(ctx, 50_000)
+    [first, second] = [sold(ctx, :success), sold(ctx, :success)]
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    assert {:ok, _} = act(ctx, first, "correct_failed", %{"reason" => "uji"})
+    assert_state(ctx, first, "failed", 39_600)
+
+    Repo.update_all(from(o in "organizations", where: o.id == ^ctx.org.id),
+      set: [status: "suspended"]
+    )
+
+    assert {:ok, _} = act(ctx, second, "correct_failed", %{"reason" => "uji"})
+    assert_state(ctx, second, "failed", 50_000)
+  end
+
+  test "the effect is what the popup tells, before anything changes", ctx do
+    top_up(ctx, 20_800)
+    done = sold(ctx, :success)
+    failed = sold(ctx, :failed)
+    waiting = ctx |> sold() |> aged(600)
+    assert balance(ctx) == 0
+
+    assert {:ok, effect} = CentralDesk.effect(ctx.operator, done, "correct_failed")
+    assert %{wallet: :returned, refund?: true} = effect
+    assert same(effect.amount, 10_400)
+    assert same(effect.balance_after, 10_400)
+
+    assert {:ok, effect} = CentralDesk.effect(ctx.operator, failed, "correct_success")
+    assert %{wallet: :cut, refund?: false} = effect
+    assert same(effect.balance_after, -10_400)
+
+    for {service, action} <- [{waiting, "mark_success"}, {done, "keep"}] do
+      assert {:ok, effect} = CentralDesk.effect(ctx.operator, service, action)
+      assert %{wallet: :none, refund?: false} = effect
+      assert same(effect.balance_after, 0)
+    end
+  end
+end

@@ -47,7 +47,7 @@ defmodule Zahlungs.Services do
   alias Zahlungs.Services.{Brand, BrandPrefix, CatalogCache, CentralCatalog, Commissions}
   alias Zahlungs.Services.{Dispatcher, Inquiry}
   alias Zahlungs.Services.{Pricing, Product}
-  alias Zahlungs.Services.{Provider, Reconciliation, Ref, Transaction}
+  alias Zahlungs.Services.{Provider, Reconciliation, Ref, Settling, Transaction}
 
   @category_labels [
     {"pulsa", "Pulsa"},
@@ -868,14 +868,24 @@ defmodule Zahlungs.Services do
 
   # The token/SN comes along, for the admin who decides it was a success.
   defp hold_contradiction(%Transaction{status: "failed"} = transaction, %{status: :success} = r) do
-    save_review(transaction, %{
-      review_reason: "Penyedia melaporkan berhasil setelah transaksi gagal",
-      token_sn: r |> Map.get(:token_sn) |> clip(64),
-      provider_ref: clip(Map.get(r, :provider_ref), 255) || transaction.provider_ref
-    })
+    save_review(
+      transaction,
+      Map.merge(late_cost(transaction, r), %{
+        review_reason: "Penyedia melaporkan berhasil setelah transaksi gagal",
+        token_sn: r |> Map.get(:token_sn) |> clip(64),
+        provider_ref: clip(Map.get(r, :provider_ref), 255) || transaction.provider_ref
+      })
+    )
   end
 
   defp hold_contradiction(_transaction, _result), do: :already_final
+
+  # What the operator was charged for a central service that failed here,
+  # whatever is decided about it.
+  defp late_cost(%Transaction{source: "central"}, %{actual_cost: %Decimal{} = cost}),
+    do: %{provider_cost: cost}
+
+  defp late_cost(_transaction, _result), do: %{}
 
   defp hold(%Transaction{source: "central"} = transaction, reason, result),
     do: save_review(transaction, Map.put(provider_note(result), :review_reason, reason))
@@ -910,7 +920,7 @@ defmodule Zahlungs.Services do
       provider_message: result |> Map.get(:message, "Gagal di penyedia") |> clip(255),
       resolved_at: now(),
       last_checked_at: now(),
-      failed_after_shift_close: shift_closed?(transaction)
+      failed_after_shift_close: Settling.shift_closed?(transaction)
     }
   end
 
@@ -920,10 +930,6 @@ defmodule Zahlungs.Services do
       provider_message: clip(Map.get(result, :message), 255) || transaction.provider_message,
       last_checked_at: now()
     }
-  end
-
-  defp shift_closed?(%Transaction{shift_id: shift_id}) do
-    Repo.exists?(from s in Shift, where: s.id == ^shift_id and s.status == "closed")
   end
 
   defp clip(nil, _max), do: nil
@@ -1186,7 +1192,9 @@ defmodule Zahlungs.Services do
   @doc "Subscribes to `{:service_changed, transaction_id}` for a store's services."
   def subscribe(store_id), do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(store_id))
 
-  defp broadcast(%Transaction{id: id, store_id: store_id} = transaction) do
+  @doc false
+  # After the commit of a change; also for `CentralDesk`.
+  def broadcast(%Transaction{id: id, store_id: store_id} = transaction) do
     announce_wallet(transaction)
     Phoenix.PubSub.broadcast(Zahlungs.PubSub, topic(store_id), {:service_changed, id})
   end
@@ -1503,70 +1511,13 @@ defmodule Zahlungs.Services do
 
   defp review(%Transaction{source: "central"}, _admin, _decision), do: {:error, :central}
 
-  defp review(%Transaction{review_reason: reason} = transaction, admin, :keep)
-       when is_binary(reason) do
-    transaction |> reviewed(admin) |> Repo.update()
-  end
+  defp review(transaction, admin, decision),
+    do: transaction |> Settling.review(admin, decision) |> save_settled()
 
-  defp review(
-         %Transaction{status: "success", review_reason: reason} = transaction,
-         admin,
-         :refund
-       )
-       when is_binary(reason) do
-    transaction
-    |> reviewed(admin)
-    |> Ecto.Changeset.change(fail_changes(transaction, reason))
-    |> Repo.update()
-  end
-
-  defp review(
-         %Transaction{status: "failed", refunded_at: nil, review_reason: reason} = transaction,
-         admin,
-         :success
-       )
-       when is_binary(reason) do
-    transaction
-    |> reviewed(admin)
-    |> Ecto.Changeset.change(succeed_changes())
-    |> Repo.update()
-  end
-
-  defp review(_transaction, _admin, _decision), do: {:error, :not_in_review}
-
-  defp reviewed(transaction, admin) do
-    Ecto.Changeset.change(transaction,
-      review_reason: nil,
-      reviewed_at: now(),
-      reviewed_by_id: admin.id
-    )
-  end
-
-  # A final status turned round, by a review or an admin's correction. A
-  # failure's money waits to go back (see `Transaction.awaiting_refund?/1`);
-  # on a closed shift it keeps counting there and is refunded from another.
-  defp fail_changes(transaction, reason) do
-    [
-      status: "failed",
-      failure_reason: reason,
-      resolved_at: now(),
-      failed_after_shift_close: shift_closed?(transaction)
-    ]
-  end
-
-  defp succeed_changes do
-    [
-      status: "success",
-      failure_reason: nil,
-      provider_message: nil,
-      failed_after_shift_close: false,
-      resolved_at: now()
-    ]
-  end
+  defp save_settled({:ok, changeset}), do: Repo.update(changeset)
+  defp save_settled(error), do: error
 
   ## Corrections
-
-  @correction_reason_max 200
 
   @doc """
   An admin turns a service's final status round: `"failed"` (a success the
@@ -1574,7 +1525,7 @@ defmodule Zahlungs.Services do
   `Transaction.awaiting_refund?/1`) or `"success"` (a failure that was served,
   only while its money hasn't gone back; `opts[:token_sn]` fills the SN). The
   same changes as `resolve_review/3`, plus who corrected it, when and why
-  (`reason`, 1–#{@correction_reason_max} characters). The provider is neither
+  (`reason`, 1–#{Settling.reason_max()} characters). The provider is neither
   asked nor told. Locks the row and checks it again there.
 
   The role is read from the database; a service outside the admin's
@@ -1590,8 +1541,8 @@ defmodule Zahlungs.Services do
            Repo.one!(
              from t in Transaction, where: t.id == ^id and t.store_id in ^Stores.store_ids()
            ),
-         {:ok, reason} <- correction_reason(reason),
-         {:ok, token_sn} <- correction_token_sn(opts[:token_sn]) do
+         {:ok, reason} <- Settling.reason(reason),
+         {:ok, token_sn} <- Settling.token_sn(opts[:token_sn]) do
       fn -> correct_locked(id, admin, to, reason, token_sn) end
       |> Repo.transaction()
       |> tap(fn
@@ -1618,62 +1569,11 @@ defmodule Zahlungs.Services do
     if Accounts.admin?(Accounts.get_user!(admin.id)), do: :ok, else: {:error, :not_admin}
   end
 
-  defp correction_reason(reason) when is_binary(reason) do
-    reason = String.trim(reason)
-
-    if reason != "" and String.length(reason) <= @correction_reason_max,
-      do: {:ok, reason},
-      else: {:error, :reason_required}
-  end
-
-  defp correction_reason(_reason), do: {:error, :reason_required}
-
-  defp correction_token_sn(sn) when is_binary(sn) do
-    sn = String.trim(sn)
-
-    cond do
-      sn == "" -> {:ok, nil}
-      String.length(sn) <= 64 -> {:ok, sn}
-      true -> {:error, :invalid_token_sn}
-    end
-  end
-
-  defp correction_token_sn(_sn), do: {:ok, nil}
-
   defp correct(%Transaction{source: "central"}, _admin, _to, _reason, _sn),
     do: {:error, :central}
 
-  defp correct(%Transaction{review_reason: review}, _admin, _to, _reason, _sn)
-       when is_binary(review),
-       do: {:error, :in_review}
-
-  defp correct(%Transaction{status: "processing"}, _admin, _to, _reason, _sn),
-    do: {:error, :not_final}
-
-  defp correct(%Transaction{status: to}, _admin, to, _reason, _sn), do: {:error, :same_status}
-
-  defp correct(%Transaction{status: "success"} = transaction, admin, "failed", reason, _sn),
-    do: corrected(transaction, admin, reason, fail_changes(transaction, reason))
-
-  defp correct(%Transaction{status: "failed"} = transaction, admin, "success", reason, sn) do
-    if Transaction.awaiting_refund?(transaction) do
-      changes = if sn, do: [{:token_sn, sn} | succeed_changes()], else: succeed_changes()
-      corrected(transaction, admin, reason, changes)
-    else
-      {:error, :refunded}
-    end
-  end
-
-  defp corrected(transaction, admin, reason, changes) do
-    transaction
-    |> Ecto.Changeset.change(changes)
-    |> Ecto.Changeset.change(
-      corrected_at: now(),
-      corrected_by_id: admin.id,
-      correction_reason: reason
-    )
-    |> Repo.update()
-  end
+  defp correct(transaction, admin, to, reason, sn),
+    do: transaction |> Settling.correct(admin, to, reason, sn) |> save_settled()
 
   @doc "A service of a deposit account; another account's raises `Ecto.NoResultsError`."
   def get_account_transaction!(%Deposits.Account{id: account_id}, id) do

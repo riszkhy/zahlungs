@@ -14,7 +14,7 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias Zahlungs.{Accounts, CentralServices, Repo, Services, ServiceWallets}
-  alias Zahlungs.Services.CentralCatalog
+  alias Zahlungs.Services.{CentralCatalog, CentralDesk}
   alias Zahlungs.Services.Provider.Sbi.StubClient
 
   setup do
@@ -146,5 +146,56 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
     results = together(List.duplicate(fn -> top_up(ctx, 1_000) end, 3))
     assert Enum.all?(results, &match?({:ok, _}, &1))
     assert balance(ctx) == 3_000
+  end
+
+  # A service sold and settled, with the balance for just that one.
+  defp settled(ctx, status) do
+    StubClient.respond("topup", fn _body -> {:error, :timeout} end)
+
+    committed(fn ->
+      {:ok, _} = top_up(ctx, 10_400)
+      {:ok, service} = sell(ctx, hd(ctx.cashiers))
+      {:ok, service} = Services.apply_result(service.id, %{status: status, message: "uji"})
+      service
+    end)
+  end
+
+  defp correct(ctx, service, action),
+    do: fn -> CentralDesk.act(ctx.operator, service.id, action, %{"reason" => "uji"}) end
+
+  defp now(service), do: committed(fn -> Repo.get!(Services.Transaction, service.id) end)
+
+  test "the operator corrects while SBI answers the same: given back once", ctx do
+    service = settled(ctx, :success)
+    answer = fn -> Services.apply_result(service.id, %{status: :failed, message: "uji"}) end
+    together([correct(ctx, service, "correct_failed"), answer, answer])
+
+    # The answer first means a review: the correction then waits for it.
+    service = now(service)
+    assert {service.status, balance(ctx)} in [{"failed", 10_400}, {"success", 0}]
+    assert service.status == "failed" or service.review_reason
+  end
+
+  test "corrected to success while the cashier refunds: only one wins", ctx do
+    service = settled(ctx, :failed)
+    refund = fn -> Services.confirm_refund(service, hd(ctx.cashiers)) end
+    results = together([correct(ctx, service, "correct_success"), refund])
+
+    assert Enum.count(results, &match?({:ok, _}, &1)) == 1
+    service = now(service)
+
+    assert {service.status, is_nil(service.refunded_at), balance(ctx)} in [
+             {"success", true, 0},
+             {"failed", false, 10_400}
+           ]
+  end
+
+  test "the same correction twice at once: done once", ctx do
+    service = settled(ctx, :success)
+    results = together(List.duplicate(correct(ctx, service, "correct_failed"), 3))
+
+    assert [{:error, :changed}, {:error, :changed}, {:ok, _}] = Enum.sort(results)
+    assert balance(ctx) == 10_400
+    assert committed(fn -> ServiceWallets.count_entries(ctx.org.id) end) == 3
   end
 end
