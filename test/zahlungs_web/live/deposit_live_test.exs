@@ -29,7 +29,7 @@ defmodule ZahlungsWeb.DepositLiveTest do
       assert build_conn()
              |> log_in_user(admin_fixture())
              |> get("/admin/deposits")
-             |> html_response(200) =~ "Deposit"
+             |> html_response(200) =~ "Akun deposit sendiri"
     end
   end
 

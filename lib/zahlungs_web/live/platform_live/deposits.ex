@@ -212,16 +212,18 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
                 {mode_label(row.account.mode)} · {used_label(row.stores)}
               </p>
             </div>
-            <p class={["tabular-nums", Decimal.negative?(row.balance) && "text-error"]}>
-              {format_price(row.balance)}
-            </p>
-            <.md_button
-              variant="text"
-              navigate={~p"/platform/balances/#{@organization.id}/deposits/#{row.account.id}"}
-              aria-label={"Ubah #{row.account.name}"}
-            >
-              Ubah
-            </.md_button>
+            <div class="flex items-center gap-2">
+              <p class={["tabular-nums", Decimal.negative?(row.balance) && "text-error"]}>
+                {format_price(row.balance)}
+              </p>
+              <.md_button
+                variant="text"
+                navigate={~p"/platform/balances/#{@organization.id}/deposits/#{row.account.id}"}
+                aria-label={"Ubah #{row.account.name}"}
+              >
+                Ubah
+              </.md_button>
+            </div>
           </li>
         </ul>
 

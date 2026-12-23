@@ -64,12 +64,10 @@ defmodule Zahlungs.Deposits.Desk do
   credential keeps what is stored now, also when another tab saved it since).
   """
   def update_account(%User{} = operator, organization_id, id, attrs) do
-    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id) do
-      transaction(fn ->
-        with {:ok, account} <- find(lock(Account, "FOR UPDATE"), organization.id, id),
-             do: account |> Account.changeset(attrs) |> Repo.update()
-      end)
-    end
+    within(operator, organization_id, fn organization ->
+      with {:ok, account} <- find(lock(Account, "FOR UPDATE"), organization.id, id),
+           do: account |> Account.changeset(attrs) |> Repo.update()
+    end)
   end
 
   @doc """
@@ -78,13 +76,11 @@ defmodule Zahlungs.Deposits.Desk do
   sells from it.
   """
   def assign_store(%User{} = operator, organization_id, store_id, account_id) do
-    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id) do
-      transaction(fn ->
-        with {:ok, store} <- find(lock(Store, "FOR UPDATE"), organization.id, store_id),
-             {:ok, account_id} <- assignable(store, account_id),
-             do: store |> Store.deposit_account_changeset(account_id) |> Repo.update()
-      end)
-    end
+    within(operator, organization_id, fn organization ->
+      with {:ok, store} <- find(lock(Store, "FOR UPDATE"), organization.id, store_id),
+           {:ok, account_id} <- assignable(store, account_id),
+           do: store |> Store.deposit_account_changeset(account_id) |> Repo.update()
+    end)
   end
 
   defp assignable(_store, none) when none in [nil, ""], do: {:ok, nil}
@@ -117,12 +113,12 @@ defmodule Zahlungs.Deposits.Desk do
 
   defp parse_id(_id), do: :error
 
-  defp transaction(fun) do
-    Repo.transaction(fn ->
-      case fun.() do
-        {:ok, row} -> row
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
+  # Runs `fun` with the organization in one transaction; its error undoes it.
+  defp within(operator, organization_id, fun) do
+    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
+         do: Repo.transaction(fn -> organization |> fun.() |> row_or_rollback() end)
   end
+
+  defp row_or_rollback({:ok, row}), do: row
+  defp row_or_rollback({:error, reason}), do: Repo.rollback(reason)
 end
