@@ -215,8 +215,9 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 
 - **Jangan mengganti `SECRET_KEY_BASE`** setelah ada akun deposit mode API atau akun SBI pusat:
   kredensial penyedia dienkripsi dengan kunci turunannya. Bila terpaksa
-  diganti, isi ulang kredensial tiap akun di `/admin/deposits` (Tes koneksi
-  akan gagal sampai diisi ulang).
+  diganti, super admin mengisi ulang kredensial tiap akun di
+  `/platform/balances/:id/deposits` dan `/platform/services/account` (Tes
+  koneksi akan gagal sampai diisi ulang).
 - **URL callback** (`https://<PHX_HOST>/api/ppob/callback/<token>`, tampil di
   form akun) harus bisa dijangkau server vendor dari internet. Di jaringan LAN
   saja callback tidak sampai; transaksi tetap selesai lewat pengecekan status
@@ -256,9 +257,13 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 1. Server di VPS dengan HTTPS dan IP tetap; IP didaftarkan ke SBI;
    `https://<domain>/api/ppob/callback` terdaftar di SBI; `TRUSTED_PROXIES`
    diset bila ada reverse proxy.
-2. `/admin/deposits` → akun baru mode API, penyedia SBI, isi Member ID, PIN,
-   Password → **Tes koneksi** → **Ambil saldo** (tidak memotong saldo).
-3. Pilih akun itu di form toko. Tambah produk lewat **Cari di daftar SBI**:
+2. Untuk usaha yang sudah punya akun deposit: super admin membuka
+   `/platform/balances/:id/deposits`, mengubah akunnya ke mode API, penyedia SBI,
+   isi Member ID, PIN, Password. Admin usaha itu membukanya di `/admin/deposits` →
+   **Tes koneksi** → **Ambil saldo** (tidak memotong saldo). Usaha tanpa akun
+   deposit diuji lewat layanan pusat (di atas), dan langkah 9 dan 10 lewat
+   `/platform/services/reconcile`.
+3. Super admin memilih akun itu untuk tokonya di halaman yang sama. Admin menambah produk lewat **Cari di daftar SBI**:
    pulsa nominal terkecil, token PLN 20.000, tagihan PLN (kode `PLN`).
 4. **Cek tagihan** dan **Cek pelanggan** token (tidak memotong saldo).
 5. Satu pulsa kecil → cocokkan SN, potongan saldo, dan callback di log server.
