@@ -157,13 +157,15 @@ defmodule Zahlungs.Services.CentralCatalog do
 
     with :ok <- check_admin(admin),
          :ok <- if(ids == [], do: {:error, :none_chosen}, else: :ok) do
-      Repo.transaction(fn ->
-        offered = Repo.all(from c in Central, where: c.id in ^ids and c.active, order_by: c.id)
-        if length(offered) != length(ids), do: Repo.rollback(:unavailable)
-        Enum.each(offered, &save_margin(&1, attrs))
-        length(offered)
-      end)
+      Repo.transaction(fn -> save_margins(ids, attrs) end)
     end
+  end
+
+  defp save_margins(ids, attrs) do
+    offered = Repo.all(from c in Central, where: c.id in ^ids and c.active, order_by: c.id)
+    if length(offered) != length(ids), do: Repo.rollback(:unavailable)
+    Enum.each(offered, &save_margin(&1, attrs))
+    length(offered)
   end
 
   defp save_margin(central, attrs) do
