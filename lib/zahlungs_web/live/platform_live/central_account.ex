@@ -83,7 +83,11 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
   def render(assigns) do
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
-      <h1 class="text-title-lg">Akun SBI</h1>
+      <.md_button variant="text" navigate={~p"/platform/services"} class="-ml-3">
+        <:icon><.md_icon name="arrow_back" class="size-5" /></:icon>
+        Layanan pusat
+      </.md_button>
+      <h1 class="mt-2 text-title-lg">Akun SBI</h1>
       <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
         Satu akun untuk semua usaha. Belum dipakai untuk penjualan: usaha masih menjual lewat akun deposit masing-masing.
       </p>

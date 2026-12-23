@@ -7,6 +7,26 @@ defmodule Zahlungs.CentralServicesFixtures do
 
   def credentials, do: @credentials
 
+  @doc "SBI's public price list, for the stub client."
+  def pricelist do
+    %{
+      "Pulsa Reguler" => [
+        %{
+          "code" => "T10",
+          "name" => "THREE 10.000",
+          "category" => "THREE",
+          "prefix" => "THREE",
+          "harga" => 10_150,
+          "gangguan" => "Tidak",
+          "tersedia" => "Ya"
+        }
+      ],
+      "PPOB" => [
+        %{"code" => "PLNX", "name" => "PLN CONTOH", "admin_amount" => 2500, "gangguan" => "Tidak"}
+      ]
+    }
+  end
+
   @doc """
   Empties the operator's account and products, inside the test's transaction:
   the database may already have real ones.
@@ -25,5 +45,37 @@ defmodule Zahlungs.CentralServicesFixtures do
       })
 
     account
+  end
+
+  @doc "Pulsa, cost 10.150, margin 250 (harga usaha 10.400) unless told otherwise."
+  def central_product_fixture(operator, attrs \\ %{}) do
+    n = System.unique_integer([:positive])
+
+    {:ok, product} =
+      CentralServices.create_product(
+        operator,
+        Enum.into(attrs, %{
+          "name" => "Pulsa Contoh #{n}",
+          "category" => "pulsa",
+          "provider_code" => "T#{n}",
+          "cost" => "10150",
+          "margin_value" => "250"
+        })
+      )
+
+    product
+  end
+
+  @doc "A bill: SBI's admin 2.500 and the operator's fee 500, both per month."
+  def central_bill_fixture(operator, attrs \\ %{}) do
+    central_product_fixture(
+      operator,
+      Enum.into(attrs, %{
+        "name" => "Tagihan Contoh",
+        "category" => "tagihan",
+        "cost" => "2500",
+        "margin_value" => "500"
+      })
+    )
   end
 end

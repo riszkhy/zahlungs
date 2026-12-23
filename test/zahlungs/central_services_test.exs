@@ -105,4 +105,166 @@ defmodule Zahlungs.CentralServicesTest do
       assert {:ok, _} = save(operator, credentials())
     end
   end
+
+  describe "harga usaha" do
+    test "is the cost plus the operator's margin, rounded up", %{operator: operator} do
+      price = fn attrs ->
+        operator |> central_product_fixture(attrs) |> CentralServices.business_price()
+      end
+
+      assert Decimal.equal?(price.(%{}), 10_400)
+
+      assert Decimal.equal?(
+               price.(%{"cost" => "11659", "margin_value" => "0", "price_rounding" => "100"}),
+               11_700
+             )
+
+      # 2,5% of 10.150 is 253,75.
+      assert Decimal.equal?(
+               price.(%{"margin_type" => "percent", "margin_value" => "2.5"}),
+               10_404
+             )
+    end
+
+    test "of a bill is the provider's total plus the fee per month", %{operator: operator} do
+      bill = central_bill_fixture(operator)
+      total = Decimal.new(102_500)
+
+      assert CentralServices.business_price(bill) == nil
+      assert Decimal.equal?(CentralServices.business_bill_price(bill, total, 3), 104_000)
+
+      rounded = %{bill | price_rounding: 1000}
+      assert Decimal.equal?(CentralServices.business_bill_price(rounded, total, 1), 103_000)
+      assert Decimal.equal?(CentralServices.business_bill_price(rounded, total, 3), 104_000)
+    end
+  end
+
+  describe "products" do
+    defp product_errors(operator, attrs) do
+      base = %{
+        "name" => "Pulsa Contoh",
+        "category" => "pulsa",
+        "provider_code" => "T10",
+        "cost" => "10150",
+        "margin_value" => "250"
+      }
+
+      {:error, changeset} = CentralServices.create_product(operator, Map.merge(base, attrs))
+      errors_on(changeset)
+    end
+
+    test "need a code, a cost and a margin that isn't negative", %{operator: operator} do
+      assert product_errors(operator, %{"provider_code" => " "}).provider_code == ["wajib diisi"]
+      assert product_errors(operator, %{"name" => ""}).name == ["wajib diisi"]
+      assert product_errors(operator, %{"cost" => "0"}).cost == ["harus lebih dari 0"]
+      assert product_errors(operator, %{"cost" => "99999999999999"}).cost == ["terlalu besar"]
+
+      assert product_errors(operator, %{"margin_value" => "-1"}).margin_value ==
+               ["tidak boleh negatif"]
+
+      assert product_errors(operator, %{"margin_type" => "percent", "margin_value" => "101"}).margin_value ==
+               ["paling banyak 100%"]
+
+      assert Map.has_key?(product_errors(operator, %{"category" => "entah"}), :category)
+      assert Map.has_key?(product_errors(operator, %{"operator" => "entah"}), :operator)
+      assert {:ok, []} = CentralServices.list_products(operator)
+    end
+
+    test "hold only what their category uses", %{operator: operator} do
+      bill =
+        central_bill_fixture(operator, %{
+          "margin_type" => "percent",
+          "operator" => "telkomsel",
+          "provider_check_code" => "CEK",
+          "ask_months" => "true"
+        })
+
+      assert %{margin_type: "amount", operator: nil, provider_check_code: nil, ask_months: true} =
+               bill
+
+      assert %{ask_months: false} = central_product_fixture(operator, %{"ask_months" => "true"})
+    end
+
+    test "have a code only once", %{operator: operator} do
+      central_product_fixture(operator, %{"provider_code" => "T10"})
+
+      assert product_errors(operator, %{"provider_code" => " T10 "}).provider_code ==
+               ["sudah ada di daftar"]
+    end
+
+    test "are listed by name, filtered and searched literally", %{operator: operator} do
+      central_product_fixture(operator, %{"name" => "Pulsa B", "provider_code" => "KODEB"})
+      central_product_fixture(operator, %{"name" => "Diskon 5%", "provider_code" => "KODEA"})
+      central_bill_fixture(operator, %{"name" => "Tagihan C"})
+
+      names = fn opts ->
+        {:ok, products} = CentralServices.list_products(operator, opts)
+        Enum.map(products, & &1.name)
+      end
+
+      assert names.([]) == ["Diskon 5%", "Pulsa B", "Tagihan C"]
+      assert names.(category: "tagihan") == ["Tagihan C"]
+      assert names.(search: "%") == ["Diskon 5%"]
+      assert names.(search: "kodeb") == ["Pulsa B"]
+      assert names.(limit: 1, offset: 1) == ["Pulsa B"]
+      assert CentralServices.count_products(operator, category: "pulsa") == {:ok, 2}
+    end
+
+    test "are changed and deleted, also when another tab was first", %{operator: operator} do
+      product = central_product_fixture(operator)
+
+      {:ok, changed} = CentralServices.update_product(operator, product, %{"active" => "false"})
+      refute changed.active
+      assert {:ok, %{active: false}} = CentralServices.get_product(operator, product.id)
+
+      assert {:ok, _} = CentralServices.delete_product(operator, product)
+      assert {:ok, _} = CentralServices.delete_product(operator, product)
+      assert CentralServices.get_product(operator, product.id) == {:error, :not_found}
+
+      assert {:error, changeset} =
+               CentralServices.update_product(operator, product, %{"name" => "Baru"})
+
+      assert errors_on(changeset).name == ["produk ini sudah dihapus"]
+    end
+
+    test "forget what SBI said about another code", %{operator: operator} do
+      product = central_product_fixture(operator)
+      Repo.update_all("central_service_products", set: [provider_status: "gangguan"])
+      {:ok, product} = CentralServices.get_product(operator, product.id)
+
+      {:ok, same} = CentralServices.update_product(operator, product, %{"name" => "Baru"})
+      assert same.provider_status == "gangguan"
+      {:ok, other} = CentralServices.update_product(operator, same, %{"provider_code" => "LAIN"})
+      assert other.provider_status == nil
+    end
+
+    test "are the platform operator's only", %{operator: operator} do
+      product = central_product_fixture(operator)
+
+      for user <- not_operators() do
+        for result <- [
+              CentralServices.list_products(user),
+              CentralServices.count_products(user),
+              CentralServices.get_product(user, product.id),
+              CentralServices.create_product(user, %{}),
+              CentralServices.update_product(user, product, %{"name" => "Baru"}),
+              CentralServices.delete_product(user, product),
+              CentralServices.search_catalog(user, "pln")
+            ],
+            do: assert(result == {:error, :not_platform_admin})
+      end
+
+      assert {:ok, [_]} = CentralServices.list_products(operator)
+    end
+
+    test "can be looked up at SBI without an account", %{operator: operator} do
+      StubClient.expect("pricelist", {:ok, 200, pricelist()})
+
+      assert {:ok, [%{code: "T10", name: "THREE 10.000"}]} =
+               CentralServices.search_catalog(operator, "three")
+
+      StubClient.expect("pricelist", {:error, :timeout})
+      assert CentralServices.search_catalog(operator, "three") == {:error, :unavailable}
+    end
+  end
 end
