@@ -37,7 +37,7 @@ defmodule Zahlungs.MixProject do
       {:phoenix_ecto, "~> 4.7"},
       {:ecto_sql, "~> 3.14"},
       {:myxql, "~> 0.7"},
-      {:phoenix_html, "~> 4.1.0"},
+      {:phoenix_html, "~> 4.4"},
       {:phoenix_live_reload, "~> 1.5", only: :dev},
       {:phoenix_live_view, "~> 1.0"},
       {:floki, ">= 0.30.0"},
