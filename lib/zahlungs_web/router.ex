@@ -144,6 +144,9 @@ defmodule ZahlungsWeb.Router do
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_admin}] do
       live "/products", ProductLive.Index, :index
       live "/products/new", ProductLive.Index, :new
+      live "/products/options", OptionGroupLive.Index, :index
+      live "/products/options/new", OptionGroupLive.Index, :new
+      live "/products/options/:id/edit", OptionGroupLive.Index, :edit
       live "/products/:id/edit", ProductLive.Index, :edit
 
       live "/categories", CategoryLive.Index, :index

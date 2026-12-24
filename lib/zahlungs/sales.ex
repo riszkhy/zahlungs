@@ -14,17 +14,19 @@ defmodule Zahlungs.Sales do
 
   alias Zahlungs.Accounts.User
   alias Zahlungs.Catalog.{Product, ProductStock}
-  alias Zahlungs.Sales.{Sale, SaleItem}
+  alias Zahlungs.Sales.{Sale, SaleItem, SaleItemOption}
   alias Zahlungs.Scope
   alias Zahlungs.Shifts
   alias Zahlungs.Stores
+  alias Zahlungs.MenuOptions
   alias Zahlungs.TableOrders
 
   @doc """
   Records a sale from a cart.
 
     * `user` - the cashier (`%Accounts.User{}`)
-    * `cart` - list of `%{product_id: id, quantity: qty}`
+    * `cart` - list of `%{product_id: id, quantity: qty}`; a menu item's line may
+      have `option_ids` and a `note`. Equal lines are recorded as one.
     * `payment` - map with `:amount_paid`, `:discount`, `:tax` (strings/numbers/Decimal)
 
   Returns `{:ok, sale}` (preloaded with items + products) or one of:
@@ -32,6 +34,8 @@ defmodule Zahlungs.Sales do
   the subtotal), `{:error, :invalid_tax}` (negative),
   `{:error, :insufficient_payment}`, `{:error, :payment_method_off}` (not one the
   organization takes), `{:error, :no_open_shift}`, `{:error, {:insufficient_stock, product_name}}`,
+  `{:error, {:options_changed, product_name}}` (its options don't hold: see
+  `Zahlungs.MenuOptions.fit/2`), `{:error, :note_too_long}`,
   `{:error, :transfer_account_required | :transfer_account_off | :transfer_account_changed}` (a transfer
   needs `transfer_account_id`, an active account of the organization, whose
   `Zahlungs.TransferAccounts.label/1` the sale keeps as `transfer_to`).
@@ -57,8 +61,9 @@ defmodule Zahlungs.Sales do
     # of any plain read inside it.
     with :ok <- check_method(user, payment) do
       case build_items(cart) do
-        [] -> {:error, :empty_cart}
-        items -> do_create_sale(user, items, payment)
+        {:ok, []} -> {:error, :empty_cart}
+        {:ok, items} -> do_create_sale(user, items, payment)
+        error -> error
       end
     end
   end
@@ -191,6 +196,7 @@ defmodule Zahlungs.Sales do
     end)
     |> Multi.run(:store, fn _repo, %{shift: shift} -> {:ok, Stores.get_store!(shift.store_id)} end)
     |> Multi.run(:menu, fn _repo, %{store: store} -> check_menu_items(items, store) end)
+    |> Multi.run(:options, fn _repo, _changes -> check_options(items) end)
     |> Multi.run(:priced, fn _repo, %{store: store} -> {:ok, price_items(items, store)} end)
     |> Multi.run(:totals, fn _repo, %{priced: priced} -> totals_for(user, priced, payment) end)
     |> Multi.run(:due_date, fn _repo, %{store: store, totals: totals} ->
@@ -227,7 +233,7 @@ defmodule Zahlungs.Sales do
     |> case do
       {:ok, %{sale: sale, table_order: order}} ->
         if order, do: TableOrders.changed(order.store_id)
-        {:ok, Repo.preload(sale, [:user, :store, :customer, items: :product])}
+        {:ok, Repo.preload(sale, [:user, :store, :customer, items: [:product, :options]])}
 
       {:error, _step, reason, _changes} ->
         {:error, reason}
@@ -357,11 +363,19 @@ defmodule Zahlungs.Sales do
     end
   end
 
+  # Every line's options hold, and none a menu item needs is missing.
+  defp check_options(items) do
+    case Enum.find(items, &(&1.missing != [] or &1.dropped?)) do
+      nil -> {:ok, :checked}
+      item -> {:error, {:options_changed, item.name}}
+    end
+  end
+
   defp insert_items_and_decrement_stock(multi, items) do
     Enum.reduce(items, multi, fn item, multi ->
       multi
-      |> Multi.insert({:item, item.product_id}, fn %{sale: sale, priced: priced} ->
-        item = Enum.find(priced, &(&1.product_id == item.product_id))
+      |> Multi.insert({:item, item.line}, fn %{sale: sale, priced: priced} ->
+        item = Enum.find(priced, &(&1.line == item.line))
 
         SaleItem.changeset(%SaleItem{}, %{
           sale_id: sale.id,
@@ -375,13 +389,30 @@ defmodule Zahlungs.Sales do
           discount: item.discount,
           promotion_id: item.promotion_id,
           promotion_name: item.promotion_name,
-          stocked: item.kind == "goods"
+          stocked: item.kind == "goods",
+          note: item.note
         })
       end)
-      |> Multi.run({:stock, item.product_id}, fn repo, %{store: store} ->
+      |> Multi.insert_all({:options, item.line}, SaleItemOption, fn changes ->
+        option_rows(changes[{:item, item.line}], item.options)
+      end)
+      |> Multi.run({:stock, item.line}, fn repo, %{store: store} ->
         take_stock(repo, store.id, item)
       end)
     end)
+  end
+
+  defp option_rows(sale_item, options) do
+    for option <- options do
+      %{
+        sale_item_id: sale_item.id,
+        option_id: option.id,
+        group_name: option.group,
+        name: option.name,
+        price: option.price,
+        cost: option.cost
+      }
+    end
   end
 
   # Menu items take no stock.
@@ -404,41 +435,67 @@ defmodule Zahlungs.Sales do
     if count == 1, do: {:ok, count}, else: {:error, {:insufficient_stock, item.name}}
   end
 
-  # Aggregates duplicate product lines and snapshots the product as it is now
-  # (prices, and whether it is a consignment item and whose); drops lines whose
-  # product no longer exists or whose quantity is not positive.
+  # Merges equal lines and snapshots the product as it is now (prices, and
+  # whether it is a consignment item and whose); drops lines whose product no
+  # longer exists or whose quantity is not positive. Lines are equal with the
+  # same product, options and note; goods have neither, so a product's stock is
+  # taken once. They are numbered (`line`) in product order: every sale then
+  # locks the stock rows in the same order.
   defp build_items(cart) do
-    aggregated =
-      Enum.reduce(cart, %{}, fn %{product_id: pid, quantity: qty}, acc ->
-        Map.update(acc, pid, qty, &(&1 + qty))
-      end)
+    ids = cart |> Enum.map(& &1.product_id) |> Enum.uniq()
+    products = Repo.all(from p in Product, where: p.id in ^ids) |> Map.new(&{&1.id, &1})
+    groups = MenuOptions.groups_for(for {id, %{kind: "menu"}} <- products, do: id)
 
-    product_ids = Map.keys(aggregated)
-    products = Repo.all(from p in Product, where: p.id in ^product_ids) |> Map.new(&{&1.id, &1})
+    with {:ok, lines} <- cart_lines(cart, products) do
+      {:ok,
+       lines
+       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+       |> Enum.map(fn {key, quantities} -> {key, Enum.sum(quantities)} end)
+       |> Enum.filter(fn {_key, quantity} -> quantity > 0 end)
+       |> Enum.sort_by(fn {{id, _, _} = key, _} ->
+         {id, Enum.find_index(lines, &(elem(&1, 0) == key))}
+       end)
+       |> Enum.with_index(1)
+       |> Enum.map(fn {{{id, option_ids, note}, quantity}, line} ->
+         products[id]
+         |> snapshot(quantity, MenuOptions.fit(groups[id] || [], option_ids))
+         |> Map.merge(%{line: line, note: note})
+       end)}
+    end
+  end
 
-    aggregated
-    |> Enum.flat_map(fn {pid, qty} ->
-      case products[pid] do
-        %Product{} = product when qty > 0 ->
-          [
-            %{
-              product_id: pid,
-              name: product.name,
-              quantity: qty,
-              unit_price: product.price,
-              purchase_price: product.purchase_price,
-              line_total: Decimal.mult(product.price, qty),
-              consignment: product.consignment,
-              supplier_id: if(product.consignment, do: product.supplier_id),
-              category_id: product.category_id,
-              kind: product.kind
-            }
-          ]
+  # The cart as `{{product_id, option_ids, note}, quantity}`.
+  defp cart_lines(cart, products) do
+    lines = for line <- cart, product = products[line.product_id], do: cart_line(line, product)
 
-        _ ->
-          []
-      end
-    end)
+    Enum.find(lines, {:ok, lines}, &match?({:error, _}, &1))
+  end
+
+  defp cart_line(line, product) do
+    with {:ok, note} <- MenuOptions.clean_note(line[:note]) do
+      option_ids = (line[:option_ids] || []) |> Enum.uniq() |> Enum.sort()
+      {{product.id, option_ids, if(product.kind == "menu", do: note)}, line.quantity}
+    end
+  end
+
+  defp snapshot(product, quantity, fit) do
+    unit_price = Decimal.add(product.price, MenuOptions.extra(fit.options, :price))
+
+    %{
+      product_id: product.id,
+      name: product.name,
+      quantity: quantity,
+      unit_price: unit_price,
+      purchase_price: Decimal.add(product.purchase_price, MenuOptions.extra(fit.options, :cost)),
+      line_total: Decimal.mult(unit_price, quantity),
+      consignment: product.consignment,
+      supplier_id: if(product.consignment, do: product.supplier_id),
+      category_id: product.category_id,
+      kind: product.kind,
+      options: fit.options,
+      missing: fit.missing,
+      dropped?: fit.dropped?
+    }
   end
 
   @doc """
@@ -628,7 +685,7 @@ defmodule Zahlungs.Sales do
     Sale
     |> for_store(scope)
     |> Repo.get!(id)
-    |> Repo.preload([:user, :store, :customer, items: :product])
+    |> Repo.preload([:user, :store, :customer, items: [:product, :options]])
   end
 
   @doc "Returns `%{count: integer, total: Decimal}` for sales recorded today (shop-local)."

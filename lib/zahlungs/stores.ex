@@ -106,6 +106,15 @@ defmodule Zahlungs.Stores do
     ) || "retail"
   end
 
+  @doc """
+  Does the current organization sell as a coffee shop anywhere: itself, or in
+  one of its active stores?
+  """
+  def any_coffee? do
+    Zahlungs.Organizations.business_type(Repo.org_id!()) == "coffee" or
+      Repo.exists?(from s in Store, where: s.active and s.business_type == "coffee")
+  end
+
   @open_shift_message "Tidak bisa diubah selama ada shift yang masih buka di cabang ini."
 
   @doc """
