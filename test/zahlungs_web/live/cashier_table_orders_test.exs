@@ -71,6 +71,46 @@ defmodule ZahlungsWeb.CashierTableOrdersTest do
     assert status(ctx.order) == "taken"
   end
 
+  test "a menu item with options starts with the defaults; the cashier completes it", ctx do
+    option_group_fixture(name: "Ukuran", products: [ctx.menu])
+
+    sugar =
+      option_group_fixture(
+        name: "Gula",
+        products: [ctx.menu],
+        options: [%{name: "Normal", preselected: true}, %{name: "Tanpa"}]
+      )
+
+    socket = taken(ctx)
+
+    assert [%{quantity: 2, options: [%{name: "Normal"}], missing: ["Ukuran"]}] =
+             socket.assigns.cart
+
+    assert html(socket) =~ "Pilih Ukuran"
+
+    paying = event(socket, "set_amount_paid", %{"value" => "100000"})
+    refute paying.assigns.can_checkout
+    refute event(paying, "review_checkout").assigns.confirming_sale
+
+    # Changing the only line keeps the order in the cart.
+    [%{id: id}] = socket.assigns.cart
+    socket = event(socket, "edit_line", %{"id" => id})
+    large = Enum.find(Zahlungs.MenuOptions.list_groups(), &(&1.name == "Ukuran"))
+
+    socket =
+      event(socket, "pick_submit", %{
+        "pick" => %{
+          "#{large.id}" => "#{option_id(large, "Besar")}",
+          "#{sugar.id}" => "#{option_id(sugar, "Normal")}"
+        },
+        "scope" => "all"
+      })
+
+    assert [%{quantity: 2, missing: []}] = socket.assigns.cart
+    assert socket.assigns.table_order.id == ctx.order.id
+    assert status(ctx.order) == "taken"
+  end
+
   test "Ambil with something in the cart is refused", ctx do
     socket =
       CashierLive

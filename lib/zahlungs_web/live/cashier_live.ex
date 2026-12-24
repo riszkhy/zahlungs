@@ -10,6 +10,7 @@ defmodule ZahlungsWeb.CashierLive do
     Customers,
     HeldCarts,
     LocalTime,
+    MenuOptions,
     Organizations,
     Promotions,
     Sales,
@@ -18,6 +19,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   alias Zahlungs.TableOrders
   alias ZahlungsWeb.{AmountInput, TransferRefusal}
+  alias ZahlungsWeb.CashierLive.{Cart, OptionPicker}
 
   @transfer_refusals TransferRefusal.reasons()
 
@@ -225,25 +227,51 @@ defmodule ZahlungsWeb.CashierLive do
   defp reload_promotions(socket),
     do: assign(socket, :promotions, promotions(socket.assigns.shift, socket.assigns.sale_scope))
 
-  # The cart's unit prices as the catalog has them now.
-  defp refresh_cart_prices(socket) do
-    ids = Enum.map(socket.assigns.cart, & &1.product_id)
+  # The cart's prices and options as the catalog has them now, with what was
+  # dropped from it (see Cart.refresh/3).
+  defp refresh_cart(socket) do
+    cart = socket.assigns.cart
 
-    prices =
-      socket.assigns.sale_scope
-      |> Catalog.list_products(ids: ids)
-      |> Map.new(&{&1.id, &1.price})
+    products =
+      Catalog.list_products(socket.assigns.sale_scope, ids: Enum.map(cart, & &1.product_id))
 
-    socket
-    |> assign(
-      :cart,
-      Enum.map(
-        socket.assigns.cart,
-        &%{&1 | unit_price: Map.get(prices, &1.product_id, &1.unit_price)}
-      )
-    )
-    |> assign_totals()
+    {cart, dropped} = Cart.refresh(cart, Map.new(products, &{&1.id, &1}), option_groups(products))
+    {socket |> assign(:cart, cart) |> assign_totals(), dropped}
   end
+
+  # The option groups of the menu items among `products`, by product id.
+  defp option_groups(products),
+    do: MenuOptions.groups_for(for %{kind: "menu"} = product <- products, do: product.id)
+
+  # Before the money is taken: menu items may have lost an option, or got
+  # another price, since they were added. `{:changed, message}` when the cart
+  # isn't what the cashier has seen.
+  defp recheck_options(socket) do
+    if Enum.any?(socket.assigns.cart, &(&1.kind == "menu")) do
+      seen = seen(socket.assigns.cart)
+      {socket, dropped} = refresh_cart(socket)
+
+      cond do
+        dropped != [] -> {{:changed, dropped_message(dropped) <> " Periksa lagi."}, socket}
+        Cart.incomplete(socket.assigns.cart) -> {:same, socket}
+        seen(socket.assigns.cart) != seen -> {{:changed, error_message(:prices_changed)}, socket}
+        true -> {:same, socket}
+      end
+    else
+      {:same, socket}
+    end
+  end
+
+  defp seen(cart), do: Enum.map(cart, &{&1.id, Decimal.normalize(&1.unit_price)})
+
+  defp dropped_message(dropped) do
+    Enum.map_join(dropped, " ", fn {name, options} ->
+      "#{name}: #{Enum.join(options, ", ")} sudah tidak ada."
+    end)
+  end
+
+  defp incomplete_message(line),
+    do: "Lengkapi pilihan #{line.name}: #{Enum.join(line.missing, ", ")}."
 
   # "coffee" shows menu items and hides the camera. The open shift's store
   # decides, and the sale checks it again.
@@ -308,7 +336,7 @@ defmodule ZahlungsWeb.CashierLive do
         []
       end
 
-    assign(socket, :results, results)
+    assign(socket, results: results, option_groups: option_groups(results))
   end
 
   # A shop lists goods in stock; a coffee shop its menu and its goods, the
@@ -538,14 +566,19 @@ defmodule ZahlungsWeb.CashierLive do
       product ->
         case unsellable(product, socket.assigns.business_type) do
           nil ->
+            socket = socket |> choose(product, option_groups([product])) |> assign(:search, "")
+
             {:noreply,
              socket
-             |> add_to_cart(product)
-             |> assign(:search, "")
              |> load_products()
              |> assign_totals()
              |> push_event("beep", %{type: "ok"})
-             |> put_flash(:info, "Added #{product.name}.")}
+             |> then(
+               &if(&1.assigns.picker,
+                 do: &1,
+                 else: put_flash(&1, :info, "Added #{product.name}.")
+               )
+             )}
 
           message ->
             {:noreply,
@@ -583,22 +616,23 @@ defmodule ZahlungsWeb.CashierLive do
 
     socket =
       if product && is_nil(unsellable(product, socket.assigns.business_type)),
-        do: socket |> add_to_cart(product) |> push_event("beep", %{type: "ok"}),
+        do:
+          socket
+          |> choose(product, socket.assigns.option_groups)
+          |> push_event("beep", %{type: "ok"}),
         else: socket
 
     {:noreply, assign_totals(socket)}
   end
 
   def handle_event("inc", %{"id" => id}, socket) do
-    id = to_int(id)
-    item = Enum.find(socket.assigns.cart, &(&1.product_id == id))
+    item = Cart.find(socket.assigns.cart, id)
     socket = if item, do: update_qty(socket, id, item.quantity + 1), else: socket
     {:noreply, assign_totals(socket)}
   end
 
   def handle_event("dec", %{"id" => id}, socket) do
-    id = to_int(id)
-    item = Enum.find(socket.assigns.cart, &(&1.product_id == id))
+    item = Cart.find(socket.assigns.cart, id)
 
     socket =
       cond do
@@ -611,7 +645,44 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   def handle_event("remove", %{"id" => id}, socket) do
-    {:noreply, socket |> remove_item(to_int(id)) |> release_if_empty() |> assign_totals()}
+    {:noreply, socket |> remove_item(id) |> release_if_empty() |> assign_totals()}
+  end
+
+  # Ubah: a menu item's options and note, asked again.
+  def handle_event("edit_line", %{"id" => id}, socket) do
+    with %{kind: "menu"} = line <- Cart.find(socket.assigns.cart, id),
+         %{} = product <- menu_product(socket, line.product_id) do
+      groups = option_groups([product])[product.id] || []
+      {:noreply, assign(socket, :picker, OptionPicker.edit(line, product, groups))}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("pick_cancel", _params, socket), do: {:noreply, assign(socket, :picker, nil)}
+
+  # Nothing is being asked (any more): a second click on the way.
+  def handle_event("pick_" <> _, _params, %{assigns: %{picker: nil}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("pick_change", params, socket),
+    do: {:noreply, update(socket, :picker, &OptionPicker.typed(&1, params))}
+
+  # The answer goes into the cart only as the database has it now.
+  def handle_event("pick_submit", params, socket) do
+    picker = OptionPicker.typed(socket.assigns.picker, params)
+
+    case menu_product(socket, picker.product.id) do
+      nil ->
+        {:noreply,
+         socket
+         |> assign(:picker, nil)
+         |> put_flash(:error, "#{picker.product.name} sudah tidak dijual.")}
+
+      product ->
+        groups = option_groups([product])[product.id] || []
+        {:noreply, picked(socket, %{picker | product: product, groups: groups})}
+    end
   end
 
   def handle_event("toggle_table_orders", _params, socket) do
@@ -813,9 +884,16 @@ defmodule ZahlungsWeb.CashierLive do
         do: socket |> load_transfer_accounts() |> assign_totals(),
         else: socket
 
-    if socket.assigns.can_checkout,
-      do: {:noreply, assign(socket, :confirming_sale, true)},
-      else: {:noreply, put_flash(socket, :error, checkout_problem(socket.assigns))}
+    case recheck_options(socket) do
+      {{:changed, message}, socket} ->
+        {:noreply, put_flash(socket, :error, message)}
+
+      {:same, %{assigns: %{can_checkout: true}} = socket} ->
+        {:noreply, assign(socket, :confirming_sale, true)}
+
+      {:same, socket} ->
+        {:noreply, put_flash(socket, :error, checkout_problem(socket.assigns))}
+    end
   end
 
   def handle_event("cancel_checkout", _params, socket),
@@ -827,7 +905,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   def handle_event("confirm_checkout", _params, socket) do
     socket = assign(socket, :confirming_sale, false)
-    cart = Enum.map(socket.assigns.cart, &%{product_id: &1.product_id, quantity: &1.quantity})
+    cart = Cart.for_sale(socket.assigns.cart)
 
     case Sales.create_sale(socket.assigns.current_user, cart, checkout_payment(socket.assigns)) do
       {:ok, sale} ->
@@ -870,12 +948,11 @@ defmodule ZahlungsWeb.CashierLive do
       # A promotion or a price changed since the screen was priced: show the
       # new total before taking the money.
       {:error, :prices_changed} ->
-        {:noreply,
-         socket
-         |> reload_promotions()
-         |> load_products()
-         |> refresh_cart_prices()
-         |> put_flash(:error, error_message(:prices_changed))}
+        {:noreply, socket |> reprice() |> put_flash(:error, error_message(:prices_changed))}
+
+      # An option was sold out or deleted, or a group changed, since.
+      {:error, {:options_changed, _name} = reason} ->
+        {:noreply, socket |> put_flash(:error, error_message(reason)) |> reprice()}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
@@ -966,27 +1043,65 @@ defmodule ZahlungsWeb.CashierLive do
 
   ## Cart helpers
 
-  defp add_to_cart(socket, product) do
-    case Enum.find(socket.assigns.cart, &(&1.product_id == product.id)) do
-      nil ->
-        assign(socket, :cart, socket.assigns.cart ++ [cart_item(product, 1)])
+  # A menu item with options is asked about first; anything else goes straight
+  # into the cart.
+  defp choose(socket, product, groups) do
+    groups = groups[product.id] || []
 
-      existing ->
-        update_qty(socket, product.id, existing.quantity + 1)
+    if MenuOptions.offered(groups) == [],
+      do: add_line(socket, Cart.line(product, 1)),
+      else: assign(socket, :picker, OptionPicker.new(product, groups))
+  end
+
+  defp add_line(socket, line), do: assign(socket, :cart, Cart.add(socket.assigns.cart, line))
+
+  # A menu item still sold in the open shift's store, or nil.
+  defp menu_product(socket, id) do
+    socket.assigns.sale_scope
+    |> Catalog.list_products(ids: [id], kind: "menu", active: true)
+    |> List.first()
+  end
+
+  # The popup's answer: into the cart when it holds, else asked again.
+  defp picked(socket, picker) do
+    fit = OptionPicker.fit(picker)
+
+    case {fit, MenuOptions.clean_note(picker.note)} do
+      {_fit, {:error, :note_too_long}} ->
+        assign(socket, :picker, %{picker | error: error_message(:note_too_long)})
+
+      {%{missing: [], dropped?: false}, {:ok, note}} ->
+        socket
+        |> put_picked(picker, Cart.line(picker.product, 1, fit, note))
+        |> assign(:picker, nil)
+        |> assign_totals()
+
+      {%{dropped?: dropped?}, _note} ->
+        error = if dropped?, do: "Pilihan berubah. Periksa lagi."
+        chosen = Enum.map(fit.options, & &1.id)
+        assign(socket, :picker, %{picker | chosen: chosen, error: error})
     end
   end
 
-  defp cart_item(product, quantity) do
-    %{
-      product_id: product.id,
-      name: product.name,
-      sku: product.sku,
-      unit_price: product.price,
-      quantity: quantity,
-      stock: product.stock,
-      category_id: product.category_id,
-      consignment: product.consignment
-    }
+  defp put_picked(socket, %{line_id: nil}, line), do: add_line(socket, line)
+
+  defp put_picked(socket, %{line_id: id, which: which}, line),
+    do: assign(socket, :cart, Cart.replace(socket.assigns.cart, id, line, which))
+
+  # What the popup's units cost, as the cart will show it.
+  defp picker_price(picker, promotions) do
+    line = Cart.line(picker.product, OptionPicker.units(picker), OptionPicker.fit(picker))
+    [line] |> price_cart(promotions) |> cart_subtotal()
+  end
+
+  # Prices, promotions and options as they are now, after a refused sale; what
+  # was dropped is named instead of the general message.
+  defp reprice(socket) do
+    {socket, dropped} = socket |> reload_promotions() |> load_products() |> refresh_cart()
+
+    if dropped == [],
+      do: socket,
+      else: put_flash(socket, :error, dropped_message(dropped) <> " Periksa lagi.")
   end
 
   defp hold_cart(socket, note) do
@@ -996,12 +1111,15 @@ defmodule ZahlungsWeb.CashierLive do
 
   # The cart on the screen as `HeldCarts` takes it.
   defp screen_cart(socket) do
-    items = Enum.map(socket.assigns.cart, &%{product_id: &1.product_id, quantity: &1.quantity})
+    items =
+      Enum.map(socket.assigns.cart, &Map.take(&1, [:product_id, :quantity, :options, :note]))
+
     {items, %{discount: to_dec(socket.assigns.discount), tax: to_dec(socket.assigns.tax)}}
   end
 
-  # A taken table order into the (empty) cart, at today's prices; items no
-  # longer sold are left out. Nothing left: the order goes back to the queue.
+  # A taken table order into the (empty) cart, at today's prices, a menu item
+  # with its default options (the cashier completes the rest); items no longer
+  # sold are left out. Nothing left: the order goes back to the queue.
   defp fill_table_order(socket, order) do
     ids = Enum.map(order.items, & &1.product_id)
 
@@ -1010,10 +1128,12 @@ defmodule ZahlungsWeb.CashierLive do
       |> Catalog.list_products(ids: ids, active: true, kind: "menu")
       |> Map.new(&{&1.id, &1})
 
+    groups = option_groups(Map.values(products))
+
     cart =
       for item <- order.items,
           product = products[item.product_id],
-          do: cart_item(product, item.quantity)
+          do: default_line(product, item.quantity, groups[product.id] || [])
 
     socket =
       socket
@@ -1034,12 +1154,18 @@ defmodule ZahlungsWeb.CashierLive do
     end
   end
 
+  defp default_line(product, quantity, groups),
+    do: Cart.line(product, quantity, MenuOptions.fit(groups, MenuOptions.defaults(groups)))
+
   # A cart that comes back empty brings no discount or tax to the next customer.
   defp fill_cart(socket, %{items: []}), do: socket
 
   defp fill_cart(socket, resumed) do
     assign(socket,
-      cart: Enum.map(resumed.items, &cart_item(&1.product, &1.quantity)),
+      cart:
+        resumed.items
+        |> Enum.map(&Cart.line(&1.product, &1.quantity, &1, &1.note))
+        |> Cart.merge(),
       discount: amount_field(resumed.discount),
       tax: amount_field(resumed.tax)
     )
@@ -1048,10 +1174,15 @@ defmodule ZahlungsWeb.CashierLive do
   defp resumed_flash(socket, %{items: []}),
     do: put_flash(socket, :info, "Keranjang kembali kosong: barangnya sudah tidak dijual.")
 
-  defp resumed_flash(socket, %{adjusted: adjusted}) when adjusted > 0,
-    do: put_flash(socket, :info, "#{adjusted} barang disesuaikan dengan stok.")
+  defp resumed_flash(socket, %{adjusted: adjusted, items: items}) do
+    stock = if adjusted > 0, do: "#{adjusted} barang disesuaikan dengan stok."
+    dropped = for %{dropped: [_ | _] = names} = item <- items, do: {item.product.name, names}
 
-  defp resumed_flash(socket, _resumed), do: socket
+    case Enum.reject([stock, dropped_message(dropped)], &(&1 in [nil, ""])) do
+      [] -> socket
+      messages -> put_flash(socket, :info, Enum.join(messages, " "))
+    end
+  end
 
   # A held amount back in its field: empty for none, as the cashier left it.
   defp amount_field(amount) do
@@ -1080,25 +1211,17 @@ defmodule ZahlungsWeb.CashierLive do
     end
   end
 
-  defp update_qty(socket, id, qty) do
-    cart =
-      Enum.map(socket.assigns.cart, fn item ->
-        if item.product_id == id,
-          do: %{item | quantity: qty |> min(item.stock) |> max(1)},
-          else: item
-      end)
+  defp update_qty(socket, id, qty),
+    do: assign(socket, :cart, Cart.set_quantity(socket.assigns.cart, id, qty))
 
-    assign(socket, :cart, cart)
-  end
-
-  defp remove_item(socket, id) do
-    assign(socket, :cart, Enum.reject(socket.assigns.cart, &(&1.product_id == id)))
-  end
+  defp remove_item(socket, id),
+    do: assign(socket, :cart, Cart.remove(socket.assigns.cart, id))
 
   defp reset_cart(socket) do
     socket
     |> assign(
       table_order: nil,
+      picker: nil,
       cart: [],
       discount: "",
       tax: "",
@@ -1179,7 +1302,8 @@ defmodule ZahlungsWeb.CashierLive do
       amount_error: amount_error,
       credit_error: credit_error,
       can_checkout:
-        socket.assigns[:shift] != nil and socket.assigns.cart != [] and is_nil(amount_error) and
+        socket.assigns[:shift] != nil and socket.assigns.cart != [] and
+          is_nil(Cart.incomplete(socket.assigns.cart)) and is_nil(amount_error) and
           paid_ok and credit_ok?(credit?, socket.assigns.credit_customer, credit_error) and
           (socket.assigns.payment_method != "transfer" or
              socket.assigns[:transfer_account_id] != nil)
@@ -1198,7 +1322,10 @@ defmodule ZahlungsWeb.CashierLive do
   # Why a sale that can_checkout refuses can't be completed: the button is off
   # then, so this answers a stale screen.
   defp checkout_problem(assigns) do
+    incomplete = Cart.incomplete(assigns.cart)
+
     cond do
+      incomplete -> incomplete_message(incomplete)
       assigns.amount_error -> assigns.amount_error
       assigns.credit_error -> assigns.credit_error
       is_nil(assigns[:shift]) -> error_message(:no_open_shift)
@@ -1326,6 +1453,8 @@ defmodule ZahlungsWeb.CashierLive do
   defp error_message(:no_open_shift), do: "Shift belum dibuka atau sudah ditutup."
   defp error_message({:insufficient_stock, name}), do: "Insufficient stock for #{name}."
   defp error_message({:not_sold_here, name}), do: "#{name} hanya dijual di kedai."
+  defp error_message({:options_changed, name}), do: "Pilihan #{name} berubah. Periksa lagi."
+  defp error_message(:note_too_long), do: "Catatan paling banyak 100 huruf."
   defp error_message(:quantity_too_large), do: "Jumlah menu paling banyak 999 per baris."
   defp error_message(:over_credit_limit), do: "Melebihi limit piutang pelanggan."
   defp error_message(:customer_inactive), do: "Pelanggan nonaktif."
@@ -1397,6 +1526,16 @@ defmodule ZahlungsWeb.CashierLive do
   # A debt is repaid with any method that is on, except by more credit.
   defp repayment_options(methods),
     do: for({value, label} <- methods, value != "credit", do: {label, value})
+
+  attr :item, :map, required: true
+
+  # What was chosen with a cart line, and its note.
+  defp choice(assigns) do
+    ~H"""
+    <p :if={@item.options != []} class="text-body-sm">{MenuOptions.label(@item.options)}</p>
+    <p :if={@item.note} class="text-body-sm">Catatan: {@item.note}</p>
+    """
+  end
 
   @impl true
   def render(assigns) do
@@ -1805,17 +1944,31 @@ defmodule ZahlungsWeb.CashierLive do
               <tr :for={item <- @priced_cart} class="border-t border-outline-variant">
                 <td class="py-2">
                   <p class="text-body-lg">{item.name}</p>
+                  <.choice item={item} />
+                  <p :if={item.missing != []} class="text-body-sm text-error">
+                    Pilih {Enum.join(item.missing, ", ")}
+                  </p>
                   <p class="text-body-sm text-on-surface-variant">{format_price(item.unit_price)} each</p>
                   <p :if={item.promotion_name} class="text-body-sm text-warning">
                     {item.promotion_name} −{format_price(item.discount)}
                   </p>
+                  <.md_button
+                    :if={item.kind == "menu"}
+                    variant={if item.missing == [], do: "text", else: "tonal"}
+                    type="button"
+                    phx-click={JS.push("edit_line", value: %{id: item.id})}
+                    aria-label={"Ubah #{item.name}"}
+                    class="-ml-3"
+                  >
+                    Ubah
+                  </.md_button>
                 </td>
                 <td class="py-2">
                   <div class="flex items-center gap-2">
                     <.md_button
                       variant="outlined"
                       type="button"
-                      phx-click={JS.push("dec", value: %{id: item.product_id})}
+                      phx-click={JS.push("dec", value: %{id: item.id})}
                       aria-label="Kurangi"
                       class="!h-11 !w-11 !px-0"
                     >
@@ -1825,7 +1978,7 @@ defmodule ZahlungsWeb.CashierLive do
                     <.md_button
                       variant="tonal"
                       type="button"
-                      phx-click={JS.push("inc", value: %{id: item.product_id})}
+                      phx-click={JS.push("inc", value: %{id: item.id})}
                       aria-label="Tambah"
                       class="!h-11 !w-11 !px-0"
                     >
@@ -1841,7 +1994,7 @@ defmodule ZahlungsWeb.CashierLive do
                 </td>
                 <td class="py-2 text-right">
                   <.link
-                    phx-click={JS.push("remove", value: %{id: item.product_id})}
+                    phx-click={JS.push("remove", value: %{id: item.id})}
                     class="text-label-md text-error"
                   >
                     remove
@@ -2051,6 +2204,12 @@ defmodule ZahlungsWeb.CashierLive do
       </div>
     </div>
 
+    <OptionPicker.option_picker
+      :if={@picker && @shift}
+      picker={@picker}
+      price={picker_price(@picker, @promotions)}
+    />
+
     <.md_dialog :if={@confirming_sale} id="confirm-sale" show on_cancel={JS.push("cancel_checkout")}>
       <:title>Konfirmasi penjualan</:title>
       <p class="mt-1 text-body-md text-on-surface-variant">Periksa barang dan pembayaran sebelum melanjutkan.</p>
@@ -2060,6 +2219,7 @@ defmodule ZahlungsWeb.CashierLive do
           <tr :for={item <- @priced_cart} class="border-t border-outline-variant">
             <td class="py-2">
               <p class="font-medium">{item.name}</p>
+              <.choice item={item} />
               <p class="text-body-sm text-on-surface-variant">{item.quantity} × {format_price(item.unit_price)}</p>
               <p :if={item.promotion_name} class="text-body-sm text-warning">
                 {item.promotion_name} −{format_price(item.discount)}
