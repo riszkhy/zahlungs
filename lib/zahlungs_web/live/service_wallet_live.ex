@@ -223,6 +223,10 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     assign(socket, asking: asking(params, errors), pending_proof: nil)
   end
 
+  # The photo itself is fine: it waits for the next try.
+  defp submitted({:error, :storage}, socket, params),
+    do: assign(socket, :asking, asking(params, %{proof: [error_message(:storage)]}))
+
   defp submitted({:error, :account_required}, socket, params) do
     errors = %{account: ["Pilih rekening yang Anda transfer."]}
     assign(socket, :asking, asking(params, errors))
@@ -266,6 +270,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
   defp error_message(:proof_required), do: "Pilih foto bukti transfer."
   defp error_message(:invalid_image), do: "Bukti harus foto JPG, PNG atau WebP."
   defp error_message(:too_large), do: "Foto terlalu besar (maks. 2 MB)."
+  defp error_message(:storage), do: "Foto belum bisa disimpan. Coba lagi."
   defp error_message(:not_active), do: "Usaha ini tidak aktif."
   defp error_message(:not_admin), do: "Hanya admin yang bisa mengajukan isi saldo."
   defp error_message(:not_pending), do: "Pengajuan ini sudah diputuskan."

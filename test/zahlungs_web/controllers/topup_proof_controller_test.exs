@@ -54,6 +54,22 @@ defmodule ZahlungsWeb.TopupProofControllerTest do
     assert get(build_conn(), "/uploads/topup_proofs/#{ctx.org.id}/#{ctx.name}").status == 404
   end
 
+  test "S3 down: a 503 no cache keeps, and still a 404 for anyone else", ctx do
+    Zahlungs.StubS3.turn_on()
+    Zahlungs.StubS3.fail(:get)
+    File.rm!(ctx.proof_file)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      for {user, path} <- [{ctx.admin, ctx.own}, {ctx.operator, ctx.platform}] do
+        conn = open(user, path)
+        assert response(conn, 503) == "Bukti belum bisa dibuka. Coba lagi."
+        assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+      end
+    end)
+
+    assert open(ctx.stranger, ctx.own).status == 404
+  end
+
   test "an unknown request or a lost file is a 404", ctx do
     for id <- ["abc", "999999999"] do
       assert open(ctx.admin, "/admin/service-balance/requests/#{id}/proof").status == 404

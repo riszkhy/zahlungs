@@ -6,7 +6,9 @@ defmodule Zahlungs.TopupRequestsTest do
   import Zahlungs.StoresFixtures
   import Zahlungs.TopupRequestsFixtures
 
-  alias Zahlungs.{Accounts, Repo, ServiceWallets, TopupAccounts, TopupRequests}
+  import ExUnit.CaptureLog
+
+  alias Zahlungs.{Accounts, Repo, ServiceWallets, StubS3, TopupAccounts, TopupRequests}
   alias Zahlungs.TopupRequests.Proofs
 
   @jpeg <<0xFF, 0xD8, 0xFF, 0xE0>> <> "bukti"
@@ -57,6 +59,63 @@ defmodule Zahlungs.TopupRequestsTest do
 
   defp status(org, request) do
     Enum.find(TopupRequests.list_for(org.id), &(&1.id == request.id)).status
+  end
+
+  describe "with proofs in S3" do
+    setup do: StubS3.turn_on()
+
+    defp key(org, request), do: "topup_proofs/#{org.id}/#{request.proof}"
+
+    test "the proof is in the bucket", ctx do
+      request = submit!(ctx.admin)
+      assert StubS3.objects() == %{key(ctx.org, request) => @jpeg}
+    end
+
+    test "S3 down: no request", ctx do
+      StubS3.fail(:put)
+      capture_log(fn -> assert submit(ctx.admin) == {:error, :storage} end)
+      assert TopupRequests.list_for(ctx.org.id) == []
+      assert files(ctx.org) == []
+    end
+
+    test "a refusal inside the transaction takes the proof away again", ctx do
+      Repo.update!(Ecto.Changeset.change(ctx.org, status: "suspended"))
+      assert submit(ctx.admin) == {:error, :not_active}
+
+      assert [{:put, key}, {:delete, key}] = StubS3.requests()
+      assert StubS3.objects() == %{}
+      assert files(ctx.org) == []
+    end
+
+    test "with too many waiting nothing is uploaded", ctx do
+      for _ <- 1..TopupRequests.max_pending(), do: submit!(ctx.admin)
+      before = StubS3.requests()
+
+      assert submit(ctx.admin) == {:error, :too_many}
+      assert StubS3.requests() == before
+    end
+
+    test "a proof only S3 has opens for those who may see it, and nobody else asks", ctx do
+      request = submit!(ctx.admin)
+      path = Proofs.path(ctx.org.id, request.proof)
+      File.rm!(path)
+      before = StubS3.requests()
+
+      {_other, stranger} = other_admin()
+      assert TopupRequests.proof(stranger, request.id) == {:error, :not_found}
+      assert TopupRequests.proof(user_fixture(), request.id) == {:error, :not_found}
+      assert StubS3.requests() == before
+
+      StubS3.fail(:get)
+
+      capture_log(fn ->
+        assert TopupRequests.proof(ctx.admin, request.id) == {:error, :storage}
+      end)
+
+      StubS3.work(:get)
+      assert TopupRequests.proof(ctx.operator, request.id) == {:ok, path, "image/jpeg"}
+      assert File.read!(path) == @jpeg
+    end
   end
 
   describe "submit/4" do
