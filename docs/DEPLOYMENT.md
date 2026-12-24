@@ -370,3 +370,45 @@ bin/zahlungs eval "Release.rollback(Zahlungs.Repo, 20260701170000)"
 Versi = timestamp file di `priv/repo/migrations/`. Rollback aplikasi = deploy
 ulang image/release sebelumnya (DB rollback hanya bila migrasi terbaru memang
 harus dibatalkan).
+
+## 11. CI/CD (GitHub Actions)
+
+- **CI** (`.github/workflows/ci.yml`): setiap push menjalankan tes dengan
+  MariaDB. Format, Credo, Sobelow, dan `deps.audit` hanya memberi peringatan.
+  Di `master` dan tag versi, bila tes lulus, image dikirim ke
+  `ghcr.io/riszkhy/zahlungs` dengan tag `master`, `sha-<commit>`, atau nama tag.
+- **Deploy** (`.github/workflows/deploy.yml`): manual, lewat **Actions → Deploy →
+  Run workflow**. Ambil backup database dulu bila ada migrasi baru.
+
+Persiapan server (sekali saja):
+
+1. Pasang Docker dan `curl`; buat user deploy yang boleh menjalankan `docker`
+   (akses ini setara root).
+2. Buat `/srv/zahlungs/.env` berisi variabel di bagian 1, satu `NAMA=nilai` per
+   baris tanpa tanda kutip, bisa dibaca hanya oleh user deploy (`chmod 600`).
+   Bila aplikasi sudah berjalan, **pakai `SECRET_KEY_BASE` yang sama** (lihat
+   bagian 8).
+3. Database di server yang sama: pakai host `host.docker.internal` di
+   `DATABASE_URL`, bukan `localhost`, dan izinkan MariaDB menerima koneksi dari
+   jaringan Docker.
+4. Buat `/srv/zahlungs/uploads` milik `65534:65534` (bagian 2).
+5. Arahkan reverse proxy ke `127.0.0.1:4000`. Dari dalam kontainer, alamat proxy
+   itu adalah gateway Docker (biasanya `172.17.0.1`): isi itu di
+   `TRUSTED_PROXIES`, kalau tidak callback SBI ditolak.
+6. Bila aplikasi sudah berjalan tanpa Docker, hentikan dulu sebelum deploy
+   pertama.
+
+Di GitHub, **Settings → Environments → production**, isi secrets:
+
+| Secret            | Isi                                                        |
+| ----------------- | ---------------------------------------------------------- |
+| `SSH_HOST`        | IP atau domain server                                      |
+| `SSH_USER`        | user deploy                                                |
+| `SSH_KEY`         | private key khusus deploy (tanpa passphrase)               |
+| `SSH_KNOWN_HOSTS` | hasil `ssh-keyscan <host>`, cocokkan sidik jarinya         |
+| `SSH_PORT`        | opsional, bawaan 22 (port lain: `ssh-keyscan -p <port>`)   |
+
+Deploy menjalankan migrasi, mengganti kontainer (mati beberapa detik), lalu
+mengecek aplikasi. Bila versi baru tidak menjawab dalam sekitar satu menit,
+kontainer lama dinyalakan lagi, tetapi migrasi tidak dibatalkan. Untuk kembali
+ke versi lama, jalankan Deploy dengan tag lama, mis. `sha-1a2b3c4`.

@@ -414,14 +414,15 @@ defmodule Zahlungs.Customers do
         sum(refunds)
       )
 
+    # Within one second a return comes before the refund it makes possible.
     events =
       Enum.map(sales, &{&1.inserted_at, 0, &1.id, {:sale, &1}}) ++
         Enum.map(payments, &{&1.inserted_at, 1, &1.id, {:payment, &1}}) ++
-        Enum.map(refunds, &{&1.inserted_at, 2, &1.id, {:refund, &1}}) ++
+        Enum.map(refunds, &{&1.inserted_at, 3, &1.id, {:refund, &1}}) ++
         for(
           %Sale{status: status} = sale when status != "completed" <- sales,
           do:
-            {sale.returned_at || sale.voided_at || sale.inserted_at, 3, sale.id, {:cancel, sale}}
+            {sale.returned_at || sale.voided_at || sale.inserted_at, 2, sale.id, {:cancel, sale}}
         )
 
     events
