@@ -203,9 +203,9 @@ defmodule Zahlungs.MenuOptions do
 
   @doc "Moves a group one place `:up` or `:down`; the first and the last stay."
   def move_group(%User{} = admin, id, direction) when direction in [:up, :down] do
-    as_admin(admin, fn ->
-      with {:ok, _} <- Repo.transaction(fn -> reorder(id, direction) end), do: :ok
-    end)
+    with {:ok, _} <-
+           as_admin(admin, fn -> Repo.transaction(fn -> reorder(id, direction) end) end),
+         do: :ok
   end
 
   defp reorder(id, direction) do
