@@ -101,17 +101,18 @@ defmodule Zahlungs.TopupRequests do
   @doc """
   The proof's file, `{:ok, path, content_type}`, for the platform operator or
   an admin of the request's own organization; `{:error, :not_found}` for
-  anyone else, and when the file is gone.
+  anyone else, and when the file is gone; `{:error, :storage}` when S3 has it
+  but doesn't answer.
   """
   def proof(%User{} = user, id) do
     with {:ok, id} <- parse_id(id),
          {:ok, readable} <- readable_by(user),
          %Request{} = request <-
            Repo.one(from(r in readable, where: r.id == ^id), skip_org_id: true),
-         path = Proofs.path(request.organization_id, request.proof),
-         true <- File.regular?(path) do
+         {:ok, path} <- Proofs.fetch(request.organization_id, request.proof) do
       {:ok, path, Proofs.content_type(request.proof)}
     else
+      {:error, :storage} -> {:error, :storage}
       _ -> {:error, :not_found}
     end
   end
@@ -135,8 +136,9 @@ defmodule Zahlungs.TopupRequests do
   rupiah), an optional `"note"`, and the proof's bytes. Returns `{:ok,
   request}` or `{:error, reason}`: `:not_admin`, `:no_account` (none is active),
   a changeset, `:account_required`,
-  `:proof_required`, `:invalid_image`, `:too_large`, `:not_active` or
-  `:too_many` (#{@max_pending} already waiting). A refusal leaves no file.
+  `:proof_required`, `:invalid_image`, `:too_large`, `:not_active`,
+  `:too_many` (#{@max_pending} already waiting) or `:storage` (the proof couldn't
+  be stored). A refusal leaves no file.
 
   `account` is the operator's account the admin transferred to, as the popup
   showed it: the request names it as it was, even when it was changed or turned
@@ -147,7 +149,9 @@ defmodule Zahlungs.TopupRequests do
          :ok <- check_open(),
          {:ok, _request} <- attrs |> Request.changeset() |> Ecto.Changeset.apply_action(:insert),
          {:ok, transfer_to} <- transfer_to(account),
-         {:ok, name} <- Proofs.name_for(proof) do
+         {:ok, name} <- Proofs.name_for(proof),
+         :ok <- check_full(organization_id),
+         :ok <- Proofs.store(organization_id, name, proof) do
       changeset =
         attrs
         |> Request.changeset()
@@ -158,7 +162,7 @@ defmodule Zahlungs.TopupRequests do
           proof: name
         )
 
-      announce(insert_with_proof(organization_id, changeset, name, proof))
+      announce(insert_with_proof(organization_id, changeset, name))
     end
   end
 
@@ -167,14 +171,21 @@ defmodule Zahlungs.TopupRequests do
   defp transfer_to(nil), do: {:error, :account_required}
   defp transfer_to(account), do: {:ok, TopupAccounts.label(account)}
 
-  # The file is written last, so only a commit that fails can leave one.
-  defp insert_with_proof(organization_id, changeset, name, proof) do
-    Repo.transaction(fn ->
-      check_room(organization_id)
-      request = Repo.insert!(changeset)
-      Proofs.write!(organization_id, name, proof)
-      request
-    end)
+  # Only saves an upload that would be for nothing; check_room/1 decides.
+  defp check_full(organization_id),
+    do: if(full?(organization_id), do: {:error, :too_many}, else: :ok)
+
+  # The proof is stored already, so the organization's row isn't locked while it
+  # is sent; without its request it goes again.
+  defp insert_with_proof(organization_id, changeset, name) do
+    result =
+      Repo.transaction(fn ->
+        check_room(organization_id)
+        Repo.insert!(changeset)
+      end)
+
+    if match?({:error, _reason}, result), do: Proofs.discard(organization_id, name)
+    result
   rescue
     error ->
       Proofs.discard(organization_id, name)

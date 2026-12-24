@@ -22,6 +22,10 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | `SSL_CERT_PATH`        |       | `/app/priv/cert/selfsigned.pem`           | Path absolut sertifikat (wajib bila `HTTPS_PORT` diset) |
 | `SSL_KEY_PATH`         |       | `/app/priv/cert/selfsigned_key.pem`       | Path absolut private key                                |
 | `UPLOADS_DIR`          |  ⚠️   | `/app/uploads` (Docker), `/srv/zahlungs/uploads` | Folder foto produk dan bukti transfer yang diunggah. Harus **di luar** folder rilis dan **dipertahankan** (volume Docker) serta ikut **backup** — lihat bagian "Foto produk" di bawah |
+| `S3_ENDPOINT`          |       | `https://` + alamat dari panel penyedia   | Simpan foto dan bukti transfer di object storage (S3); tanpa nama bucket. Lihat "Gambar di object storage" di bawah |
+| `S3_BUCKET`            |       | `zahlungs-gambar`                         | Nama bucket, harus **privat**                           |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | —                         | Kunci dari panel penyedia. Keempat variabel S3 diisi semua atau tidak sama sekali |
+| `S3_REGION`            |       | `us-east-1` (bawaan)                      | Hanya bila penyedia memintanya                          |
 | `SEED_ADMIN_EMAIL`     |       | `owner@tokosaya.id`                       | Dipakai `Release.seed` — tanpa ini admin TIDAK dibuat   |
 | `SEED_ADMIN_PASSWORD`  |       | (min 12 karakter)                         | Password admin awal                                     |
 | `SEED_ADMIN_NAME`      |       | `Administrator`                           | Nama tampilan admin                                     |
@@ -70,6 +74,59 @@ Folder yang sama menyimpan **bukti transfer** pengajuan isi saldo
 (`topup_proofs/`): catatan keuangan berisi nama dan nomor rekening. Masukkan ke
 backup, dan **jangan** sajikan `UPLOADS_DIR` langsung lewat nginx/caddy; hanya
 aplikasi yang boleh membukanya. Reverse proxy harus menerima unggahan 2 MB.
+
+**Gambar di object storage (S3).** Dengan variabel `S3_*`, foto produk dan bukti
+transfer disimpan di bucket privat (misalnya IDCloudHost), dan `UPLOADS_DIR`
+hanya menyimpan salinannya. Gambar tetap dibuka lewat aplikasi: alamatnya tidak
+berubah, dan bukti transfer tetap butuh login. Urutannya:
+
+1. Buat **satu bucket privat** dan kuncinya di panel penyedia. Bila kunci bisa
+   dibatasi, batasi ke bucket itu saja.
+2. Isi variabel `S3_*` di file env server.
+3. Periksa bucketnya. Perintah ini menulis, membaca, lalu menghapus satu file
+   kecil, dan gagal bila bucketnya ternyata publik:
+
+   ```bash
+   bin/zahlungs eval "Release.check_uploads"
+   ```
+
+   Variabel env harus terbaca oleh perintah itu. Untuk layanan systemd dengan
+   `EnvironmentFile`:
+
+   ```bash
+   sudo systemd-run --pipe --wait -p User=<user layanan> \
+     -p EnvironmentFile=<file env> \
+     <folder rilis>/bin/zahlungs eval "Release.check_uploads"
+   ```
+
+   Di Docker, dengan env yang sama seperti kontainer aplikasinya dan **volume
+   gambarnya** (tanpa volume, langkah 5 tidak menemukan apa pun):
+
+   ```bash
+   docker run --rm --env-file <file env> \
+     -e UPLOADS_DIR=/app/uploads -v /srv/zahlungs/uploads:/app/uploads \
+     zahlungs /app/bin/zahlungs eval "Release.check_uploads"
+   ```
+4. Nyalakan ulang aplikasi. Gambar baru langsung masuk ke S3.
+5. Salin gambar lama dengan cara yang sama, memakai
+   `"Release.copy_uploads"`. Bisa diulang, dan tidak menghapus apa pun di disk.
+   Hasilnya menyebut foldernya, lalu jumlah foto produk dan bukti transfer.
+
+Yang perlu diingat:
+
+- Bila hanya sebagian variabel yang diisi, aplikasi **tidak mau menyala** dan
+  menyebut variabel yang kurang.
+- `SignatureDoesNotMatch` berarti secret key atau `S3_REGION` salah;
+  `InvalidAccessKeyId` berarti access key salah; `NoSuchBucket` berarti nama
+  bucket atau endpoint salah; `RequestTimeTooSkewed` berarti jam server salah.
+- Saat S3 tidak menjawab, foto baru ditolak ("Foto belum bisa disimpan. Coba
+  lagi."), dan gambar yang sudah ada di disk tetap tampil.
+- **Jangan mematikan S3 begitu saja.** Tanpa variabelnya, gambar yang tidak ada
+  di disk server itu tidak tampil.
+- Isi `UPLOADS_DIR` boleh dikosongkan, karena gambar diambil lagi dari S3 saat
+  dibuka, tetapi hanya setelah langkah 5 selesai dengan 0 gagal **dan** jumlah
+  "disalin" + "sudah ada" untuk tiap jenis sama dengan jumlah filenya di disk
+  (`find <UPLOADS_DIR>/topup_proofs -type f | wc -l`, begitu juga `products`).
 
 Perintah di dalam kontainer: `/app/bin/server` (start), `/app/bin/migrate`,
 `/app/bin/seed`. Untuk pemisahan ketat, jalankan `bin/migrate` sebagai langkah
@@ -154,6 +211,8 @@ sekali → kamera aktif. Jangan set `FORCE_SSL` untuk mode ini (itu untuk proxy)
 - [ ] `UPLOADS_DIR` diset ke folder tetap (volume Docker / folder di luar
       rilis), bisa ditulis aplikasi, dan **ikut backup terjadwal** bersama DB
       (mis. `tar czf uploads-$(date +%F).tgz /srv/zahlungs/uploads`)
+- [ ] Bila memakai S3: `Release.check_uploads` berhasil dan
+      `Release.copy_uploads` selesai dengan 0 gagal
 - [ ] Mailer: belum ada adapter email sungguhan, jadi di production tidak ada
       email yang terkirim (reset password, konfirmasi, ganti email). Aplikasi
       tahu soal ini: saat boot muncul warning di log dan link "Forgot password?"

@@ -20,6 +20,13 @@ defmodule ZahlungsWeb.TopupProofController do
 
       {:error, :not_found} ->
         conn |> put_status(404) |> text("Not found")
+
+      # It is there, S3 just doesn't answer.
+      {:error, :storage} ->
+        conn
+        |> put_resp_header("cache-control", "private, no-store")
+        |> put_status(503)
+        |> text("Bukti belum bisa dibuka. Coba lagi.")
     end
   end
 end

@@ -48,6 +48,14 @@ if config_env() == :prod do
     config :zahlungs, :uploads_dir, uploads_dir
   end
 
+  # Uploaded files in a private S3 bucket (Zahlungs.Uploads), the folder above
+  # keeping copies. Without any S3_* variable they stay in that folder.
+  case Zahlungs.Uploads.settings(System.get_env()) do
+    {:ok, nil} -> :ok
+    {:ok, s3} -> config :zahlungs, Zahlungs.Uploads, s3: s3
+    {:error, message} -> raise message
+  end
+
   if utc_offset = System.get_env("UTC_OFFSET_HOURS") do
     config :zahlungs, :utc_offset_hours, String.to_integer(utc_offset)
   end

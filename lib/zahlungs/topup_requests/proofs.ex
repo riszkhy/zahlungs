@@ -1,13 +1,13 @@
 defmodule Zahlungs.TopupRequests.Proofs do
   @moduledoc """
-  Transfer proofs on the server's disk:
-  `<uploads_dir>/topup_proofs/<organization_id>/<32 hex>.<ext>`. They show
-  people's names and account numbers, so unlike product photos they have no
+  Transfer proofs, kept by `Zahlungs.Uploads` (on the server's disk or in an S3
+  bucket) as `topup_proofs/<organization_id>/<32 hex>.<ext>`. They show people's
+  names and account numbers, so unlike product photos they have no
   public address: only `ZahlungsWeb.TopupProofController` hands them out. They
   are financial records and are never deleted.
   """
 
-  alias Zahlungs.Images
+  alias Zahlungs.{Images, Uploads}
 
   @max_bytes 2_000_000
 
@@ -21,20 +21,19 @@ defmodule Zahlungs.TopupRequests.Proofs do
     with {:ok, ext} <- Images.check(bytes, @max_bytes), do: {:ok, Images.random_name(ext)}
   end
 
-  def write!(organization_id, name, bytes) do
-    path = path(organization_id, name)
-    File.mkdir_p!(Path.dirname(path))
-    File.write!(path, bytes)
-  end
+  @doc "Stores a proof: `:ok` or `{:error, :storage}`."
+  def store(organization_id, name, bytes), do: Uploads.put(key(organization_id, name), bytes)
+
+  @doc "The proof's file: `{:ok, path}` or `{:error, :not_found | :storage}`."
+  def fetch(organization_id, name), do: Uploads.fetch(key(organization_id, name))
 
   @doc "Removes a proof whose request couldn't be saved."
-  def discard(organization_id, name), do: File.rm(path(organization_id, name))
+  def discard(organization_id, name), do: Uploads.delete(key(organization_id, name))
 
-  @doc "The file of a proof."
-  def path(organization_id, name) do
-    dir = Path.expand(Application.fetch_env!(:zahlungs, :uploads_dir))
-    Path.join([dir, "topup_proofs", Integer.to_string(organization_id), name])
-  end
+  @doc "Where the file of a proof is, or would be, on disk."
+  def path(organization_id, name), do: Uploads.path(key(organization_id, name))
+
+  defp key(organization_id, name), do: "topup_proofs/#{organization_id}/#{name}"
 
   def content_type(name), do: MIME.from_path(name)
 end

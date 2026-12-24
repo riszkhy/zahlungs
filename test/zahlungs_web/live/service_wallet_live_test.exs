@@ -224,6 +224,26 @@ defmodule ZahlungsWeb.ServiceWalletLiveTest do
       assert [%{transfer_to: "Bank Contoh 1234567890" <> _}] = requests()
     end
 
+    test "a proof that can't be stored keeps the popup and all in it", ctx do
+      Zahlungs.StubS3.turn_on()
+      Zahlungs.StubS3.fail(:put)
+      open = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(self(), open |> with_proof() |> ask("1.000.000", "dari kas"))
+      end)
+
+      assert_received %Phoenix.LiveView.Socket{} = socket
+      page = html(socket)
+      assert page =~ "Foto belum bisa disimpan. Coba lagi."
+      assert page =~ "1.000.000"
+      assert page =~ "dari kas"
+      assert socket.assigns.pending_proof == proof()
+
+      Zahlungs.StubS3.work(:put)
+      assert is_nil(ask(socket, "1.000.000", "dari kas").assigns.asking)
+    end
+
     # Its upload process has ended by then, but the entry is still listed.
     test "closing after the photo was uploaded doesn't crash", ctx do
       socket = ServiceWalletLive |> mount_live(ctx.admin) |> event("open_request")
