@@ -7,7 +7,7 @@ defmodule ZahlungsWeb.ProviderBalanceBarTest do
   import Zahlungs.CentralServicesFixtures
   import Zahlungs.StoresFixtures
 
-  alias Zahlungs.{Accounts, Repo}
+  alias Zahlungs.{Accounts, LocalTime, Repo}
   alias Zahlungs.CentralServices.Account
   alias ZahlungsWeb.ProviderBalanceBar
 
@@ -17,11 +17,17 @@ defmodule ZahlungsWeb.ProviderBalanceBarTest do
   defp bar(attrs) do
     status =
       Map.merge(
-        %{level: :low, balance: Decimal.new(320_000), checked_at: @now, failing_since: nil},
+        %{
+          level: :low,
+          balance: Decimal.new(320_000),
+          checked_at: @now,
+          failing_since: nil,
+          today: ~D[2026-12-24]
+        },
         Map.new(attrs)
       )
 
-    html = render_component(&ProviderBalanceBar.bar/1, status: status, now: @now)
+    html = render_component(&ProviderBalanceBar.bar/1, status: status)
     assert html =~ ~s(href="/platform/services/account")
     assert html =~ "Lihat"
 
@@ -93,7 +99,8 @@ defmodule ZahlungsWeb.ProviderBalanceBarTest do
       }
 
       assert {:halt, socket} = ProviderBalanceBar.changed(:provider_balance_changed, socket)
-      assert %{level: :low} = socket.assigns.provider_warning
+      assert %{level: :low, today: today} = socket.assigns.provider_warning
+      assert today == LocalTime.today()
 
       balance(900_000)
       assert {:halt, socket} = ProviderBalanceBar.changed(:provider_balance_changed, socket)

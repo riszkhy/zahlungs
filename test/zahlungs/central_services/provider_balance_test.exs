@@ -8,7 +8,7 @@ defmodule Zahlungs.CentralServices.ProviderBalanceTest do
 
   import ExUnit.CaptureLog
 
-  alias Zahlungs.{Accounts, CentralServices, ServiceWallets}
+  alias Zahlungs.{Accounts, CentralServices, Organizations, ServiceWallets}
   alias Zahlungs.CentralServices.{Account, ProviderBalance}
   alias Zahlungs.Services.Provider.Sbi.StubClient
 
@@ -189,6 +189,12 @@ defmodule Zahlungs.CentralServices.ProviderBalanceTest do
                "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."
 
       assert StubClient.requests() == []
+
+      # And the account can be filled in again.
+      central_account_fixture(operator)
+      StubClient.expect("balance", saldo(320_000))
+      ProviderBalance.check(operator)
+      assert %{error: nil, checked_at: %NaiveDateTime{}} = status(operator)
     end
 
     test "whose answer the code can't take has failed", %{operator: operator} do
@@ -252,6 +258,32 @@ defmodule Zahlungs.CentralServices.ProviderBalanceTest do
              status = status(operator)
 
     assert equal?(status.limit, 750_000)
+  end
+
+  test "failures from before anybody sold don't count", %{operator: operator} do
+    central_account_fixture(operator)
+    StubClient.expect("balance", {:error, :timeout})
+    ProviderBalance.check(operator)
+    Repo.update_all(Account, set: [balance_failing_since: ~N[2026-12-01 03:00:00]])
+
+    assert ProviderBalance.check_in_background() == :skipped
+    central()
+
+    assert %{level: nil, failing_since: nil, error: "SBI tidak menjawab."} = status(operator)
+  end
+
+  test "suspending or activating an organization tells the open pages", %{operator: operator} do
+    org = central()
+    ProviderBalance.subscribe()
+
+    {:ok, org} = Organizations.set_status(org, "suspended", operator)
+    assert_received :provider_balance_changed
+
+    {:ok, org} = Organizations.set_status(org, "active", operator)
+    assert_received :provider_balance_changed
+
+    assert Organizations.set_status(org, "rejected", operator) == {:error, :invalid_transition}
+    refute_received :provider_balance_changed
   end
 
   test "switching an organization tells the open pages", %{operator: operator} do

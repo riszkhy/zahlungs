@@ -363,7 +363,10 @@ Kelola user (admin):
 - **/platform/services** (hanya `superadmin`): "Layanan pusat", daftar produk
   layanan untuk semua usaha dengan modal, untung pengelola dan harga usaha;
   Perbarui harga menampilkan perubahan dari SBI sebelum disimpan.
-  `/platform/services/account`: akun SBI pengelola dan Tes koneksi.
+  `/platform/services/account`: akun SBI pengelola, saldo terakhirnya di SBI,
+  Cek sekarang, dan batas pengingatnya. Bila saldo itu menipis, habis, atau
+  tidak bisa dicek satu jam, bilah peringatan tampil di atas semua halaman
+  pengelola yang lain.
   `/platform/services/copy`: menyalin produk dari satu usaha. Usaha
   hanya melihat harga usahanya, tidak pernah modal atau untung pengelola.
 - **/platform/services/transactions** (hanya `superadmin`): "Transaksi" layanan

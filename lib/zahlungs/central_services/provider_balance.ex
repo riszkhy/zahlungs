@@ -85,13 +85,21 @@ defmodule Zahlungs.CentralServices.ProviderBalance do
 
   @doc """
   `check/1` as background work, without an acting user: only while an active
-  organization sells central services, else `:skipped`.
+  organization sells central services, else `:skipped`. Checks that failed
+  while nobody sold are no hour of failing: with nobody asking again, the time
+  they began would only grow old until the first organization sells.
   """
   def check_in_background do
     with %Account{} = account <- Repo.get(Account, 1), true <- selling?() do
       ask(account)
     else
-      _ -> :skipped
+      _ ->
+        Repo.update_all(
+          from(a in Account, where: not is_nil(a.balance_failing_since)),
+          set: [balance_failing_since: nil]
+        )
+
+        :skipped
     end
   end
 
