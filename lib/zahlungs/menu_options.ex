@@ -203,12 +203,13 @@ defmodule Zahlungs.MenuOptions do
 
   @doc "Moves a group one place `:up` or `:down`; the first and the last stay."
   def move_group(%User{} = admin, id, direction) when direction in [:up, :down] do
-    with {:ok, _} <-
-           as_admin(admin, fn -> Repo.transaction(fn -> reorder(id, direction) end) end),
-         do: :ok
+    with {:ok, _} <- as_admin(admin, fn -> reorder(id, direction) end), do: :ok
   end
 
-  defp reorder(id, direction) do
+  defp reorder(id, direction),
+    do: Repo.transaction(fn -> write_order(id, direction) end)
+
+  defp write_order(id, direction) do
     groups = Repo.all(from g in Group, order_by: [g.position, g.id], lock: "FOR UPDATE")
 
     case Enum.find_index(groups, &(&1.id == id)) do
