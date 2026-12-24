@@ -12,16 +12,19 @@ defmodule Zahlungs.Uploads.S3 do
 
   alias Zahlungs.Uploads.S3.Sign
 
-  @connect_timeout 5_000
+  # Together under the 30 s after which LiveView gives up on a save and reloads
+  # the page, losing what was typed.
+  @connect_timeout 3_000
   @read_timeout 10_000
-  @write_timeout 30_000
+  @put_timeout 15_000
+  @delete_timeout 5_000
 
   @doc "The settings of the bucket (`Zahlungs.Uploads.settings/1`), or nil when files stay on disk."
   def config, do: Application.get_env(:zahlungs, Zahlungs.Uploads, [])[:s3]
 
   @doc "Stores the bytes under the key: `:ok` or `{:error, reason}`."
   def put(config, key, bytes, content_type) do
-    case request(config, "PUT", key, [{"content-type", content_type}], bytes, @write_timeout) do
+    case request(config, "PUT", key, [{"content-type", content_type}], bytes, @put_timeout) do
       {:ok, status, _headers, _body} when status in 200..299 -> :ok
       other -> error(other)
     end
@@ -51,7 +54,7 @@ defmodule Zahlungs.Uploads.S3 do
 
   @doc "Deletes the object; one that isn't there is `:ok`."
   def delete(config, key) do
-    case request(config, "DELETE", key, [], "", @write_timeout) do
+    case request(config, "DELETE", key, [], "", @delete_timeout) do
       {:ok, status, _headers, _body} when status in 200..299 ->
         :ok
 
