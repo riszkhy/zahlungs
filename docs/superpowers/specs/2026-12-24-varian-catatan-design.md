@@ -1,6 +1,6 @@
 # Varian dan catatan menu (kedai kopi, tahap 2) — desain
 
-Tanggal: 2026-12-24 · Status: menunggu persetujuan · Branch `feat/varian-catatan`
+Tanggal: 2026-12-24 · Status: disetujui · Branch `feat/varian-catatan`
 
 ## Latar belakang
 
@@ -54,6 +54,8 @@ tersedia atau habis.
   grupnya.
 - Pilihan habis tidak ditawarkan. Grup yang semua pilihannya habis dilewati,
   supaya menunya tetap bisa dijual.
+- Pilihan bawaan harus tanpa harga tambahan, supaya tidak ada tambahan harga yang
+  masuk tanpa dipilih seseorang.
 - Bila pilihan bawaan habis, tidak ada yang dipilihkan: kasir harus memilih.
 - "Habis" berlaku untuk semua toko, sama seperti menu aktif/nonaktif sekarang.
 - Menghapus grup atau pilihan diperbolehkan. Penjualan lama tidak berubah karena
@@ -66,7 +68,8 @@ yang ada: persen ikut memotong tambahan, promo rupiah per unit tidak berubah.
 **Catatan** per baris: teks bebas sampai 100 huruf, hanya untuk menu.
 
 **Baris** di keranjang ditentukan oleh menu + pilihan + catatan. Menambah yang
-sama persis menaikkan jumlahnya; berbeda sedikit saja menjadi baris baru.
+sama persis menaikkan jumlahnya; berbeda sedikit saja menjadi baris baru. Batas
+999 berlaku per baris.
 
 ## Yang dilihat admin
 
@@ -129,6 +132,9 @@ Catatan: es sedikit                    [Ubah]
 - "Ubah" membuka popup yang sama dengan isinya, untuk semua menu, jadi catatan
   bisa ditulis juga pada menu tanpa pilihan. Bila hasilnya sama dengan baris
   lain, keduanya digabung.
+- Bila jumlah barisnya lebih dari satu, popup menanyakan "Berlaku untuk: Semua (2)
+  / 1 saja". "1 saja" memisahkan satu gelas menjadi baris sendiri. Harga di
+  tombol adalah harga untuk jumlah yang diubah.
 - Tambah, kurang, dan hapus bekerja per baris.
 - Barang berstok tidak punya "Ubah".
 
@@ -139,10 +145,15 @@ Bayar mati sampai dilengkapi. Ini terjadi bila:
 
 - pesanan meja diambil dan isinya belum lengkap (lihat bawah),
 - keranjang Tunda dilanjutkan dan pilihannya sudah dihapus atau habis,
-- admin mengubah grupnya selagi keranjang terbuka.
+- admin mengubah grupnya selagi keranjang terbuka. Ini diperiksa saat Bayar
+  ditekan dan saat penjualan ditolak, seperti perubahan harga sekarang; layar
+  tidak berubah sendiri di tengah transaksi.
 
-Tambahan ("Boleh beberapa") yang sudah tidak ada dilepas dari baris, dan kasir
-diberi tahu nama menunya.
+Pilihan yang sudah tidak berlaku dilepas dari baris, dan kasir diberi tahu nama
+menu dan pilihannya. Bila grupnya sendiri sudah tidak berlaku (dihapus, dilepas,
+atau semua pilihannya habis), barisnya tidak perlu dilengkapi: harganya kembali
+tanpa tambahan itu dan tetap bisa dijual. Kasir selalu melihat total barunya
+sebelum membayar.
 
 ### Membayar
 
@@ -173,6 +184,9 @@ daftar Tunda ikut menghitung tambahan. Baris yang belum lengkap boleh ditunda.
   menghilangkan yang sudah diketik. Tombol ini tidak mengirim pesanan dan tidak
   dihitung oleh batas 10 pesanan per 10 menit.
 - Batas tetap: 20 per baris, 20 baris per pesanan, 5 pesanan menunggu per meja.
+- "Mulai" adalah harga menu ditambah pilihan wajib yang termurah dan tersedia.
+- Isian yang punya catatan atau pilihan bukan bawaan tetapi jumlahnya kosong tidak
+  dibuang diam-diam: "Isi jumlah untuk Es Kopi Susu."
 - Server memeriksa pilihan dengan aturan yang sama dengan kasir. Yang kurang
   disebut namanya: "Pilih Ukuran untuk Es Kopi Susu.", dan isian tidak hilang.
 - Panel "Pesanan meja" di kasir menampilkan pilihan dan catatan. Mengambil
@@ -190,7 +204,8 @@ sudah termasuk modal tambahan.
 
 ## Data
 
-Migrasi baru, bisa dibatalkan, tanpa mengubah data lama:
+Migrasi baru, bisa dibatalkan, tanpa mengubah data lama. Tabel dan kolom untuk
+pesanan meja dibuat di bagian kedua; bagian pertama belum memakainya:
 
 | Tabel | Isi |
 |---|---|
@@ -198,7 +213,7 @@ Migrasi baru, bisa dibatalkan, tanpa mengubah data lama:
 | `options` | grup, nama, harga, modal, bawaan, tersedia, urutan |
 | `product_option_groups` | menu dan grup, unik |
 | `sale_item_options` | baris penjualan, id pilihan (kosong bila dihapus), salinan nama grup, nama, harga, modal |
-| `held_cart_item_options` | baris keranjang Tunda dan pilihannya |
+| `held_cart_item_options` | baris keranjang Tunda, id pilihan (kosong bila dihapus), salinan nama grup dan nama |
 | `table_order_item_options` | baris pesanan meja, id pilihan (kosong bila dihapus), salinan nama |
 
 Kolom `note` (100 huruf) di `sale_items`, `held_cart_items`, dan
@@ -244,3 +259,10 @@ Masing-masing punya rencana sendiri dan bisa di-merge sendiri.
 - "Habis" berlaku di semua toko dan diubah admin, sama seperti menu nonaktif.
 - Struk tidak merinci harga tiap tambahan, supaya tetap pendek di kertas 58 mm.
 - Catatan ikut menentukan baris, supaya "tanpa es" tidak berlaku untuk dua gelas.
+
+Ditambahkan setelah pemeriksaan spec:
+
+- Pilihan bawaan harus tanpa harga tambahan.
+- "Ubah" pada baris berjumlah lebih dari satu bisa untuk semua atau satu saja.
+- Grup yang tidak berlaku lagi melepas pilihannya, tidak mengunci barisnya.
+- Perubahan admin diperiksa saat Bayar, tidak disiarkan ke layar kasir.
