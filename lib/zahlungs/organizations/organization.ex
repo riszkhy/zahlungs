@@ -61,23 +61,9 @@ defmodule Zahlungs.Organizations.Organization do
   end
 
   @doc "Changeset for the balance below which the admin is warned: whole rupiah."
-  def low_balance_limit_changeset(organization, attrs) do
-    organization
-    # A blank would otherwise become the default instead of being refused.
-    |> cast(attrs, [:low_balance_limit],
-      empty_values: [],
-      message: fn _field, _meta -> "isi jumlahnya, atau 0" end
-    )
-    |> validate_required([:low_balance_limit], message: "isi jumlahnya, atau 0")
-    |> validate_number(:low_balance_limit,
-      greater_than_or_equal_to: 0,
-      less_than_or_equal_to: 1_000_000_000,
-      message: "harus 0 sampai 1.000.000.000"
-    )
-    |> validate_change(:low_balance_limit, fn field, limit ->
-      if Decimal.integer?(limit), do: [], else: [{field, "harus rupiah bulat, tanpa sen"}]
-    end)
-  end
+  defdelegate low_balance_limit_changeset(organization, attrs),
+    to: Zahlungs.LowBalanceLimit,
+    as: :changeset
 
   @business_types ["retail", "coffee"]
 

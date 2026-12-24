@@ -151,12 +151,6 @@ defmodule ZahlungsWeb.ServiceWalletLive do
     |> assign_requests(id, socket.assigns.requests_page)
   end
 
-  defp limit_text(limit) do
-    if Decimal.positive?(limit),
-      do: "Ingatkan bila di bawah #{format_price(limit)}",
-      else: "Ingatkan bila saldo habis"
-  end
-
   ## The popup
 
   defp asking(params, errors \\ %{}), do: %{params: params, errors: errors}
@@ -323,7 +317,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
         :if={@wallet.central?}
         class="mt-2 flex flex-wrap items-center text-body-md text-on-surface-variant"
       >
-        {limit_text(@wallet.limit)}
+        {WalletLevel.limit_text(@wallet.limit)}
         <.md_button variant="text" type="button" phx-click="open_limit">Ubah</.md_button>
       </p>
       <p class="mt-3 max-w-xl rounded-md3-md bg-surface-container-highest px-4 py-2 text-body-md text-on-surface-variant">
@@ -360,32 +354,7 @@ defmodule ZahlungsWeb.ServiceWalletLive do
       <p :if={@total == 0} class="mt-2 text-body-md text-on-surface-variant">Belum ada saldo.</p>
       <.entries entries={@entries} page={@page} total={@total} store={@current_scope.store} />
 
-      <.md_dialog
-        :if={@limiting}
-        id="limit-dialog"
-        show
-        on_cancel={JS.push("close_limit")}
-      >
-        <:title>Batas pengingat saldo</:title>
-        <form id="limit-form" phx-submit="save_limit" class="mt-4">
-          <.md_text_field
-            id="limit-amount"
-            name="limit"
-            value={@limiting.value}
-            label="Ingatkan bila di bawah (Rp)"
-            supporting="Isi 0 bila hanya perlu diingatkan saat saldo habis. Penjualan tidak ditolak karena batas ini."
-            inputmode="numeric"
-            autocomplete="off"
-            phx-hook="MoneyInput"
-            data-strict
-            errors={List.wrap(@limiting.error)}
-          />
-        </form>
-        <:actions>
-          <.md_button variant="text" type="button" phx-click="close_limit">Batal</.md_button>
-          <.md_button type="submit" form="limit-form" phx-disable-with="Menyimpan...">Simpan</.md_button>
-        </:actions>
-      </.md_dialog>
+      <WalletLevel.limit_dialog :if={@limiting} limiting={@limiting} />
 
       <.request_dialog
         :if={@asking}

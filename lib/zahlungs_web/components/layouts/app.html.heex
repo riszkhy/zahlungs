@@ -1,5 +1,6 @@
 <main role="main" class="mx-auto w-full max-w-7xl px-3 sm:px-4">
   <.flash_group flash={@flash} />
+  <ZahlungsWeb.ProviderBalanceBar.bar :if={assigns[:provider_warning]} status={@provider_warning} />
   <div class="mt-2 bg-white rounded-xl border border-green-100 shadow-sm p-6 text-gray-800">
     {@inner_content}
   </div>

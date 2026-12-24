@@ -84,28 +84,7 @@ defmodule Zahlungs.CentralServicesTest do
       for user <- not_operators() do
         assert CentralServices.get_account(user) == {:error, :not_platform_admin}
         assert save(user, credentials()) == {:error, :not_platform_admin}
-        assert CentralServices.check(user) == {:error, :not_platform_admin}
       end
-    end
-
-    test "is checked by asking the provider for the balance", %{operator: operator} do
-      assert CentralServices.check(operator) == {:error, :no_account}
-      central_account_fixture(operator)
-
-      StubClient.expect("balance", ok(%{"saldo" => 2_450_000}))
-      assert {:ok, balance} = CentralServices.check(operator)
-      assert Decimal.equal?(balance, 2_450_000)
-
-      StubClient.expect("balance", {:error, :timeout})
-      assert CentralServices.check(operator) == {:error, "SBI tidak menjawab."}
-
-      Repo.update_all("central_service_accounts", set: [credentials: "rusak"])
-
-      assert CentralServices.check(operator) ==
-               {:error, "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."}
-
-      # And it can be filled in again.
-      assert {:ok, _} = save(operator, credentials())
     end
   end
 

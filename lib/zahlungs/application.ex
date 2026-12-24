@@ -51,6 +51,12 @@ defmodule Zahlungs.Application do
         do: children ++ [Zahlungs.Services.StatusChecker],
         else: children
 
+    # Watches the platform operator's own balance at the provider; off in tests too.
+    children =
+      if Application.get_env(:zahlungs, :provider_balance_checker, true),
+        do: children ++ [Zahlungs.Services.BalanceChecker],
+        else: children
+
     opts = [strategy: :one_for_one, name: Zahlungs.Supervisor]
     Supervisor.start_link(children, opts)
   end

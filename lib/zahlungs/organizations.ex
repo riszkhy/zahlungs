@@ -14,6 +14,7 @@ defmodule Zahlungs.Organizations do
 
   alias Zahlungs.Accounts
   alias Zahlungs.Accounts.User
+  alias Zahlungs.CentralServices.ProviderBalance
   alias Zahlungs.Organizations.{Organization, Signup}
   alias Zahlungs.Stores
   alias Zahlungs.Stores.Store
@@ -355,6 +356,11 @@ defmodule Zahlungs.Organizations do
       |> Organization.review_changeset(status, reviewer.id, note)
       |> Repo.update()
       |> announce(& &1)
+      |> tap(fn
+        # Whether anybody sells central services may have changed with it.
+        {:ok, _organization} -> ProviderBalance.announce()
+        _error -> :ok
+      end)
     else
       {:error, :invalid_transition}
     end

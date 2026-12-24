@@ -1,7 +1,8 @@
 defmodule Zahlungs.CentralServices.Account do
   @moduledoc """
   The platform operator's account at the service provider: one row, id 1, with
-  the credentials encrypted (`Zahlungs.Deposits.Credentials`).
+  the credentials encrypted (`Zahlungs.Deposits.Credentials`), and what the
+  provider last said its balance is (`Zahlungs.CentralServices.ProviderBalance`).
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -13,6 +14,11 @@ defmodule Zahlungs.CentralServices.Account do
   schema "central_service_accounts" do
     field :provider, :string
     field :credentials, :binary, redact: true
+    field :low_balance_limit, :decimal, default: Decimal.new(500_000)
+    field :balance, :decimal
+    field :balance_checked_at, :naive_datetime
+    field :balance_failing_since, :naive_datetime
+    field :balance_error, :string
 
     timestamps()
   end

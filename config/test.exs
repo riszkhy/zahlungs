@@ -47,6 +47,7 @@ config :zahlungs, :prune_login_log, false
 # PPOB services are sent to the (fake) provider in the test's own process.
 config :zahlungs, :service_dispatch, :inline
 config :zahlungs, :service_status_checker, false
+config :zahlungs, :provider_balance_checker, false
 
 # Tests confirm a balance change right after its review.
 config :zahlungs, :confirm_pause_ms, 0

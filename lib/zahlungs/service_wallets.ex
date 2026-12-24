@@ -92,6 +92,24 @@ defmodule Zahlungs.ServiceWallets do
          do: {:ok, Repo.aggregate(low(with_wallets()), :count)}
   end
 
+  @doc """
+  For the platform operator: `{:ok, decimal}`, what organizations selling
+  central services now can still spend. One that owes doesn't lessen it.
+  """
+  def spendable(%User{} = operator) do
+    with :ok <- check_operator(operator) do
+      total =
+        Repo.one(
+          from [o, w] in with_wallets(),
+            where: o.status == "active" and o.service_source == "central",
+            where: w.balance > 0,
+            select: sum(w.balance)
+        )
+
+      {:ok, total || Decimal.new(0)}
+    end
+  end
+
   defp with_wallets do
     from o in Organization, left_join: w in Wallet, on: w.organization_id == o.id
   end
