@@ -466,20 +466,15 @@ defmodule Zahlungs.Sales do
 
   # The cart as `{{product_id, option_ids, note}, quantity}`.
   defp cart_lines(cart, products) do
-    Enum.reduce_while(cart, {:ok, []}, fn line, {:ok, lines} ->
-      with %Product{} = product <- products[line.product_id],
-           {:ok, note} <- MenuOptions.clean_note(line[:note]) do
-        option_ids = (line[:option_ids] || []) |> Enum.uniq() |> Enum.sort()
-        note = if product.kind == "menu", do: note
-        {:cont, {:ok, [{{product.id, option_ids, note}, line.quantity} | lines]}}
-      else
-        nil -> {:cont, {:ok, lines}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, lines} -> {:ok, Enum.reverse(lines)}
-      error -> error
+    lines = for line <- cart, product = products[line.product_id], do: cart_line(line, product)
+
+    Enum.find(lines, {:ok, lines}, &match?({:error, _}, &1))
+  end
+
+  defp cart_line(line, product) do
+    with {:ok, note} <- MenuOptions.clean_note(line[:note]) do
+      option_ids = (line[:option_ids] || []) |> Enum.uniq() |> Enum.sort()
+      {{product.id, option_ids, if(product.kind == "menu", do: note)}, line.quantity}
     end
   end
 

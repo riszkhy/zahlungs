@@ -74,15 +74,15 @@ defmodule Zahlungs.MenuOptions.Group do
         changeset
 
       options ->
-        {options, _seen} =
-          Enum.map_reduce(options, {MapSet.new(), false}, fn option, seen ->
-            if option.action in [:replace, :delete], do: {option, seen}, else: check(option, seen)
-          end)
+        {options, _seen} = Enum.map_reduce(options, {MapSet.new(), false}, &check/2)
 
         valid? = changeset.valid? and Enum.all?(options, & &1.valid?)
         %{changeset | changes: Map.put(changeset.changes, :options, options), valid?: valid?}
     end
   end
+
+  defp check(%{action: action} = option, seen) when action in [:replace, :delete],
+    do: {option, seen}
 
   defp check(option, {names, preselected?}) do
     name = option |> get_field(:name) |> to_string() |> String.downcase()

@@ -85,6 +85,13 @@ defmodule ZahlungsWeb.CashierLive.CartTest do
     assert Cart.replace(cart, "lain", line([2]), :all) == cart
   end
 
+  test "complete only with something in it and nothing left to choose" do
+    refute Cart.complete?([])
+    refute Cart.complete?([line([1]), line([3])])
+    assert Cart.complete?([line([1])])
+    assert Cart.incomplete([line([1]), line([3])]).missing == ["Ukuran"]
+  end
+
   describe "refresh/3" do
     test "takes today's prices and keeps what still holds" do
       products = %{12 => product(price: d(20_000))}

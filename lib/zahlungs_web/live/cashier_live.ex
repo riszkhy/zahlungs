@@ -1302,9 +1302,9 @@ defmodule ZahlungsWeb.CashierLive do
       amount_error: amount_error,
       credit_error: credit_error,
       can_checkout:
-        socket.assigns[:shift] != nil and socket.assigns.cart != [] and
-          is_nil(Cart.incomplete(socket.assigns.cart)) and is_nil(amount_error) and
-          paid_ok and credit_ok?(credit?, socket.assigns.credit_customer, credit_error) and
+        socket.assigns[:shift] != nil and Cart.complete?(socket.assigns.cart) and
+          is_nil(amount_error) and paid_ok and
+          credit_ok?(credit?, socket.assigns.credit_customer, credit_error) and
           (socket.assigns.payment_method != "transfer" or
              socket.assigns[:transfer_account_id] != nil)
     )
@@ -1322,10 +1322,14 @@ defmodule ZahlungsWeb.CashierLive do
   # Why a sale that can_checkout refuses can't be completed: the button is off
   # then, so this answers a stale screen.
   defp checkout_problem(assigns) do
-    incomplete = Cart.incomplete(assigns.cart)
+    case Cart.incomplete(assigns.cart) do
+      nil -> payment_problem(assigns)
+      line -> incomplete_message(line)
+    end
+  end
 
+  defp payment_problem(assigns) do
     cond do
-      incomplete -> incomplete_message(incomplete)
       assigns.amount_error -> assigns.amount_error
       assigns.credit_error -> assigns.credit_error
       is_nil(assigns[:shift]) -> error_message(:no_open_shift)

@@ -77,17 +77,17 @@ defmodule Zahlungs.MenuOptions do
   `{:error, :not_found}`.
   """
   def save_group(%User{} = admin, %Group{id: id}, attrs) do
-    as_admin(admin, fn ->
-      Repo.transaction(fn ->
-        with {:ok, group} <- lock_group(id),
-             {:ok, group} <- group |> Group.changeset(attrs) |> Repo.insert_or_update(),
-             :ok <- attach_menus(group, attrs[:product_ids]) do
-          group
-        else
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-    end)
+    as_admin(admin, fn -> Repo.transaction(fn -> write_group(id, attrs) end) end)
+  end
+
+  defp write_group(id, attrs) do
+    with {:ok, group} <- lock_group(id),
+         {:ok, group} <- group |> Group.changeset(attrs) |> Repo.insert_or_update(),
+         :ok <- attach_menus(group, attrs[:product_ids]) do
+      group
+    else
+      {:error, reason} -> Repo.rollback(reason)
+    end
   end
 
   defp lock_group(nil) do
@@ -190,32 +190,31 @@ defmodule Zahlungs.MenuOptions do
           from g in Group, join: o in assoc(g, :options), where: o.id == ^option_id, select: o
         )
 
-      if option do
-        option |> Ecto.Changeset.change(available: available) |> Repo.update!()
-        :ok
-      else
-        {:error, :not_found}
-      end
+      write_available(option, available)
     end)
+  end
+
+  defp write_available(nil, _available), do: {:error, :not_found}
+
+  defp write_available(option, available) do
+    option |> Ecto.Changeset.change(available: available) |> Repo.update!()
+    :ok
   end
 
   @doc "Moves a group one place `:up` or `:down`; the first and the last stay."
   def move_group(%User{} = admin, id, direction) when direction in [:up, :down] do
     as_admin(admin, fn ->
-      Repo.transaction(fn ->
-        groups =
-          Repo.all(from g in Group, order_by: [g.position, g.id], lock: "FOR UPDATE")
-
-        case Enum.find_index(groups, &(&1.id == id)) do
-          nil -> Repo.rollback(:not_found)
-          index -> groups |> shift(index, direction) |> renumber()
-        end
-      end)
-      |> case do
-        {:ok, _} -> :ok
-        error -> error
-      end
+      with {:ok, _} <- Repo.transaction(fn -> reorder(id, direction) end), do: :ok
     end)
+  end
+
+  defp reorder(id, direction) do
+    groups = Repo.all(from g in Group, order_by: [g.position, g.id], lock: "FOR UPDATE")
+
+    case Enum.find_index(groups, &(&1.id == id)) do
+      nil -> Repo.rollback(:not_found)
+      index -> groups |> shift(index, direction) |> renumber()
+    end
   end
 
   defp shift(groups, index, direction) do

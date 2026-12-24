@@ -88,35 +88,36 @@ defmodule ZahlungsWeb.CashierLive.Cart do
   product that isn't there keeps its line, for the sale to answer.
   """
   def refresh(cart, products, groups) do
-    {lines, dropped} =
-      Enum.map_reduce(cart, [], fn line, dropped ->
-        case products[line.product_id] do
-          nil ->
-            {line, dropped}
+    fresh = Enum.map(cart, &refresh_line(&1, products[&1.product_id], groups))
 
-          product ->
-            fit = MenuOptions.fit(groups[product.id] || [], Enum.map(line.options, & &1.id))
-            note = if product.kind == "menu", do: line.note
+    dropped =
+      for {old, new} <- Enum.zip(cart, fresh),
+          names = Enum.map(old.options, & &1.name) -- kept(old, new),
+          names != [],
+          do: {old.name, names}
 
-            {line(%{product | stock: line.stock}, line.quantity, fit, note),
-             add_dropped(dropped, line, fit)}
-        end
-      end)
-
-    {merge(lines), Enum.reverse(dropped)}
+    {merge(fresh), dropped}
   end
 
-  defp add_dropped(dropped, line, fit) do
-    kept = Enum.map(fit.options, & &1.id)
+  defp refresh_line(line, nil, _groups), do: line
 
-    case for(option <- line.options, option.id not in kept, do: option.name) do
-      [] -> dropped
-      names -> [{line.name, names} | dropped]
-    end
+  defp refresh_line(line, product, groups) do
+    fit = MenuOptions.fit(groups[product.id] || [], Enum.map(line.options, & &1.id))
+    note = if product.kind == "menu", do: line.note
+    line(%{product | stock: line.stock}, line.quantity, fit, note)
+  end
+
+  # The names, as the line had them, of the options it still has.
+  defp kept(old, new) do
+    ids = Enum.map(new.options, & &1.id)
+    for option <- old.options, option.id in ids, do: option.name
   end
 
   @doc "The first line with a question still open, or nil."
   def incomplete(cart), do: Enum.find(cart, &(&1.missing != []))
+
+  @doc "Is there something in the cart, with every question answered?"
+  def complete?(cart), do: cart != [] and is_nil(incomplete(cart))
 
   @doc "The cart as `Zahlungs.Sales.create_sale/3` takes it."
   def for_sale(cart) do
