@@ -101,7 +101,8 @@ defmodule Zahlungs.TopupRequests do
   @doc """
   The proof's file, `{:ok, path, content_type}`, for the platform operator or
   an admin of the request's own organization; `{:error, :not_found}` for
-  anyone else, and when the file is gone.
+  anyone else, and when the file is gone; `{:error, :storage}` when S3 has it
+  but doesn't answer.
   """
   def proof(%User{} = user, id) do
     with {:ok, id} <- parse_id(id),

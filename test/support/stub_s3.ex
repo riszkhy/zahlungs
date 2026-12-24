@@ -54,6 +54,9 @@ defmodule Zahlungs.StubS3 do
   @doc "Makes the bucket answer without a key."
   def make_public, do: :ets.insert(@table, {{:public}, true})
 
+  @doc "Reads come back with other bytes than were stored."
+  def garble, do: :ets.insert(@table, {{:garble}, true})
+
   @doc "What was asked, oldest first: `{action, key}`."
   def requests,
     do:
@@ -82,7 +85,12 @@ defmodule Zahlungs.StubS3 do
     end)
   end
 
-  def get(@config, key), do: answer(:get, key, fn -> find(key) end)
+  def get(@config, key) do
+    answer(:get, key, fn ->
+      with {:ok, bytes} <- find(key),
+           do: {:ok, if(:ets.member(@table, {:garble}), do: "x" <> bytes, else: bytes)}
+    end)
+  end
 
   def size(@config, key) do
     answer(:size, key, fn ->
