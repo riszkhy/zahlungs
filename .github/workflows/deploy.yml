@@ -1,0 +1,70 @@
+name: Deploy
+
+# Manual: Actions > Deploy > Run workflow. Untuk kembali ke versi lama, isi tag
+# image yang lama (sha-xxxxxxx atau 0.3.0). Persiapan: docs/DEPLOYMENT.md.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag image: master, sha-xxxxxxx, atau versi (0.3.0)"
+        required: true
+        default: master
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ke production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    env:
+      TAG: ${{ inputs.tag }}
+      SSH_TARGET: ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}
+      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Periksa tag
+        run: |
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Tag image tidak sah"
+            exit 1
+          fi
+
+      - name: Siapkan SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$SSH_KNOWN_HOSTS" ]; then
+            echo "::error::Secret SSH belum diisi, lihat docs/DEPLOYMENT.md"
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+        run: |
+          remote() {
+            ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "$SSH_TARGET" "$@"
+          }
+          image="ghcr.io/${REPO,,}:$TAG"
+          # Token ini hanya berlaku selama job berjalan.
+          printf '%s' "$GHCR_TOKEN" | remote "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+          status=0
+          remote "bash -s -- '$image'" < .github/scripts/deploy.sh || status=$?
+          remote "docker logout ghcr.io" || true
+          exit "$status"
