@@ -119,14 +119,10 @@ defmodule Zahlungs.MenuOptions do
 
     case Enum.find(menus, fn {_id, _name, others} -> others >= @max_groups end) do
       nil ->
-        Repo.delete_all(from l in ProductGroup, where: l.option_group_id == ^group.id)
-
-        Repo.insert_all(
-          ProductGroup,
+        write_links(
+          from(l in ProductGroup, where: l.option_group_id == ^group.id),
           for({id, _name, _others} <- menus, do: %{product_id: id, option_group_id: group.id})
         )
-
-        :ok
 
       {_id, name, _others} ->
         {:error,
@@ -141,8 +137,7 @@ defmodule Zahlungs.MenuOptions do
   are). Goods have none.
   """
   def attach(%Product{kind: "goods"} = product, _ids) do
-    Repo.delete_all(from l in ProductGroup, where: l.product_id == ^product.id)
-    :ok
+    write_links(from(l in ProductGroup, where: l.product_id == ^product.id), [])
   end
 
   def attach(%Product{}, nil), do: :ok
@@ -153,15 +148,27 @@ defmodule Zahlungs.MenuOptions do
     if length(ids) > @max_groups do
       {:error, "paling banyak #{@max_groups} grup"}
     else
-      Repo.delete_all(from l in ProductGroup, where: l.product_id == ^product.id)
-
-      Repo.insert_all(
-        ProductGroup,
+      write_links(
+        from(l in ProductGroup, where: l.product_id == ^product.id),
         Enum.map(ids, &%{product_id: product.id, option_group_id: &1})
       )
-
-      :ok
     end
+  end
+
+  # Makes the links `query` finds into `wanted`, touching only what differs: a
+  # delete that finds nothing locks the gap, and two saves at once deadlock.
+  defp write_links(query, wanted) do
+    links = Repo.all(query)
+    pairs = Enum.map(links, &Map.take(&1, [:product_id, :option_group_id]))
+
+    gone =
+      for link <- links,
+          Map.take(link, [:product_id, :option_group_id]) not in wanted,
+          do: link.id
+
+    if gone != [], do: Repo.delete_all(from l in ProductGroup, where: l.id in ^gone)
+    if wanted -- pairs != [], do: Repo.insert_all(ProductGroup, wanted -- pairs)
+    :ok
   end
 
   @doc "Deletes a group with its options. What was sold keeps its own copy."

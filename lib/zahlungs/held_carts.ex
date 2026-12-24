@@ -17,12 +17,14 @@ defmodule Zahlungs.HeldCarts do
 
   import Ecto.Query, warn: false
 
-  alias Zahlungs.{Catalog, Repo, Scope, Shifts, Stores}
+  alias Zahlungs.{Catalog, MenuOptions, Repo, Scope, Shifts, Stores}
   alias Zahlungs.Catalog.Product
-  alias Zahlungs.HeldCarts.{HeldCart, HeldCartItem}
+  alias Zahlungs.HeldCarts.{HeldCart, HeldCartItem, HeldCartItemOption}
+  alias Zahlungs.MenuOptions.Option
 
   @doc """
-  Holds `items` (`[%{product_id: id, quantity: n}]`) with `attrs` (`note`,
+  Holds `items` (`[%{product_id: id, quantity: n}]`, a menu item's also with
+  `options`, `[%{id, group, name}]`, and a `note`) with `attrs` (`note`,
   `discount`, `tax`) in the store of the user's open shift.
   """
   def hold(user, items, attrs)
@@ -62,22 +64,44 @@ defmodule Zahlungs.HeldCarts do
       |> rollback_on_error()
 
     rows =
-      for %{product_id: id, quantity: quantity} <- items do
+      for %{product_id: id, quantity: quantity} = item <- items do
         name = Map.get(names, id) || Repo.rollback(:not_found)
 
-        %HeldCartItem{held_cart_id: held.id}
-        |> HeldCartItem.changeset(%{product_id: id, quantity: quantity, name: name})
-        |> Repo.insert()
-        |> rollback_on_error()
+        row =
+          %HeldCartItem{held_cart_id: held.id}
+          |> HeldCartItem.changeset(%{
+            product_id: id,
+            quantity: quantity,
+            name: name,
+            note: item[:note]
+          })
+          |> Repo.insert()
+          |> rollback_on_error()
+
+        insert_options(row, item[:options] || [])
+        row
       end
 
     %{held | items: rows}
   end
 
+  defp insert_options(_row, []), do: :ok
+
+  defp insert_options(row, options) do
+    Repo.insert_all(
+      HeldCartItemOption,
+      Enum.map(
+        options,
+        &%{held_cart_item_id: row.id, option_id: &1.id, group_name: &1.group, name: &1.name}
+      )
+    )
+  end
+
   @doc """
   The held carts of the store of the user's open shift, newest first, as
   `%{id, note, inserted_at, units, total}`: `total` is today's prices of the
-  products still sold, less the discount, plus the tax.
+  products still sold (with the options that can be had), less the discount,
+  plus the tax.
   """
   def list(user) do
     case shift_store(user) do
@@ -125,6 +149,11 @@ defmodule Zahlungs.HeldCarts do
   the discount and the tax. A product deleted, inactive or out of stock is
   dropped, a quantity above the stock is cut to it; `adjusted` counts both.
 
+  An item is `%{product, quantity, options, missing, dropped, note}`: its options
+  as they are now, the "Pilih satu" groups it has no answer for, and the names
+  of the options it was held with that no longer hold
+  (`Zahlungs.MenuOptions.fit/2`).
+
   `put_aside` (`{items, attrs}`, as `hold/3` takes them) is the cart on the
   screen in a swap: held in the same transaction, so nothing is held when
   the resume finds nothing.
@@ -155,7 +184,7 @@ defmodule Zahlungs.HeldCarts do
       from(h in HeldCart,
         where: h.id == ^id and h.store_id == ^store.id,
         lock: "FOR UPDATE",
-        preload: :items
+        preload: [items: :options]
       )
       |> Repo.one()
 
@@ -185,6 +214,7 @@ defmodule Zahlungs.HeldCarts do
   # it Product.menu_max_quantity/0) and isn't sold in a retail store at all.
   defp fit(held, scope) do
     retail? = Stores.business_type(scope.store) == "retail"
+    groups = MenuOptions.groups_for(Enum.map(held.items, & &1.product_id))
 
     {kept, adjusted} =
       held.items
@@ -195,10 +225,10 @@ defmodule Zahlungs.HeldCarts do
             {[], adjusted + 1}
 
           %Product{active: true, stock: stock} = product when stock >= item.quantity ->
-            {[%{product: product, quantity: item.quantity}], adjusted}
+            {[resumed(item, product, item.quantity, groups)], adjusted}
 
           %Product{active: true, stock: stock} = product when stock > 0 ->
-            {[%{product: product, quantity: stock}], adjusted + 1}
+            {[resumed(item, product, stock, groups)], adjusted + 1}
 
           _gone_or_empty ->
             {[], adjusted + 1}
@@ -206,6 +236,20 @@ defmodule Zahlungs.HeldCarts do
       end)
 
     %{items: kept, discount: held.discount, tax: held.tax, adjusted: adjusted}
+  end
+
+  defp resumed(item, product, quantity, groups) do
+    fit = MenuOptions.fit(groups[product.id] || [], Enum.map(item.options, & &1.option_id))
+    kept = Enum.map(fit.options, & &1.id)
+
+    %{
+      product: product,
+      quantity: quantity,
+      options: fit.options,
+      missing: fit.missing,
+      dropped: for(o <- item.options, o.option_id not in kept, do: o.name),
+      note: if(product.kind == "menu", do: item.note)
+    }
   end
 
   defp current_product(scope, id) do
@@ -229,15 +273,37 @@ defmodule Zahlungs.HeldCarts do
   defp lines_of([]), do: %{}
 
   defp lines_of(ids) do
+    extras = extras_of(ids)
+
     from(i in HeldCartItem,
       left_join: p in Product,
       on: p.id == i.product_id and is_nil(p.deleted_at),
       where: i.held_cart_id in ^ids,
-      select: %{held_cart_id: i.held_cart_id, quantity: i.quantity, price: p.price}
+      select: %{id: i.id, held_cart_id: i.held_cart_id, quantity: i.quantity, price: p.price}
     )
     |> Repo.all()
+    |> Enum.map(&add_extra(&1, extras))
     |> Enum.group_by(& &1.held_cart_id)
   end
+
+  # What the options that can be had add to each held line.
+  defp extras_of(ids) do
+    from(i in HeldCartItem,
+      join: chosen in assoc(i, :options),
+      join: o in Option,
+      on: o.id == chosen.option_id and o.available,
+      where: i.held_cart_id in ^ids,
+      group_by: i.id,
+      select: {i.id, sum(o.price)}
+    )
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  defp add_extra(%{price: nil} = line, _extras), do: line
+
+  defp add_extra(line, extras),
+    do: %{line | price: Decimal.add(line.price, Map.get(extras, line.id, 0))}
 
   defp line_total(%{price: nil}), do: Decimal.new(0)
   defp line_total(%{price: price, quantity: quantity}), do: Decimal.mult(price, quantity)

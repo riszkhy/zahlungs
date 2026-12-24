@@ -212,8 +212,8 @@ pesanan meja dibuat di bagian kedua; bagian pertama belum memakainya:
 | `option_groups` | `organization_id`, nama, jenis, urutan |
 | `options` | grup, nama, harga, modal, bawaan, tersedia, urutan |
 | `product_option_groups` | menu dan grup, unik |
-| `sale_item_options` | baris penjualan, id pilihan (kosong bila dihapus), salinan nama grup, nama, harga, modal |
-| `held_cart_item_options` | baris keranjang Tunda, id pilihan (kosong bila dihapus), salinan nama grup dan nama |
+| `sale_item_options` | baris penjualan, id pilihan (tanpa kunci asing), salinan nama grup, nama, harga, modal |
+| `held_cart_item_options` | baris keranjang Tunda, id pilihan (tanpa kunci asing), salinan nama grup dan nama |
 | `table_order_item_options` | baris pesanan meja, id pilihan (kosong bila dihapus), salinan nama |
 
 Kolom `note` (100 huruf) di `sale_items`, `held_cart_items`, dan
@@ -266,3 +266,5 @@ Ditambahkan setelah pemeriksaan spec:
 - "Ubah" pada baris berjumlah lebih dari satu bisa untuk semua atau satu saja.
 - Grup yang tidak berlaku lagi melepas pilihannya, tidak mengunci barisnya.
 - Perubahan admin diperiksa saat Bayar, tidak disiarkan ke layar kasir.
+- Salinan pilihan tidak diikat ke tabel pilihan, supaya penjualan tidak gagal
+  karena sebuah pilihan baru saja dihapus.

@@ -222,7 +222,7 @@ defmodule Zahlungs.SalesOptionsTest do
     assert [%{group_name: "Ukuran", name: "Besar"}] = read.().options
 
     :ok = MenuOptions.delete_group(ctx.admin, ctx.size.id)
-    assert [%{group_name: "Ukuran", name: "Besar", option_id: nil}] = read.().options
+    assert [%{group_name: "Ukuran", name: "Besar"}] = read.().options
     assert money(read.().unit_price) == 23_000
   end
 
