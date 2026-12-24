@@ -83,21 +83,6 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  @doc """
-  Asks the provider whether the account works: `{:ok, balance}` (nil when it
-  has none to tell), or `{:error, reason}`, `:no_account` or a message.
-  """
-  def check(%User{} = operator) do
-    with {:ok, %Account{} = account} <- get_account(operator),
-         {:ok, adapter, credentials} <- connection(account) do
-      Deposits.ask_balance(adapter, credentials)
-    else
-      {:ok, nil} -> {:error, :no_account}
-      {:error, :credentials} -> {:error, "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."}
-      error -> error
-    end
-  end
-
   ## Which organizations use it
 
   @doc """

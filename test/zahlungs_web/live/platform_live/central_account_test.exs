@@ -4,9 +4,12 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccountTest do
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.CentralServicesFixtures
+  import Zahlungs.StoresFixtures
+  import ZahlungsWeb.CoreComponents, only: [format_price: 1]
   import ZahlungsWeb.LiveDriver
 
-  alias Zahlungs.{Accounts, CentralServices}
+  alias Zahlungs.{Accounts, CentralServices, Repo, ServiceWallets}
+  alias Zahlungs.CentralServices.ProviderBalance
   alias Zahlungs.Services.Provider.Sbi.StubClient
   alias ZahlungsWeb.PlatformLive.CentralAccount
 
@@ -16,6 +19,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccountTest do
     clear_central_services()
     %{operator: superadmin_fixture()}
   end
+
+  defp saldo(amount),
+    do: {:ok, 200, %{"status" => "success", "code" => 200, "data" => %{"saldo" => amount}}}
 
   test "is for the platform operator only", %{conn: conn, operator: operator} do
     cashier = user_fixture()
@@ -65,18 +71,78 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccountTest do
 
   test "asks SBI only when told to", %{operator: operator} do
     central_account_fixture(operator)
+    organization_fixture(service_source: "central")
     socket = mount_live(CentralAccount, operator, connected: true)
     assert StubClient.requests() == []
+    assert html(socket) =~ "Belum dicek."
 
-    StubClient.expect(
-      "balance",
-      {:ok, 200, %{"status" => "success", "code" => 200, "data" => %{"saldo" => 2_450_000}}}
-    )
-
-    assert socket |> event("check") |> html() =~ "Terhubung. Saldo SBI Rp 2.450.000."
+    StubClient.expect("balance", saldo(320_000))
+    page = socket |> event("check") |> html()
+    assert page =~ "Rp 320.000"
+    assert page =~ "Menipis"
+    assert page =~ ~r/Dicek \d\d \w{3} \d{4} \d\d:\d\d/
+    refute page =~ "gagal"
 
     StubClient.expect("balance", {:error, :timeout})
-    assert socket |> event("check") |> html() =~ "SBI tidak menjawab."
+    page = socket |> event("check") |> html()
+    assert page =~ "Pengecekan terakhir gagal: SBI tidak menjawab."
+    assert page =~ "Periksa kredensial dan alamat IP server di SBI."
+    assert page =~ "Rp 320.000"
+  end
+
+  test "without an account there is nothing to check", %{operator: operator} do
+    socket = mount_live(CentralAccount, operator)
+    refute html(socket) =~ "Cek sekarang"
+    assert socket |> event("check") |> flash(:error) == "Isi akun SBI dulu."
+    assert StubClient.requests() == []
+  end
+
+  test "the limit is changed in a popup", %{operator: operator} do
+    central_account_fixture(operator)
+    socket = mount_live(CentralAccount, operator)
+    assert html(socket) =~ "Ingatkan bila di bawah Rp 500.000"
+    refute html(socket) =~ "limit-dialog"
+
+    socket = event(socket, "open_limit")
+    assert html(socket) =~ ~s(value="500.000")
+
+    refused = event(socket, "save_limit", %{"limit" => "750.000,50"})
+    assert html(refused) =~ ~s(value="750.000,50")
+    assert refused.assigns.limiting.error
+
+    socket = event(socket, "save_limit", %{"limit" => "750.000"})
+    assert html(socket) =~ "Ingatkan bila di bawah Rp 750.000"
+    refute html(socket) =~ "limit-dialog"
+
+    # The popup is closed: a second click does nothing.
+    socket = event(socket, "save_limit", %{"limit" => "1"})
+    assert html(socket) =~ "Rp 750.000"
+  end
+
+  test "compares with what organizations can still spend", %{operator: operator} do
+    central_account_fixture(operator)
+    {:ok, before} = ServiceWallets.spendable(operator)
+    org = organization_fixture(service_source: "central")
+    Repo.insert!(%ServiceWallets.Wallet{organization_id: org.id, balance: Decimal.new(300_000)})
+
+    page = CentralAccount |> mount_live(operator) |> html()
+    assert page =~ "Saldo usaha yang bisa terpakai"
+    assert page =~ format_price(Decimal.add(before, 300_000))
+  end
+
+  test "follows a check made elsewhere, keeping what is typed", %{operator: operator} do
+    central_account_fixture(operator)
+    socket = mount_live(CentralAccount, operator, connected: true)
+    params = %{"provider" => "sbi", "credentials" => %{"member_id" => "M7"}}
+    socket = event(socket, "change", %{"account" => params})
+
+    StubClient.expect("balance", saldo(320_000))
+    :ok = ProviderBalance.check(operator)
+    assert_received :provider_balance_changed
+
+    page = socket |> info(:provider_balance_changed) |> html()
+    assert page =~ "Rp 320.000"
+    assert page =~ ~s(value="M7")
   end
 
   test "credentials stay out of the logs" do
