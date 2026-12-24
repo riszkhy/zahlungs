@@ -99,7 +99,11 @@ defmodule Zahlungs.Services.Provider.SbiReplyTest do
       for rc <- ["91", "92", "93", "95"] do
         answer = %{@topup_success | "status" => 11, "msg" => "GAGAL, RC:#{rc}. KET:x"}
 
-        assert {:ok, %{status: :failed, message: "Periksa kredensial / IP server di SBI"}} =
+        assert {:ok,
+                %{
+                  status: :failed,
+                  message: "Akun SBI ditolak penyedia. Hubungi pengelola Zahlungs."
+                }} =
                  Reply.transaction(answer)
       end
     end
@@ -206,7 +210,7 @@ defmodule Zahlungs.Services.Provider.SbiReplyTest do
       assert %{status: :failed, message: "Saldo tidak cukup"} =
                Reply.rc("96", "Saldo tidak cukup")
 
-      assert %{status: :failed, message: "Periksa kredensial / IP server di SBI"} =
+      assert %{status: :failed, message: "Akun SBI ditolak penyedia. Hubungi pengelola Zahlungs."} =
                Reply.rc("92", "x")
 
       assert %{status: :refunded} = Reply.rc("31", "Refund")

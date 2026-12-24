@@ -22,6 +22,7 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
          page_title: "Akun deposit usaha",
          form_key: 0,
          picks: %{},
+         checked: nil,
          organization: nil
        )}
 
@@ -101,7 +102,7 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
       end
 
     public = Map.merge(stored_public(socket.assigns.account, form["provider"]), typed)
-    assign(socket, form: form, public: public, errors: [])
+    assign(socket, form: form, public: public, errors: [], checked: nil)
   end
 
   # What is stored is there again when its own provider is chosen back: the
@@ -131,6 +132,11 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
     end
+  end
+
+  def handle_event("check", _params, socket) do
+    %{current_user: operator, organization: organization, account: account} = socket.assigns
+    {:noreply, assign(socket, :checked, Desk.check(operator, organization.id, account.id))}
   end
 
   # Kept here until it is saved: saving one store sends every select again,
@@ -171,6 +177,15 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
 
   defp error_message(:not_platform_admin),
     do: "Hanya pengelola yang bisa mengubah akun deposit."
+
+  defp checked_message({:ok, nil}), do: "Terhubung."
+  defp checked_message({:ok, balance}), do: "Terhubung. Saldo #{format_price(balance)}."
+  defp checked_message({:error, message}) when is_binary(message), do: message
+
+  defp checked_message({:error, :credentials}),
+    do: "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."
+
+  defp checked_message({:error, _reason}), do: "Akun ini tidak bisa diperiksa."
 
   defp mode_label("api"), do: "API"
   defp mode_label(_manual), do: "Manual"
@@ -389,6 +404,23 @@ defmodule ZahlungsWeb.PlatformLive.Deposits do
         </div>
         <.md_button type="submit" phx-disable-with="Menyimpan...">Simpan</.md_button>
       </form>
+
+      <section :if={@account.mode == "api"} class="mt-6 max-w-xl">
+        <.md_button
+          variant="outlined"
+          type="button"
+          phx-click="check"
+          phx-disable-with="Menghubungi penyedia..."
+        >
+          Tes koneksi
+        </.md_button>
+        <p class="mt-1 text-body-sm text-on-surface-variant">
+          Memakai kredensial yang sudah disimpan.
+        </p>
+        <p :if={@checked} id="check-result" role="status" class="mt-2 text-body-md">
+          {checked_message(@checked)}
+        </p>
+      </section>
     </div>
     """
   end

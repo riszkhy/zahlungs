@@ -12,6 +12,7 @@ defmodule ZahlungsWeb.ServiceLiveTest do
   import ZahlungsWeb.LiveDriver
 
   alias Zahlungs.{Services, Shifts}
+  alias Zahlungs.Deposits.Desk
   alias ZahlungsWeb.ServiceLive
 
   defp money(value), do: Decimal.new(value)
@@ -59,6 +60,72 @@ defmodule ZahlungsWeb.ServiceLiveTest do
                "Layanan belum aktif di toko ini. Minta admin menghubungi pengelola Zahlungs."
 
       refute rendered =~ "Catat dan terima uang"
+    end
+  end
+
+  describe "when the operator changes the deposit account" do
+    setup do
+      operator = superadmin_fixture()
+      account = deposit_account_fixture()
+      assign_account(default_store(), account)
+      product = service_product_fixture()
+
+      socket =
+        ServiceLive.Index
+        |> mount_live(user_on_shift_fixture(), connected: true)
+        |> event("set_category", %{"category" => "pulsa"})
+        |> event("select", %{"id" => product.id})
+
+      %{operator: operator, org: default_org(), account: account, socket: socket}
+    end
+
+    # The operator works in a process of their own, without an organization.
+    defp operator_does(fun), do: fun |> Task.async() |> Task.await()
+
+    defp heard(socket) do
+      assert_received {:selling_changed, _} = message
+      info(socket, message)
+    end
+
+    test "turned off: the screen stops selling; on again: it sells", ctx do
+      save = fn active ->
+        operator_does(fn ->
+          {:ok, _} =
+            Desk.update_account(ctx.operator, ctx.org.id, ctx.account.id, %{"active" => active})
+        end)
+      end
+
+      save.("false")
+      socket = heard(ctx.socket)
+      refute socket.assigns.selected
+      assert flash(socket, :error) =~ "diatur ulang pengelola"
+      assert html(socket) =~ "Layanan belum aktif di toko ini"
+
+      save.("true")
+      socket = heard(socket)
+      assert [_product] = socket.assigns.products
+      refute flash(socket, :error)
+    end
+
+    test "a new name changes nothing on the screen", ctx do
+      operator_does(fn ->
+        {:ok, _} =
+          Desk.update_account(ctx.operator, ctx.org.id, ctx.account.id, %{"name" => "Lain"})
+      end)
+
+      socket = heard(ctx.socket)
+      assert socket.assigns.selected
+      refute flash(socket, :error)
+    end
+
+    test "the store loses its account", ctx do
+      store_id = default_store().id
+
+      operator_does(fn ->
+        {:ok, _} = Desk.assign_store(ctx.operator, ctx.org.id, store_id, "")
+      end)
+
+      assert html(heard(ctx.socket)) =~ "Layanan belum aktif di toko ini"
     end
   end
 

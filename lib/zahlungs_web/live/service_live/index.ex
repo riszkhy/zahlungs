@@ -30,18 +30,22 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     "amount_paid" => ""
   }
 
+  @reset "Layanan di toko ini baru saja diatur ulang pengelola. Pilih produk lagi."
+
   @impl true
   def mount(_params, _session, socket) do
     shift = Shifts.current_shift(socket.assigns.current_user)
     store = shift && Stores.get_store!(shift.store_id)
-    channel = store && Services.sales_channel(store)
 
-    if connected?(socket) && store, do: Services.subscribe(store.id)
+    if connected?(socket) && store do
+      Services.subscribe(store.id)
+      Services.subscribe_selling(store.organization_id)
+    end
 
     {:ok,
      socket
      |> assign(page_title: "Layanan", shift: shift, store: store)
-     |> assign(sellable: channel != nil, api: channel == "api")
+     |> assign_selling(store && Services.selling(store))
      |> assign(category: "pulsa", brand: nil, selected: nil, form: @blank_form, panel_open: false)
      |> assign(preview: nil, inquiry: nil, brand_prefixes: Services.brand_prefixes())
      |> assign(confirming: false, confirm_account: nil)
@@ -259,6 +263,34 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   # A service of this store changed (the provider answered, or another tab).
   @impl true
   def handle_info({:service_changed, _id}, socket), do: {:noreply, load_transactions(socket)}
+
+  # The platform operator changed how services are sold. What was chosen, asked
+  # or about to be paid belongs to the old way; the number typed stays.
+  def handle_info({:selling_changed, _organization_id}, socket) do
+    store = Stores.get_store!(socket.assigns.store.id)
+    selling = Services.selling(store)
+
+    if selling == socket.assigns.selling do
+      {:noreply, socket}
+    else
+      socket = if socket.assigns.selected, do: put_flash(socket, :error, @reset), else: socket
+
+      {:noreply,
+       socket
+       |> assign(store: store, selected: nil, inquiry: nil, preview: nil)
+       |> assign(confirming: false, confirm_account: nil, panel_open: false)
+       |> assign_selling(selling)
+       |> load_products()}
+    end
+  end
+
+  defp assign_selling(socket, selling) do
+    assign(socket,
+      selling: selling,
+      sellable: selling != nil,
+      api: selling != nil and selling.channel == "api"
+    )
+  end
 
   # An api bill is paid from its inquiry, kept on the server; the screen only
   # says which one.

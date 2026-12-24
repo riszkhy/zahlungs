@@ -74,7 +74,13 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         if connected?(socket), do: ServiceWallets.subscribe(organization.id)
 
         socket
-        |> assign(popup: nil, checking: nil, switching: nil, organization: organization)
+        |> assign(
+          popup: nil,
+          checking: nil,
+          switching: nil,
+          stopping: [],
+          organization: organization
+        )
         |> assign(page: 1, requests_page: 1)
         |> load()
 
@@ -103,8 +109,21 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
     {:noreply, if(socket.assigns.checking, do: socket, else: reload(socket))}
   end
 
-  def handle_event("ask_source", %{"to" => to}, socket) when to in ["own", "central"],
-    do: {:noreply, assign(socket, :switching, to)}
+  def handle_event("ask_source", %{"to" => "central"}, socket),
+    do: {:noreply, assign(socket, :switching, "central")}
+
+  # Going back stops the services of a store without an account: named first.
+  def handle_event("ask_source", %{"to" => "own"}, socket) do
+    %{current_user: operator, organization: organization} = socket.assigns
+
+    case Desk.stores_without_account(operator, organization.id) do
+      {:ok, stores} ->
+        {:noreply, assign(socket, switching: "own", stopping: Enum.map(stores, & &1.name))}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, error_message(reason))}
+    end
+  end
 
   def handle_event("cancel_source", _params, socket),
     do: {:noreply, assign(socket, :switching, nil)}
@@ -532,6 +551,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         to={@switching}
         organization={@organization}
         accounts?={@deposit_accounts > 0}
+        stopping={@stopping}
       />
       <.form_dialog :if={@popup && @popup.step == :form} popup={@popup} organization={@organization} />
       <.review_dialog
@@ -553,6 +573,7 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
   attr :to, :string, required: true
   attr :organization, :map, required: true
   attr :accounts?, :boolean, required: true
+  attr :stopping, :list, required: true
 
   defp source_dialog(assigns) do
     ~H"""
@@ -563,9 +584,11 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
           Usaha ini akan menjual produk Anda lewat akun SBI pusat, dan setiap layanan memotong saldo
           usahanya. Adminnya perlu mengatur harga jual dulu.
         </p>
+        <p :if={@to == "own" and @accounts?}>
+          Usaha ini kembali menjual produknya sendiri lewat akun depositnya sendiri.
+        </p>
         <p :if={@to == "own"}>
-          Usaha ini kembali menjual produknya sendiri lewat akun depositnya sendiri. Harga jual
-          layanan pusat dan saldo usahanya tetap tersimpan.
+          Harga jual layanan pusat dan saldo usahanya tetap tersimpan.
         </p>
         <p
           :if={@to == "own" and not @accounts?}
@@ -574,14 +597,22 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
         >
           Usaha ini tidak punya akun deposit, jadi layanannya berhenti dijual.
         </p>
+        <p
+          :if={@to == "own" and @accounts? and @stopping != []}
+          role="alert"
+          class="rounded-md3-md bg-warning-container px-4 py-2 text-on-warning-container [overflow-wrap:anywhere]"
+        >
+          Layanan berhenti dijual di {Enum.join(@stopping, ", ")}, karena tidak memakai akun deposit
+          aktif. Atur dulu di Akun deposit sendiri.
+        </p>
         <p>Layanan yang masih diproses tetap diselesaikan lewat akun yang mengirimnya.</p>
         <p
           :if={@to == "central"}
           role="alert"
           class="rounded-md3-md bg-warning-container px-4 py-2 text-on-warning-container"
         >
-          Koreksi dan tinjauan layanan pusat belum tersedia di halaman pengelola. Jangan dipakai untuk
-          usaha sungguhan dulu.
+          Pastikan SBI sudah mengizinkan penjualan ulang lewat satu akun sebelum dipakai usaha
+          sungguhan.
         </p>
       </div>
       <:actions>

@@ -89,7 +89,8 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
 
       popup = event(socket, "ask_source", %{"to" => "central"})
       assert text(popup) =~ "Pakai layanan pusat untuk Toko Contoh?"
-      assert text(popup) =~ "Jangan dipakai untuk usaha sungguhan dulu"
+      assert text(popup) =~ "Pastikan SBI sudah mengizinkan penjualan ulang lewat satu akun"
+      refute text(popup) =~ "belum tersedia"
       assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
 
       socket = event(popup, "confirm_source")
@@ -109,10 +110,27 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       assert text(popup) =~
                "Usaha ini tidak punya akun deposit, jadi layanannya berhenti dijual."
 
-      in_org(ctx.org, fn -> Zahlungs.ServicesFixtures.deposit_account_fixture() end)
+      refute text(popup) =~ "lewat akun depositnya sendiri"
+
+      # An account no store uses doesn't keep them selling.
+      {account, store} =
+        in_org(ctx.org, fn ->
+          {Zahlungs.ServicesFixtures.deposit_account_fixture(),
+           Zahlungs.StoresFixtures.store_fixture(name: "Cabang Contoh")}
+        end)
+
       popup = ctx.org |> show(ctx.operator) |> event("ask_source", %{"to" => "own"})
       assert text(popup) =~ "Akun deposit sendiri: 1 akun"
       assert html(popup) =~ "/platform/balances/#{ctx.org.id}/deposits"
+      assert text(popup) =~ "lewat akun depositnya sendiri"
+      assert text(popup) =~ "Layanan berhenti dijual di Cabang Contoh"
+
+      in_org(ctx.org, fn ->
+        for store <- [store | Zahlungs.Stores.list_stores()],
+            do: Zahlungs.ServicesFixtures.assign_account(store, account)
+      end)
+
+      popup = ctx.org |> show(ctx.operator) |> event("ask_source", %{"to" => "own"})
       refute text(popup) =~ "berhenti dijual"
     end
 

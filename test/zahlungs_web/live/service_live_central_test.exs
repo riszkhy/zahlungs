@@ -67,6 +67,33 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
   defp pay(socket),
     do: socket |> event("review", %{"service" => @pay}) |> event("confirm_record")
 
+  test "a switch by the operator reaches the open screen", ctx do
+    top_up(ctx, 50_000)
+    socket = ServiceLive.Index |> mount_live(ctx.cashier, connected: true) |> choose()
+    socket = event(socket, "review", %{"service" => @pay})
+    assert socket.assigns.confirming
+    org_id = default_org().id
+
+    {:ok, _} = CentralServices.set_source(ctx.operator, org_id, "own")
+    assert_received {:selling_changed, ^org_id} = message
+    socket = info(socket, message)
+    refute socket.assigns.confirming
+    refute socket.assigns.selected
+    assert socket.assigns.products == []
+    assert flash(socket, :error) =~ "diatur ulang pengelola"
+    assert html(socket) =~ "Layanan belum aktif di toko ini"
+
+    # The same source again is no news.
+    {:ok, _} = CentralServices.set_source(ctx.operator, org_id, "own")
+    refute_received {:selling_changed, _}
+
+    {:ok, _} = CentralServices.set_source(ctx.operator, org_id, "central")
+    assert_received {:selling_changed, ^org_id} = message
+    socket = info(socket, message)
+    assert [%{name: "Pulsa Contoh"}] = socket.assigns.products
+    refute html(socket) =~ "Layanan belum aktif di toko ini"
+  end
+
   defp record(ctx, user \\ nil) do
     [product] = Services.list_products(category: "pulsa")
     {:ok, service} = Services.record(user || ctx.cashier, product.id, @pay)
