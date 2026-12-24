@@ -414,6 +414,10 @@ defmodule Zahlungs.Catalog do
   defp apply_photo(changeset, :remove, _org_id),
     do: {:ok, Ecto.Changeset.put_change(changeset, :image_url, nil), nil}
 
+  # The save will refuse it anyway: don't upload for nothing.
+  defp apply_photo(%{valid?: false} = changeset, {:upload, _bytes}, _org_id),
+    do: {:ok, changeset, nil}
+
   defp apply_photo(changeset, {:upload, bytes}, org_id) do
     case Photos.store(org_id, bytes) do
       {:ok, address} ->
@@ -428,6 +432,7 @@ defmodule Zahlungs.Catalog do
 
   defp photo_error(:too_large), do: "Foto terlalu besar (maks. 1 MB)."
   defp photo_error(:invalid_image), do: "Foto harus JPG, PNG atau WebP."
+  defp photo_error(:storage), do: "Foto belum bisa disimpan. Coba lagi."
 
   @doc "Soft-deletes a product (sets `deleted_at`); the row is kept for history."
   def delete_product(%Product{} = product) do

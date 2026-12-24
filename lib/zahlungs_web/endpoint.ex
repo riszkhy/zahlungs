@@ -1,6 +1,8 @@
 defmodule ZahlungsWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :zahlungs
 
+  alias Zahlungs.Catalog.Photos
+
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
@@ -28,8 +30,9 @@ defmodule ZahlungsWeb.Endpoint do
 
   # Uploaded product photos (Zahlungs.Catalog.Photos), public like the files
   # above: their names are random. Only the exact shape the server writes is
-  # served, from the folder configured at runtime; anything else under
-  # /uploads falls through to the router's 404.
+  # served, from the folder configured at runtime (fetched from S3 first when
+  # only that has it); anything else under /uploads falls through to the
+  # router's 404.
   plug :serve_photo
 
   # Code reloading can be explicitly enabled under the
@@ -58,22 +61,32 @@ defmodule ZahlungsWeb.Endpoint do
   plug Plug.Session, @session_options
   plug ZahlungsWeb.Router
 
-  @photo_path ~r"^/uploads/products/\d+/[0-9a-f]{32}\.(?:jpg|jpeg|png|webp)$"
-
   @doc false
-  def serve_photo(%Plug.Conn{request_path: path} = conn, _opts) do
-    if Regex.match?(@photo_path, path) do
-      opts =
-        Plug.Static.init(
-          at: "/uploads",
-          from: Zahlungs.Catalog.Photos.uploads_dir(),
-          gzip: false,
-          headers: %{"x-content-type-options" => "nosniff"}
-        )
+  def serve_photo(%Plug.Conn{request_path: "/uploads/" <> _, method: method} = conn, _opts)
+      when method in ["GET", "HEAD"] do
+    case Photos.fetch(conn.request_path) do
+      {:ok, _path} ->
+        opts =
+          Plug.Static.init(
+            at: "/uploads",
+            from: Photos.uploads_dir(),
+            gzip: false,
+            headers: %{"x-content-type-options" => "nosniff"}
+          )
 
-      Plug.Static.call(conn, opts)
-    else
-      conn
+        Plug.Static.call(conn, opts)
+
+      {:error, :not_found} ->
+        conn
+
+      # Not kept by the browser: the photo is there, S3 just doesn't answer.
+      {:error, :storage} ->
+        conn
+        |> Plug.Conn.put_resp_header("cache-control", "no-store")
+        |> Plug.Conn.send_resp(503, "")
+        |> Plug.Conn.halt()
     end
   end
+
+  def serve_photo(conn, _opts), do: conn
 end

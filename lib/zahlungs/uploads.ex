@@ -15,7 +15,7 @@ defmodule Zahlungs.Uploads do
 
   alias Zahlungs.Uploads.S3
 
-  @key ~r"\A(?:products|topup_proofs)/\d+/[0-9a-f]{32}\.(?:jpg|png|webp)\z"
+  @key ~r"\A(?:products|topup_proofs)/\d{1,18}/[0-9a-f]{32}\.(?:jpg|png|webp)\z"
 
   @doc "The folder files are kept in (absolute)."
   def dir, do: Path.expand(Application.fetch_env!(:zahlungs, :uploads_dir))
