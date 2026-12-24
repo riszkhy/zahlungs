@@ -1,6 +1,6 @@
 # Peringatan saldo SBI pusat — desain
 
-Tanggal: 2026-12-24 · Status: menunggu persetujuan · Branch `feat/peringatan-saldo-sbi`
+Tanggal: 2026-12-24 · Status: disetujui 2026-12-24 · Branch `feat/peringatan-saldo-sbi`
 
 ## Latar belakang
 
