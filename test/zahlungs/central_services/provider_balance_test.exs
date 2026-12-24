@@ -6,8 +6,11 @@ defmodule Zahlungs.CentralServices.ProviderBalanceTest do
   import Zahlungs.CentralServicesFixtures
   import Zahlungs.StoresFixtures
 
-  alias Zahlungs.{Accounts, ServiceWallets}
+  import ExUnit.CaptureLog
+
+  alias Zahlungs.{Accounts, CentralServices, ServiceWallets}
   alias Zahlungs.CentralServices.{Account, ProviderBalance}
+  alias Zahlungs.Services.Provider.Sbi.StubClient
 
   setup do
     clear_central_services()
@@ -29,6 +32,9 @@ defmodule Zahlungs.CentralServices.ProviderBalanceTest do
     do: attrs |> Map.new() |> Map.put(:service_source, "central") |> organization_fixture()
 
   defp equal?(decimal, number), do: Decimal.equal?(decimal, number)
+
+  defp saldo(amount),
+    do: {:ok, 200, %{"status" => "success", "code" => 200, "data" => %{"saldo" => amount}}}
 
   test "the rule, in its order" do
     now = ~N[2026-12-24 07:00:00]
@@ -125,5 +131,138 @@ defmodule Zahlungs.CentralServices.ProviderBalanceTest do
 
     {:ok, total} = ServiceWallets.spendable(operator)
     assert equal?(Decimal.sub(total, before), 300_000)
+  end
+
+  describe "a check" do
+    test "stores the balance and its time", %{operator: operator} do
+      assert ProviderBalance.check(operator) == {:error, :no_account}
+
+      central_account_fixture(operator)
+      ProviderBalance.subscribe()
+      StubClient.expect("balance", saldo(320_000))
+      assert ProviderBalance.check(operator) == :ok
+      assert_received :provider_balance_changed
+
+      assert %{failing_since: nil, error: nil, checked_at: %NaiveDateTime{} = at} =
+               status = status(operator)
+
+      assert equal?(status.balance, 320_000)
+      assert abs(NaiveDateTime.diff(NaiveDateTime.utc_now(), at)) < 60
+    end
+
+    test "that fails keeps the last balance and the time it began", %{operator: operator} do
+      central()
+      central_account_fixture(operator)
+      StubClient.expect("balance", saldo(900_000))
+      ProviderBalance.check(operator)
+      %{checked_at: checked_at} = status(operator)
+
+      StubClient.expect("balance", {:error, :timeout})
+      assert ProviderBalance.check(operator) == :ok
+
+      assert %{level: nil, checked_at: ^checked_at, error: "SBI tidak menjawab."} =
+               status = status(operator)
+
+      assert %NaiveDateTime{} = status.failing_since
+      assert equal?(status.balance, 900_000)
+
+      since =
+        NaiveDateTime.utc_now() |> NaiveDateTime.add(-7200) |> NaiveDateTime.truncate(:second)
+
+      Repo.update_all(Account, set: [balance_failing_since: since])
+      StubClient.expect("balance", {:error, :timeout})
+      ProviderBalance.check(operator)
+      assert %{level: :unreachable, failing_since: ^since} = status(operator)
+
+      StubClient.expect("balance", saldo(800_000))
+      ProviderBalance.check(operator)
+      assert %{level: nil, failing_since: nil, error: nil} = status(operator)
+    end
+
+    test "with credentials that can't be read has failed", %{operator: operator} do
+      central_account_fixture(operator)
+      Repo.update_all(Account, set: [credentials: "rusak"])
+
+      assert ProviderBalance.check(operator) == :ok
+
+      assert status(operator).error ==
+               "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."
+
+      assert StubClient.requests() == []
+    end
+
+    test "whose answer the code can't take has failed", %{operator: operator} do
+      central_account_fixture(operator)
+      StubClient.respond("balance", fn _body -> raise "4711" end)
+
+      log = capture_log(fn -> assert ProviderBalance.check(operator) == :ok end)
+
+      assert log =~ "RuntimeError"
+      refute log =~ "4711"
+      assert %{error: "Jawaban penyedia tidak dikenal.", failing_since: %{}} = status(operator)
+    end
+
+    test "of an account replaced meanwhile is dropped", %{operator: operator} do
+      central_account_fixture(operator)
+
+      StubClient.respond("balance", fn _body ->
+        {:ok, _} =
+          CentralServices.save_account(operator, %{
+            "provider" => "sbi",
+            "credentials" => %{"member_id" => "M2"}
+          })
+
+        saldo(1)
+      end)
+
+      assert ProviderBalance.check(operator) == :ok
+      assert %{balance: nil, checked_at: nil, error: nil} = status(operator)
+    end
+
+    test "by itself is made only while somebody sells", %{operator: operator} do
+      assert ProviderBalance.check_in_background() == :skipped
+
+      central_account_fixture(operator)
+      organization_fixture()
+      central(status: "suspended")
+      assert ProviderBalance.check_in_background() == :skipped
+      assert StubClient.requests() == []
+
+      central()
+      StubClient.expect("balance", saldo(320_000))
+      assert ProviderBalance.check_in_background() == :ok
+      assert [_one] = StubClient.requests()
+      assert %{level: :low} = status(operator)
+    end
+  end
+
+  test "saving the account forgets the balance, not the limit", %{operator: operator} do
+    central_account_fixture(operator)
+    ProviderBalance.set_limit(operator, "750000")
+    StubClient.expect("balance", saldo(320_000))
+    ProviderBalance.check(operator)
+    StubClient.expect("balance", {:error, :timeout})
+    ProviderBalance.check(operator)
+
+    ProviderBalance.subscribe()
+    central_account_fixture(operator)
+    assert_received :provider_balance_changed
+
+    assert %{balance: nil, checked_at: nil, failing_since: nil, error: nil} =
+             status = status(operator)
+
+    assert equal?(status.limit, 750_000)
+  end
+
+  test "switching an organization tells the open pages", %{operator: operator} do
+    central_account_fixture(operator)
+    org = organization_fixture()
+    ProviderBalance.subscribe()
+
+    {:ok, _} = CentralServices.set_source(operator, org.id, "central")
+    assert_received :provider_balance_changed
+
+    {:ok, _} = CentralServices.set_source(operator, org.id, "central")
+    refute_received :provider_balance_changed
   end
 end

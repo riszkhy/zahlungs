@@ -12,7 +12,9 @@ defmodule Zahlungs.CentralServices.ProviderBalance do
   """
   import Ecto.Query, warn: false
 
-  alias Zahlungs.{CentralServices, LowBalanceLimit, Repo}
+  require Logger
+
+  alias Zahlungs.{CentralServices, Deposits, LowBalanceLimit, Repo}
   alias Zahlungs.Accounts.User
   alias Zahlungs.CentralServices.Account
   alias Zahlungs.Organizations.Organization
@@ -66,6 +68,92 @@ defmodule Zahlungs.CentralServices.ProviderBalance do
     Repo.exists?(
       from o in Organization, where: o.status == "active" and o.service_source == "central"
     )
+  end
+
+  @doc """
+  Asks the provider for the balance now and keeps the outcome, also that it
+  failed: `:ok` either way, then read `status/1`. `{:error, :no_account}`
+  without an account.
+  """
+  def check(%User{} = operator) do
+    case CentralServices.get_account(operator) do
+      {:ok, %Account{} = account} -> ask(account)
+      {:ok, nil} -> {:error, :no_account}
+      error -> error
+    end
+  end
+
+  @doc """
+  `check/1` as background work, without an acting user: only while an active
+  organization sells central services, else `:skipped`.
+  """
+  def check_in_background do
+    with %Account{} = account <- Repo.get(Account, 1), true <- selling?() do
+      ask(account)
+    else
+      _ -> :skipped
+    end
+  end
+
+  # The answer is kept only while the account is still the one it was asked for.
+  defp ask(%Account{credentials: credentials} = account) do
+    asked = from a in Account, where: a.id == 1 and a.credentials == ^credentials
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+    {count, _} =
+      case answer(account) do
+        {:ok, balance} ->
+          Repo.update_all(asked,
+            set: [
+              balance: balance,
+              balance_checked_at: now,
+              balance_failing_since: nil,
+              balance_error: nil
+            ]
+          )
+
+        {:error, message} ->
+          Repo.update_all(
+            from(a in asked,
+              update: [
+                set: [
+                  balance_failing_since: coalesce(a.balance_failing_since, ^now),
+                  balance_error: ^message
+                ]
+              ]
+            ),
+            []
+          )
+      end
+
+    if count > 0, do: announce()
+    :ok
+  end
+
+  defp answer(account) do
+    with {:ok, adapter, credentials} <- CentralServices.connection(account),
+         {:ok, balance} <- ask_provider(adapter, credentials) do
+      {:ok, balance}
+    else
+      {:error, :credentials} ->
+        {:error, "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."}
+
+      {:error, message} when is_binary(message) ->
+        {:error, String.slice(message, 0, 255)}
+
+      _ ->
+        {:error, "Jawaban penyedia tidak dikenal."}
+    end
+  end
+
+  # An answer the adapter can't take must not pass for silence. Its message may
+  # hold what was sent, so only the kind of error is logged.
+  defp ask_provider(adapter, credentials) do
+    Deposits.ask_balance(adapter, credentials)
+  rescue
+    error ->
+      Logger.error("The provider's balance answer raised #{inspect(error.__struct__)}")
+      {:error, :unknown}
   end
 
   @doc """

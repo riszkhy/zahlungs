@@ -16,10 +16,14 @@ defmodule Zahlungs.CentralServices do
 
   alias Zahlungs.{Accounts, Deposits, Repo, Services, ServiceWallets}
   alias Zahlungs.Accounts.User
-  alias Zahlungs.CentralServices.{Account, Product}
+  alias Zahlungs.CentralServices.{Account, Product, ProviderBalance}
   alias Zahlungs.Deposits.Credentials
   alias Zahlungs.Organizations.Organization
   alias Zahlungs.Services.{Pricing, Provider}
+
+  # What saving the account overwrites; the rest of its row stays.
+  @replaced ~w(provider credentials balance balance_checked_at balance_failing_since
+               balance_error updated_at)a
 
   ## The account
 
@@ -31,15 +35,17 @@ defmodule Zahlungs.CentralServices do
   @doc """
   Saves the account: `"provider"` and `"credentials"` (a map; a blank one keeps
   what is stored for that provider). `{:ok, account}` or `{:error, changeset}`.
+  The balance last seen is forgotten, as it may be another account's; the limit
+  of `Zahlungs.CentralServices.ProviderBalance` stays.
   """
   def save_account(%User{} = operator, attrs) do
-    with {:ok, stored} <- get_account(operator) do
-      stored
-      |> Account.changeset(attrs)
-      |> Repo.insert(
-        on_conflict: {:replace, [:provider, :credentials, :updated_at]},
-        conflict_target: []
-      )
+    with {:ok, stored} <- get_account(operator),
+         {:ok, account} <-
+           stored
+           |> Account.changeset(attrs)
+           |> Repo.insert(on_conflict: {:replace, @replaced}, conflict_target: []) do
+      ProviderBalance.announce()
+      {:ok, account}
     end
   end
 
@@ -127,7 +133,11 @@ defmodule Zahlungs.CentralServices do
          {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
          :ok <- if(source == "central" and is_nil(account), do: {:error, :no_account}, else: :ok),
          {:ok, {before, organization}} <- lock_and_switch(organization, source, operator) do
-      if before != source, do: Services.announce_selling(organization.id)
+      if before != source do
+        Services.announce_selling(organization.id)
+        ProviderBalance.announce()
+      end
+
       {:ok, organization}
     end
   end
