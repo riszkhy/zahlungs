@@ -149,6 +149,7 @@ defmodule ZahlungsWeb.OptionGroupLive.Index do
               <p class="flex-1 text-body-sm text-on-surface-variant">
                 {kind_label(group.kind)} · {group.menu_count} menu
               </p>
+              <div class="-mx-3 flex w-full justify-between sm:mx-0 sm:w-auto">
               <.md_button
                 variant="text"
                 type="button"
@@ -182,6 +183,7 @@ defmodule ZahlungsWeb.OptionGroupLive.Index do
               >
                 Hapus
               </.md_button>
+              </div>
             </div>
             <ul class="mt-2 divide-y divide-outline-variant">
               <li :for={option <- group.options} class="flex min-h-[48px] items-center gap-3 text-body-md">

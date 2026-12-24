@@ -1979,7 +1979,7 @@ defmodule ZahlungsWeb.CashierLive do
                     type="button"
                     phx-click={JS.push("edit_line", value: %{id: item.id})}
                     aria-label={"Ubah #{item.name}"}
-                    class="-ml-3"
+                    class={if item.missing == [], do: "-ml-3", else: "mt-1"}
                   >
                     Ubah
                   </.md_button>
