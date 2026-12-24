@@ -103,7 +103,10 @@ defmodule ZahlungsWeb.Router do
     get "/balance-requests/:id/proof", TopupProofController, :show
 
     live_session :require_platform_admin,
-      on_mount: [{ZahlungsWeb.UserAuth, :ensure_platform_admin}] do
+      on_mount: [
+        {ZahlungsWeb.UserAuth, :ensure_platform_admin},
+        ZahlungsWeb.ProviderBalanceBar
+      ] do
       live "/organizations", PlatformLive.Organizations, :index
       live "/balances", PlatformLive.Balances, :index
       live "/balances/account", PlatformLive.TopupAccounts, :index

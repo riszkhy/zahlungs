@@ -296,8 +296,12 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
 - Setelah usaha pertama pindah, buka `/platform/services/transactions` tiap hari
   dan cocokkan kemarin di `/platform/services/reconcile`. Usaha yang saldonya
   menipis terlihat di `/platform/balances` ("Perlu diisi"). Saldo Anda sendiri di
-  SBI belum diperingatkan otomatis: cek dengan Tes koneksi di
-  `/platform/services/account`.
+  SBI dicek tiap 10 menit selama ada usaha aktif di layanan pusat; bila menipis,
+  habis, atau tidak bisa dicek satu jam, peringatannya ada di atas semua halaman
+  pengelola. Batasnya diatur di `/platform/services/account`. Peringatan hanya
+  terlihat di Zahlungs, tidak dikirim ke email atau WhatsApp. Pada uji coba
+  pertama, pastikan SBI menerima permintaan saldo sesering itu; jaraknya
+  `@interval` di `lib/zahlungs/services/balance_checker.ex`.
 
 ### SBI: syarat server
 
