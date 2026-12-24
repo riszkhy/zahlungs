@@ -92,7 +92,7 @@ defmodule ZahlungsWeb.CashierLive.Cart do
 
     dropped =
       for {old, new} <- Enum.zip(cart, fresh),
-          names = Enum.map(old.options, & &1.name) -- kept(old, new),
+          names = lost(old, new.options),
           names != [],
           do: {old.name, names}
 
@@ -107,10 +107,10 @@ defmodule ZahlungsWeb.CashierLive.Cart do
     line(%{product | stock: line.stock}, line.quantity, fit, note)
   end
 
-  # The names, as the line had them, of the options it still has.
-  defp kept(old, new) do
-    ids = Enum.map(new.options, & &1.id)
-    for option <- old.options, option.id in ids, do: option.name
+  @doc "The names, as the line has them, of its options that aren't in `options`."
+  def lost(line, options) do
+    ids = Enum.map(options, & &1.id)
+    for option <- line.options, option.id not in ids, do: option.name
   end
 
   @doc "The first line with a question still open, or nil."

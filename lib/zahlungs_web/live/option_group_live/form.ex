@@ -53,9 +53,16 @@ defmodule ZahlungsWeb.OptionGroupLive.Form do
   defp amount(decimal),
     do: if(Decimal.equal?(decimal, 0), do: "", else: AmountInput.show_whole(decimal))
 
-  @doc "What was typed, from the form's params. The errors stay until the next save."
+  @doc """
+  What was typed, from the form's params. The errors stay until the next save.
+
+  Rows with a key this form hasn't given out yet are the browser's from before
+  a lost connection (LiveView sends the form again to a new page): they come
+  back. A key it has given out and doesn't have is a row that was removed.
+  """
   def typed(form, params) do
     rows = if is_map(params["rows"]), do: params["rows"], else: %{}
+    form = Enum.reduce(new_keys(form, rows), form, &add_row(%{&2 | next_key: &1}))
 
     %{
       form
@@ -65,6 +72,11 @@ defmodule ZahlungsWeb.OptionGroupLive.Form do
         product_ids: product_ids(params["product_ids"], form.product_ids),
         rows: Enum.map(form.rows, &typed_row(&1, rows[&1.key]))
     }
+  end
+
+  defp new_keys(form, rows) do
+    keys = for key <- Map.keys(rows), {n, ""} <- [Integer.parse(key)], n >= form.next_key, do: n
+    Enum.sort(keys)
   end
 
   defp typed_row(row, %{} = params) do

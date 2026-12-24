@@ -8,6 +8,7 @@ defmodule ZahlungsWeb.CashierLive.OptionPicker do
 
   alias Zahlungs.MenuOptions
   alias ZahlungsWeb.AmountInput
+  alias ZahlungsWeb.CashierLive.Cart
 
   defstruct product: nil,
             groups: [],
@@ -17,6 +18,8 @@ defmodule ZahlungsWeb.CashierLive.OptionPicker do
             line_id: nil,
             quantity: 1,
             which: :all,
+            # The line's options that are gone; told as long as the popup is open.
+            lost: [],
             error: nil
 
   @doc "For a new line: the defaults are chosen."
@@ -25,10 +28,13 @@ defmodule ZahlungsWeb.CashierLive.OptionPicker do
 
   @doc "For a line of the cart."
   def edit(line, product, groups) do
+    fit = MenuOptions.fit(groups, Enum.map(line.options, & &1.id))
+
     %__MODULE__{
       product: product,
       groups: groups,
-      chosen: Enum.map(line.options, & &1.id),
+      chosen: Enum.map(fit.options, & &1.id),
+      lost: Cart.lost(line, fit.options),
       note: line.note || "",
       line_id: line.id,
       quantity: line.quantity
@@ -77,6 +83,9 @@ defmodule ZahlungsWeb.CashierLive.OptionPicker do
     <.md_dialog id="option-picker" show on_cancel={JS.push("pick_cancel")}>
       <:title>{@picker.product.name}</:title>
       <p class="mt-1 text-body-md text-on-surface-variant">{format_price(@picker.product.price)}</p>
+      <p :if={@picker.lost != []} role="alert" class="mt-3 text-body-md text-error">
+        {Enum.join(@picker.lost, ", ")} sudah tidak ada.
+      </p>
       <form id="option-picker-form" phx-change="pick_change" phx-submit="pick_submit" class="mt-3 space-y-4">
         <fieldset :for={group <- @offered}>
           <legend class="text-title-sm">

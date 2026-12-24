@@ -229,6 +229,20 @@ defmodule ZahlungsWeb.OptionGroupLiveTest do
       assert Decimal.equal?(c.price, 3000)
     end
 
+    test "rows the browser still has come back after a lost connection", ctx do
+      rows = for name <- ~w(A B C D), do: {name, "", ""}
+      socket = ctx |> open(action: :new) |> event("change", params(rows: rows))
+      assert names(socket) == ~w(A B C D)
+
+      # A row added now doesn't take a key that is in use.
+      socket = event(socket, "add_row")
+      assert socket.assigns.form.rows |> Enum.map(& &1.key) |> Enum.uniq() |> length() == 5
+
+      # One that was removed doesn't come back with what was typed just before.
+      socket = event(socket, "remove_row", %{"key" => "2"})
+      assert socket |> event("change", params(rows: rows)) |> names() == ["A", "C", "D", ""]
+    end
+
     test "changing a group keeps its options' ids and shows what it has", ctx do
       kopi = menu_fixture(%{name: "Kopi"})
 

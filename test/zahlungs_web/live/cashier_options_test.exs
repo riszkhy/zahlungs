@@ -200,6 +200,30 @@ defmodule ZahlungsWeb.CashierOptionsTest do
       refute html =~ "Oat milk"
     end
 
+    test "reads the options when it opens, not when the tiles were loaded", ctx do
+      :ok = MenuOptions.set_available(ctx.admin, option_id(ctx.extra, "Oat milk"), false)
+
+      {:ok, _} =
+        MenuOptions.save_group(ctx.admin, ctx.size, %{
+          options: [%{id: option_id(ctx.size, "Besar"), name: "Besar", price: 7000}]
+        })
+
+      html = ctx.socket |> tap_menu(ctx.kopi) |> html()
+      assert html =~ "+7.000"
+      refute html =~ "Oat milk"
+
+      # No question left: straight in. Off the menu: told.
+      for group <- [ctx.size, ctx.sugar, ctx.extra],
+          do: :ok = MenuOptions.delete_group(ctx.admin, group.id)
+
+      assert [{1, "", nil}] = ctx.socket |> tap_menu(ctx.kopi) |> cart()
+
+      {:ok, _} = Catalog.set_product_active(ctx.kopi, false)
+      socket = tap_menu(ctx.socket, ctx.kopi)
+      assert socket.assigns.cart == [] and socket.assigns.picker == nil
+      assert flash(socket, :error) == "Es Kopi Susu sudah tidak dijual."
+    end
+
     test "a menu item taken off the menu meanwhile", ctx do
       socket = tap_menu(ctx.socket, ctx.kopi)
       {:ok, _} = Catalog.set_product_active(ctx.kopi, false)
@@ -227,6 +251,28 @@ defmodule ZahlungsWeb.CashierOptionsTest do
 
       all = pick(ctx, ["Besar", "Normal"], %{"scope" => "all"})
       assert socket |> event("pick_submit", all) |> cart() == [{3, "Besar, Normal", nil}]
+    end
+
+    test "names an option that is gone, for as long as it is open", ctx do
+      socket = add(ctx.socket, ctx, ["Reguler", "Normal", "Oat milk"])
+      :ok = MenuOptions.set_available(ctx.admin, option_id(ctx.extra, "Oat milk"), false)
+      [%{id: id}] = socket.assigns.cart
+
+      socket = event(socket, "edit_line", %{"id" => id})
+      assert html(socket) =~ "Oat milk sudah tidak ada."
+      answer = pick(ctx, ["Reguler", "Normal"], %{"note" => "panas"})
+      socket = event(socket, "pick_change", answer)
+      assert html(socket) =~ "Oat milk sudah tidak ada."
+      assert socket |> event("pick_submit", answer) |> cart() == [{1, "Reguler, Normal", "panas"}]
+    end
+
+    test "of a menu item taken off the menu says so", ctx do
+      socket = add(ctx.socket, ctx, ["Reguler", "Normal"])
+      {:ok, _} = Catalog.set_product_active(ctx.kopi, false)
+      [%{id: id}] = socket.assigns.cart
+      socket = event(socket, "edit_line", %{"id" => id})
+      assert socket.assigns.picker == nil
+      assert flash(socket, :error) == "Es Kopi Susu sudah tidak dijual."
     end
 
     test "a note on a menu item without options", ctx do

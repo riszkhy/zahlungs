@@ -336,7 +336,9 @@ defmodule ZahlungsWeb.CashierLive do
         []
       end
 
-    assign(socket, results: results, option_groups: option_groups(results))
+    # Which tiles ask something; what they ask is read when the popup opens.
+    asking = results |> option_groups() |> Map.keys() |> MapSet.new()
+    assign(socket, results: results, asking: asking)
   end
 
   # A shop lists goods in stock; a coffee shop its menu and its goods, the
@@ -616,10 +618,7 @@ defmodule ZahlungsWeb.CashierLive do
 
     socket =
       if product && is_nil(unsellable(product, socket.assigns.business_type)),
-        do:
-          socket
-          |> choose(product, socket.assigns.option_groups)
-          |> push_event("beep", %{type: "ok"}),
+        do: socket |> tapped(product) |> push_event("beep", %{type: "ok"}),
         else: socket
 
     {:noreply, assign_totals(socket)}
@@ -650,11 +649,8 @@ defmodule ZahlungsWeb.CashierLive do
 
   # Ubah: a menu item's options and note, asked again.
   def handle_event("edit_line", %{"id" => id}, socket) do
-    with %{kind: "menu"} = line <- Cart.find(socket.assigns.cart, id),
-         %{} = product <- menu_product(socket, line.product_id) do
-      groups = option_groups([product])[product.id] || []
-      {:noreply, assign(socket, :picker, OptionPicker.edit(line, product, groups))}
-    else
+    case Cart.find(socket.assigns.cart, id) do
+      %{kind: "menu"} = line -> {:noreply, edit_line(socket, line)}
       _ -> {:noreply, socket}
     end
   end
@@ -674,10 +670,7 @@ defmodule ZahlungsWeb.CashierLive do
 
     case menu_product(socket, picker.product.id) do
       nil ->
-        {:noreply,
-         socket
-         |> assign(:picker, nil)
-         |> put_flash(:error, "#{picker.product.name} sudah tidak dijual.")}
+        {:noreply, socket |> assign(:picker, nil) |> off_the_menu(picker.product)}
 
       product ->
         groups = option_groups([product])[product.id] || []
@@ -1042,6 +1035,30 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   ## Cart helpers
+
+  defp tapped(socket, product) do
+    with true <- product.id in socket.assigns.asking,
+         %{} = fresh <- menu_product(socket, product.id) do
+      choose(socket, fresh, option_groups([fresh]))
+    else
+      false -> add_line(socket, Cart.line(product, 1))
+      nil -> off_the_menu(socket, product)
+    end
+  end
+
+  defp edit_line(socket, line) do
+    case menu_product(socket, line.product_id) do
+      nil ->
+        off_the_menu(socket, line)
+
+      product ->
+        groups = option_groups([product])[product.id] || []
+        assign(socket, :picker, OptionPicker.edit(line, product, groups))
+    end
+  end
+
+  defp off_the_menu(socket, %{name: name}),
+    do: put_flash(socket, :error, "#{name} sudah tidak dijual.")
 
   # A menu item with options is asked about first; anything else goes straight
   # into the cart.

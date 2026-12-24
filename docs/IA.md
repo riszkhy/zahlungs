@@ -106,7 +106,6 @@ Urutan link disesuaikan peran:
 | Penjualan   |   –   |    ✓    |   ✓   | `/sales`               |
 | Shift       |   –   |    ✓    |   ✓   | `/shifts`              |
 | Produk      |   –   |    –    |   ✓   | `/products`            |
-| Pilihan menu |  –   |    –    |   ✓   | `/products/options`    |
 | Kategori    |   –   |    –    |   ✓   | `/categories`          |
 | Pengguna    |   –   |    –    |   ✓   | `/admin/users`         |
 | Toko        |   –   |    –    |   ✓   | `/admin/stores`        |
