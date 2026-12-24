@@ -618,6 +618,7 @@ defmodule ZahlungsWeb.CoreComponents do
         <tr :for={item <- @sale.items} class="border-t border-gray-100">
           <td class="py-1">
             {(item.product && item.product.name) || "(deleted)"}
+            <small :for={line <- item_choice(item)} class="block text-xs text-gray-500">{line}</small>
             <span :if={item.promotion_name} class="block text-xs text-amber-700">
               {item.promotion_name} −{format_money(item.discount)}
             </span>
@@ -666,6 +667,13 @@ defmodule ZahlungsWeb.CoreComponents do
       <% end %>
     </dl>
     """
+  end
+
+  @doc "What was chosen with a sold menu item and its note, a line each; the price is in the total."
+  def item_choice(item) do
+    options = if item.options != [], do: Zahlungs.MenuOptions.label(item.options)
+    note = if item.note, do: "Catatan: #{item.note}"
+    Enum.reject([options, note], &is_nil/1)
   end
 
   @doc "A payment method's label (\"QRIS\", \"Piutang\", ...), or the value itself if unknown."

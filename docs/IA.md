@@ -55,6 +55,7 @@ Aturan akses berlapis (router):
 │
 └── Back-office (admin only)
     ├── /products               Manajemen produk (+ /new, /:id/edit — modal form)
+    ├── /products/options       Pilihan menu: ukuran, gula, tambahan (kedai; + /new, /:id/edit)
     ├── /categories             Manajemen kategori (+ /new, /:id/edit)
     ├── /admin/users            Manajemen user (list, buat, ubah role,
     │                           reset password)
@@ -105,6 +106,7 @@ Urutan link disesuaikan peran:
 | Penjualan   |   –   |    ✓    |   ✓   | `/sales`               |
 | Shift       |   –   |    ✓    |   ✓   | `/shifts`              |
 | Produk      |   –   |    –    |   ✓   | `/products`            |
+| Pilihan menu |  –   |    –    |   ✓   | `/products/options`    |
 | Kategori    |   –   |    –    |   ✓   | `/categories`          |
 | Pengguna    |   –   |    –    |   ✓   | `/admin/users`         |
 | Toko        |   –   |    –    |   ✓   | `/admin/stores`        |
@@ -230,6 +232,19 @@ organisasi.
 - Form produk: SKU auto (3 konsonan kategori + counter), barcode (unik,
   boleh kosong, scan kamera), harga beli↔margin↔harga jual (dua arah,
   format ribuan), blok konsinyasi (checkbox + supplier, label harga titip)
+- Produk berjenis Menu: centang grup pilihan yang ditanyakan kasir ("Pilihan")
+
+### /products/options (Pilihan menu, kedai kopi)
+- Dibuka dari Produk bila organisasi atau salah satu cabangnya kedai kopi
+- Grup "Pilih satu" (Ukuran, Gula) atau "Boleh beberapa" (Tambahan); tiap
+  pilihan punya harga dan modal tambahan, Bawaan (hanya yang tanpa harga
+  tambahan) dan Habis; urutan grup sama dengan yang dilihat kasir
+- "Dipakai di": menu per kategori, dengan Pilih semua. Hapus grup bertanya
+  dulu dan menyebut jumlah menunya
+- Di /cashier (kedai): mengetuk menu yang punya pilihan membuka popup (pilihan,
+  Catatan, harga jadi); Ubah di baris keranjang membukanya lagi, untuk semua
+  atau "1 saja". Pilihan yang habis atau dihapus disebut saat Bayar dan
+  barisnya diminta dilengkapi. Struk mencetak pilihan dan catatannya
 
 ## 5. Alur Utama (Task Flows)
 

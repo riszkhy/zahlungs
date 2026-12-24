@@ -39,6 +39,7 @@
       <tr :for={item <- @sale.items}>
         <td>
           {(item.product && item.product.name) || "(deleted)"}
+          <%= for line <- item_choice(item) do %><br /><small>{line}</small><% end %>
           <br :if={item.promotion_name} /><small :if={item.promotion_name}>{item.promotion_name} -{format_money(item.discount)}</small>
         </td>
         <td class="c">{item.quantity}x</td>
