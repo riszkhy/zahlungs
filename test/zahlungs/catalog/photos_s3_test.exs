@@ -70,6 +70,19 @@ defmodule Zahlungs.Catalog.PhotosS3Test do
     refute File.exists?(Zahlungs.Uploads.path(new))
   end
 
+  test "a save that crashes takes the new photo out of both again" do
+    product = with_photo()
+    gone = %{store_scope() | store: %{default_store() | id: 0}}
+
+    assert_raise Ecto.ConstraintError, fn ->
+      Catalog.update_product(gone, product, %{stock: 5}, photo: {:upload, @png})
+    end
+
+    assert Map.keys(StubS3.objects()) == [key(product.image_url)]
+    assert [new] = for({:put, key} <- StubS3.requests(), key =~ "png", do: key)
+    refute File.exists?(Zahlungs.Uploads.path(new))
+  end
+
   test "nothing is uploaded for a form that isn't valid" do
     product = with_photo()
     before = StubS3.requests()

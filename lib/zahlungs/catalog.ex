@@ -392,9 +392,18 @@ defmodule Zahlungs.Catalog do
 
     with {:ok, changeset, new} <- apply_photo(changeset, photo, org_id) do
       changeset
-      |> save_with_stock(scope, save)
+      |> save_or_discard(scope, save, new, org_id)
       |> tidy_photos(old, new, org_id)
     end
+  end
+
+  # A save that crashes takes the new file with it, like one that is refused.
+  defp save_or_discard(changeset, scope, save, new, org_id) do
+    save_with_stock(changeset, scope, save)
+  rescue
+    error ->
+      Photos.delete(new, org_id)
+      reraise error, __STACKTRACE__
   end
 
   # After the save: the old photo goes once replaced; a failed save takes the

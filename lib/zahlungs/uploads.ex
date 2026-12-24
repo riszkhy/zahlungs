@@ -26,7 +26,11 @@ defmodule Zahlungs.Uploads do
   @doc "Is this a key the app makes?"
   def key?(key), do: is_binary(key) and Regex.match?(@key, key)
 
-  @doc "Stores the bytes: `:ok`, or `{:error, :storage}` with nothing stored. Slow with S3."
+  @doc """
+  Stores the bytes: `:ok`, or `{:error, :storage}` with nothing stored (an
+  upload that may have arrived although no answer came is deleted again, if the
+  bucket lets us). Slow with S3.
+  """
   def put(key, bytes) do
     case s3() do
       nil ->
@@ -35,7 +39,7 @@ defmodule Zahlungs.Uploads do
       {client, config} ->
         case client.put(config, key, bytes, MIME.from_path(key)) do
           :ok -> keep_copy(key, bytes)
-          {:error, reason} -> failed("upload", key, reason)
+          {:error, reason} -> take_back(client, config, key, reason)
         end
     end
   end
@@ -73,6 +77,11 @@ defmodule Zahlungs.Uploads do
       nil -> nil
       config -> {Application.get_env(:zahlungs, __MODULE__)[:client] || S3, config}
     end
+  end
+
+  defp take_back(client, config, key, reason) do
+    if reason in [:timeout, :network], do: client.delete(config, key)
+    failed("upload", key, reason)
   end
 
   defp download(_key, nil), do: {:error, :not_found}

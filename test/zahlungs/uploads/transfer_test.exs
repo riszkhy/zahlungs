@@ -13,13 +13,22 @@ defmodule Zahlungs.Uploads.TransferTest do
   setup do
     before = Application.fetch_env!(:zahlungs, :uploads_dir)
     dir = Path.join(System.tmp_dir!(), "zahlungs_transfer_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
     Application.put_env(:zahlungs, :uploads_dir, dir)
 
     on_exit(fn ->
       Application.put_env(:zahlungs, :uploads_dir, before)
       File.rm_rf!(dir)
     end)
+
+    %{dir: dir}
   end
+
+  defp counts(photos, proofs \\ {0, 0, 0}),
+    do: %{"products" => counted(photos), "topup_proofs" => counted(proofs)}
+
+  defp counted({copied, skipped, failed}),
+    do: %{copied: copied, skipped: skipped, failed: failed}
 
   defp file(key, bytes) do
     path = Uploads.path(key)
@@ -69,38 +78,79 @@ defmodule Zahlungs.Uploads.TransferTest do
     end
 
     test "a public bucket is a failure, and the file is still deleted" do
-      StubS3.make_public()
+      StubS3.set_access(:public)
       assert {:error, lines} = Transfer.check()
       assert Enum.join(lines, "\n") =~ "bucket ini publik"
       assert StubS3.objects() == %{}
+    end
+
+    test "not being able to tell whether it is private is a failure too" do
+      StubS3.set_access(:unknown)
+      assert {:error, lines} = Transfer.check()
+      text = Enum.join(lines, "\n")
+      assert text =~ "belum bisa dipastikan"
+      refute text =~ "Bucket siap dipakai"
     end
   end
 
   describe "copy/0" do
     setup do: StubS3.turn_on()
 
-    test "uploads what is missing or of another size, only the app's files, and keeps the disk" do
+    test "uploads what is missing, only the app's files, and keeps the disk" do
       new = file("products/1/" <> name("a"), "satu")
       proof = file("topup_proofs/2/" <> name("b", "png"), "dua")
       same = file("products/1/" <> name("c"), "tiga")
-      cut = file("products/1/" <> name("d"), "empat")
       StubS3.store(same, "tiga")
-      StubS3.store(cut, "em")
 
       file("products/1/" <> name("e") <> ".0a.part", "x")
       file("products/1/" <> name("f", "svg"), "x")
       file("lain/1/" <> name("a"), "x")
 
-      assert Transfer.copy() == {:ok, %{copied: 3, skipped: 1, failed: 0}}
+      assert Transfer.copy() == {:ok, counts({1, 1, 0}, {1, 0, 0})}
 
-      assert StubS3.objects() == %{new => "satu", proof => "dua", same => "tiga", cut => "empat"}
+      assert StubS3.objects() == %{new => "satu", proof => "dua", same => "tiga"}
       assert File.read!(Uploads.path(new)) == "satu"
 
-      assert Transfer.copy() == {:ok, %{copied: 0, skipped: 4, failed: 0}}
+      assert Transfer.copy() == {:ok, counts({0, 2, 0}, {0, 1, 0})}
     end
 
-    test "nothing on disk is fine" do
-      assert Transfer.copy() == {:ok, %{copied: 0, skipped: 0, failed: 0}}
+    # Its bytes never change, so the copy on disk is the damaged one.
+    test "a file of another size than the bucket's is reported and changes nothing" do
+      cut = file("products/1/" <> name("d"), "em")
+      StubS3.store(cut, "empat")
+
+      text = capture_io(fn -> assert Transfer.copy() == {:error, counts({0, 0, 1})} end)
+
+      assert text =~ cut
+      assert text =~ "ukurannya berbeda"
+      assert StubS3.objects() == %{cut => "empat"}
+    end
+
+    test "a key that may not ask what is missing can still copy" do
+      new = file("products/1/" <> name("a"), "satu")
+      StubS3.fail(:size, {403, nil})
+
+      assert Transfer.copy() == {:ok, counts({1, 0, 0})}
+      assert StubS3.objects() == %{new => "satu"}
+    end
+
+    test "an empty folder is fine, one that isn't there is not", %{dir: dir} do
+      assert Transfer.copy() == {:ok, counts({0, 0, 0})}
+
+      File.rmdir!(dir)
+      assert {:error, [line]} = Transfer.copy()
+      assert line =~ Uploads.dir()
+      assert line =~ "UPLOADS_DIR"
+    end
+
+    test "a folder that can't be read is an error, not an empty one", %{dir: dir} do
+      file("products/1/" <> name("a"), "satu")
+      # A file where a folder should be, as good as one without permission.
+      File.write!(Path.join(dir, "topup_proofs"), "x")
+
+      assert {:error, [line]} = Transfer.copy()
+      assert line =~ "topup_proofs"
+      assert StubS3.objects() == %{}
     end
 
     test "a file that can't be copied is counted, and the rest go on" do
@@ -110,7 +160,7 @@ defmodule Zahlungs.Uploads.TransferTest do
 
       text =
         capture_io(fn ->
-          assert Transfer.copy() == {:error, %{copied: 0, skipped: 0, failed: 2}}
+          assert Transfer.copy() == {:error, counts({0, 0, 2})}
         end)
 
       assert text =~ name("a") <> ": gagal, penyedia tidak menjawab"
@@ -118,7 +168,7 @@ defmodule Zahlungs.Uploads.TransferTest do
 
     test "a bucket that fails the check gets nothing" do
       file("products/1/" <> name("a"), "satu")
-      StubS3.make_public()
+      StubS3.set_access(:public)
 
       assert {:error, [_ | _]} = Transfer.copy()
       assert StubS3.objects() == %{}
@@ -128,10 +178,14 @@ defmodule Zahlungs.Uploads.TransferTest do
   describe "the release commands" do
     setup do: StubS3.turn_on()
 
-    test "print what happened" do
+    test "print what happened, per kind, and from which folder" do
       file("products/1/" <> name("a"), "satu")
       assert capture_io(fn -> Release.check_uploads() end) =~ "Bucket siap dipakai"
-      assert capture_io(fn -> Release.copy_uploads() end) =~ "1 disalin, 0 sudah ada, 0 gagal"
+
+      text = capture_io(fn -> Release.copy_uploads() end)
+      assert text =~ Uploads.dir()
+      assert text =~ "Foto produk: 1 disalin, 0 sudah ada, 0 gagal"
+      assert text =~ "Bukti transfer: 0 disalin, 0 sudah ada, 0 gagal"
     end
 
     test "end with an error status when something failed" do

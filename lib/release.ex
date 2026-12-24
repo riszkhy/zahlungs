@@ -3,6 +3,7 @@ defmodule Release do
   Responsible for custom release commands
   """
 
+  alias Zahlungs.Uploads
   alias Zahlungs.Uploads.Transfer
 
   @app :zahlungs
@@ -60,7 +61,15 @@ defmodule Release do
 
     case Transfer.copy() do
       {status, %{} = counts} ->
-        IO.puts("#{counts.copied} disalin, #{counts.skipped} sudah ada, #{counts.failed} gagal")
+        IO.puts("Dari folder #{Uploads.dir()}")
+
+        for {folder, name} <- [{"products", "Foto produk"}, {"topup_proofs", "Bukti transfer"}] do
+          count = counts[folder]
+
+          IO.puts(
+            "#{name}: #{count.copied} disalin, #{count.skipped} sudah ada, #{count.failed} gagal"
+          )
+        end
 
         finish(status)
 
@@ -73,7 +82,7 @@ defmodule Release do
   # `eval` doesn't start the app.
   defp start_http do
     Application.load(@app)
-    for app <- [:inets, :ssl], do: {:ok, _} = Application.ensure_all_started(app)
+    {:ok, _} = Application.ensure_all_started(:ssl)
   end
 
   # Exit status 1 for `eval`; not System.halt/1, which through `rpc` would

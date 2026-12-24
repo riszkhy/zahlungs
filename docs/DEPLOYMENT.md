@@ -99,12 +99,18 @@ berubah, dan bukti transfer tetap butuh login. Urutannya:
      <folder rilis>/bin/zahlungs eval "Release.check_uploads"
    ```
 
-   Di Docker: `docker run --rm` dengan env yang sama, lalu
-   `zahlungs /app/bin/zahlungs eval "Release.check_uploads"`.
+   Di Docker, dengan env yang sama seperti kontainer aplikasinya dan **volume
+   gambarnya** (tanpa volume, langkah 5 tidak menemukan apa pun):
+
+   ```bash
+   docker run --rm --env-file <file env> \
+     -e UPLOADS_DIR=/app/uploads -v /srv/zahlungs/uploads:/app/uploads \
+     zahlungs /app/bin/zahlungs eval "Release.check_uploads"
+   ```
 4. Nyalakan ulang aplikasi. Gambar baru langsung masuk ke S3.
 5. Salin gambar lama dengan cara yang sama, memakai
-   `"Release.copy_uploads"` (di Docker sertakan volume `UPLOADS_DIR`-nya).
-   Bisa diulang, dan tidak menghapus apa pun di disk.
+   `"Release.copy_uploads"`. Bisa diulang, dan tidak menghapus apa pun di disk.
+   Hasilnya menyebut foldernya, lalu jumlah foto produk dan bukti transfer.
 
 Yang perlu diingat:
 
@@ -112,13 +118,15 @@ Yang perlu diingat:
   menyebut variabel yang kurang.
 - `SignatureDoesNotMatch` berarti secret key atau `S3_REGION` salah;
   `InvalidAccessKeyId` berarti access key salah; `NoSuchBucket` berarti nama
-  bucket atau endpoint salah.
+  bucket atau endpoint salah; `RequestTimeTooSkewed` berarti jam server salah.
 - Saat S3 tidak menjawab, foto baru ditolak ("Foto belum bisa disimpan. Coba
   lagi."), dan gambar yang sudah ada di disk tetap tampil.
 - **Jangan mematikan S3 begitu saja.** Tanpa variabelnya, gambar yang tidak ada
   di disk server itu tidak tampil.
-- Setelah langkah 5 selesai tanpa gagal, isi `UPLOADS_DIR` boleh dikosongkan
-  kapan saja; gambar diambil lagi dari S3 saat dibuka.
+- Isi `UPLOADS_DIR` boleh dikosongkan, karena gambar diambil lagi dari S3 saat
+  dibuka, tetapi hanya setelah langkah 5 selesai dengan 0 gagal **dan** jumlah
+  "disalin" + "sudah ada" untuk tiap jenis sama dengan jumlah filenya di disk
+  (`find <UPLOADS_DIR>/topup_proofs -type f | wc -l`, begitu juga `products`).
 
 Perintah di dalam kontainer: `/app/bin/server` (start), `/app/bin/migrate`,
 `/app/bin/seed`. Untuk pemisahan ketat, jalankan `bin/migrate` sebagai langkah

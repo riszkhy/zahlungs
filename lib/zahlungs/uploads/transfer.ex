@@ -27,14 +27,12 @@ defmodule Zahlungs.Uploads.Transfer do
     case client.put(config, key, bytes, "image/png") do
       :ok ->
         read = read_back(client.get(config, key), bytes)
-        public? = client.public?(config, key)
+        access = client.access(config, key)
         steps = [{"Baca", read}, {"Hapus", client.delete(config, key)}]
-        failed? = public? or Enum.any?(steps, fn {_step, result} -> result != :ok end)
+        works? = Enum.all?(steps, fn {_step, result} -> result == :ok end)
 
-        lines =
-          ["Tulis: berhasil"] ++ Enum.map(steps, &line/1) ++ [verdict(public?, failed?)]
-
-        {if(failed?, do: :error, else: :ok), Enum.reject(lines, &is_nil/1)}
+        {if(works? and access == :private, do: :ok, else: :error),
+         ["Tulis: berhasil"] ++ Enum.map(steps, &line/1) ++ verdict(access, works?)}
 
       error ->
         {:error, [line({"Tulis", error})]}
@@ -45,13 +43,18 @@ defmodule Zahlungs.Uploads.Transfer do
   defp read_back({:ok, _other}, _bytes), do: {:error, :different}
   defp read_back(error, _bytes), do: error
 
-  defp verdict(true, _failed?) do
-    "BAHAYA: bucket ini publik, siapa pun bisa membuka bukti transfer. " <>
-      "Ubah menjadi privat dulu di panel penyedia."
+  defp verdict(:public, _works?) do
+    [
+      "BAHAYA: bucket ini publik, siapa pun bisa membuka bukti transfer. " <>
+        "Ubah menjadi privat dulu di panel penyedia."
+    ]
   end
 
-  defp verdict(false, true), do: nil
-  defp verdict(false, false), do: "Bucket siap dipakai, dan tidak bisa dibuka tanpa kunci."
+  defp verdict(_access, false), do: []
+  defp verdict(:private, true), do: ["Bucket siap dipakai, dan tidak bisa dibuka tanpa kunci."]
+
+  defp verdict(:unknown, true),
+    do: ["Privat atau tidaknya bucket ini belum bisa dipastikan. Jalankan lagi sebentar lagi."]
 
   defp line({step, :ok}), do: "#{step}: berhasil"
   defp line({step, {:error, reason}}), do: "#{step}: gagal, #{reason(reason)}"
@@ -59,36 +62,88 @@ defmodule Zahlungs.Uploads.Transfer do
   defp reason(:timeout), do: "penyedia tidak menjawab"
   defp reason(:network), do: "penyedia tidak bisa dihubungi (alamat, jaringan, atau sertifikat)"
   defp reason(:not_found), do: "file tidak ada di bucket"
+
+  defp reason(:other_size) do
+    "ukurannya berbeda dari yang di bucket. Yang di bucket dibiarkan; " <>
+      "kemungkinan salinan di disk ini yang rusak"
+  end
+
   defp reason(:different), do: "isinya berbeda dari yang ditulis"
   defp reason({status, nil}), do: "ditolak penyedia (#{status})"
   defp reason({status, code}), do: "ditolak penyedia (#{status} #{code})"
   defp reason(other), do: inspect(other)
 
   @doc """
-  Uploads every stored file on disk that the bucket doesn't have in the same
-  size: `{:ok, counts}`, or `{:error, counts}` when some failed (`:copied`,
-  `:skipped`, `:failed`). Can be run again. A bucket that fails `check/0` gets
-  nothing: `{:error, lines}`.
+  Uploads every stored file on disk that the bucket doesn't have. Can be run
+  again. `{:ok, counts}`, or `{:error, counts}` when some failed: per folder
+  (`"products"`, `"topup_proofs"`) how many were `:copied`, `:skipped` (there
+  already) or `:failed`. A file of another size than the bucket's fails: a
+  key's bytes never change, so the copy on disk is the damaged one.
+
+  `{:error, lines}` without copying anything when the bucket fails `check/0`,
+  or the files can't be read: an unreadable folder must not look empty.
   """
   def copy do
-    with {:ok, _lines} <- check() do
+    with {:ok, _lines} <- check(),
+         {:ok, keys} <- keys() do
       {client, config} = Uploads.s3()
 
       counts =
-        for key <- keys(), reduce: %{copied: 0, skipped: 0, failed: 0} do
-          counts -> Map.update!(counts, copy(client, config, key), &(&1 + 1))
-        end
+        Map.new(keys, fn {folder, keys} ->
+          {folder, keys |> Enum.map(&copy(client, config, &1)) |> count()}
+        end)
 
-      {if(counts.failed == 0, do: :ok, else: :error), counts}
+      failed? = Enum.any?(counts, fn {_folder, counted} -> counted.failed > 0 end)
+      {if(failed?, do: :error, else: :ok), counts}
     end
   end
 
+  defp count(results) do
+    for result <- [:copied, :skipped, :failed],
+        into: %{},
+        do: {result, Enum.count(results, &(&1 == result))}
+  end
+
   defp keys do
-    for folder <- ~w(products topup_proofs),
-        path <- Path.wildcard(Uploads.path(folder) <> "/*/*"),
-        key = Path.relative_to(path, Uploads.dir()),
-        Uploads.key?(key),
-        do: key
+    with {:ok, _names} <- list(Uploads.dir()),
+         {:ok, products} <- keys("products"),
+         {:ok, proofs} <- keys("topup_proofs"),
+         do: {:ok, %{"products" => products, "topup_proofs" => proofs}}
+  end
+
+  # The app makes a folder with its first file: one that isn't there is empty.
+  defp keys(folder) do
+    if File.exists?(Uploads.path(folder)) do
+      with {:ok, organizations} <- list(Uploads.path(folder)) do
+        organizations
+        |> Enum.map(&"#{folder}/#{&1}")
+        |> Enum.filter(&File.dir?(Uploads.path(&1)))
+        |> Enum.reduce_while({:ok, []}, &add_keys/2)
+      end
+    else
+      {:ok, []}
+    end
+  end
+
+  defp add_keys(folder, {:ok, keys}) do
+    case list(Uploads.path(folder)) do
+      {:ok, names} ->
+        found = names |> Enum.map(&"#{folder}/#{&1}") |> Enum.filter(&Uploads.key?/1)
+        {:cont, {:ok, keys ++ found}}
+
+      error ->
+        {:halt, error}
+    end
+  end
+
+  defp list(path) do
+    with {:error, reason} <- File.ls(path) do
+      {:error,
+       [
+         "Folder #{path} tidak bisa dibaca (#{:file.format_error(reason)}). " <>
+           "Periksa UPLOADS_DIR, volume Docker, dan izin foldernya."
+       ]}
+    end
   end
 
   defp copy(client, config, key) do
@@ -107,7 +162,10 @@ defmodule Zahlungs.Uploads.Transfer do
   end
 
   defp compare({:ok, size}, size), do: :same
-  defp compare({:ok, _other}, _size), do: :missing
+  defp compare({:ok, _other}, _size), do: {:error, :other_size}
   defp compare({:error, :not_found}, _size), do: :missing
+  # A key without the right to list gets this for what isn't there; the upload
+  # itself will tell.
+  defp compare({:error, {403, _code}}, _size), do: :missing
   defp compare(error, _size), do: error
 end

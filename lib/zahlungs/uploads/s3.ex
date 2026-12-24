@@ -1,20 +1,21 @@
 defmodule Zahlungs.Uploads.S3 do
   @moduledoc """
-  The few S3 requests `Zahlungs.Uploads` needs, on OTP's `:httpc`, signed by
-  `S3.Sign`: one object at a time, addressed `<endpoint>/<bucket>/<key>`. TLS is
-  verified and no redirect is followed. Only `https://` endpoints, unless the
-  config says `allow_http: true` (tests against a local server).
+  The few S3 requests `Zahlungs.Uploads` needs, sent by `Zahlungs.HttpOnce` and
+  signed by `S3.Sign`: one object at a time, addressed
+  `<endpoint>/<bucket>/<key>`. TLS is verified and no redirect is followed.
+  Only `https://` endpoints, unless the config says `allow_http: true` (tests
+  against a local server).
 
   An error is `:timeout`, `:network`, or `{status, code}` with the provider's
   own error code (such as `"SignatureDoesNotMatch"`) when it sent one. The
   config holds the secret key: never log it.
   """
 
+  alias Zahlungs.HttpOnce
   alias Zahlungs.Uploads.S3.Sign
 
-  # Together under the 30 s after which LiveView gives up on a save and reloads
-  # the page, losing what was typed.
-  @connect_timeout 3_000
+  # For a whole request. A save's upload and delete together stay under the 30 s
+  # after which LiveView gives up and reloads the page, losing what was typed.
   @read_timeout 10_000
   @put_timeout 15_000
   @delete_timeout 5_000
@@ -41,7 +42,7 @@ defmodule Zahlungs.Uploads.S3 do
   @doc "The object's size, `{:ok, bytes}`, without fetching it. Errors as `get/2`."
   def size(config, key) do
     with {:ok, 200, headers, _body} <- request(config, "HEAD", key, [], "", @read_timeout),
-         {size, ""} <- headers |> header("content-length") |> Integer.parse() do
+         {size, ""} <- Integer.parse(header(headers, "content-length")) do
       {:ok, size}
     else
       # An answer to HEAD has no body, so nothing names what is missing.
@@ -63,10 +64,16 @@ defmodule Zahlungs.Uploads.S3 do
     end
   end
 
-  @doc "Can anyone read the object, without a key?"
-  def public?(config, key) do
-    url = url(config, key)
-    match?({:ok, 200, _headers, _body}, send_request("GET", url, [], "", @read_timeout))
+  @doc """
+  Who can read an object that is there: `:public` (anyone, without a key),
+  `:private` (refused), or `:unknown` when the answer settles neither.
+  """
+  def access(config, key) do
+    case send_request("GET", url(config, key), [], "", config[:timeout] || @read_timeout) do
+      {:ok, status, _headers, _body} when status in 200..299 -> :public
+      {:ok, status, _headers, _body} when status in [401, 403, 404] -> :private
+      _other -> :unknown
+    end
   end
 
   defp request(config, method, key, headers, body, timeout) do
@@ -84,43 +91,14 @@ defmodule Zahlungs.Uploads.S3 do
     Enum.join([config.endpoint, config.bucket, key], "/")
   end
 
-  defp send_request(method, url, headers, body, timeout) do
-    options = [
-      timeout: timeout,
-      connect_timeout: min(timeout, @connect_timeout),
-      autoredirect: false,
-      ssl: tls_options()
-    ]
-
-    case :httpc.request(verb(method), message(method, url, headers, body), options,
-           body_format: :binary
-         ) do
-      {:ok, {{_version, status, _reason}, headers, body}} -> {:ok, status, headers, body}
-      {:error, :timeout} -> {:error, :timeout}
-      {:error, _reason} -> {:error, :network}
-    end
-  end
-
-  # :httpc sends the content type of a body itself.
-  defp message("PUT", url, headers, body) do
-    {[{_name, type}], headers} = Enum.split_with(headers, &(elem(&1, 0) == "content-type"))
-    {to_charlist(url), charlists(headers), to_charlist(type), body}
-  end
-
-  defp message(_method, url, headers, _body), do: {to_charlist(url), charlists(headers)}
-
-  defp charlists(headers),
-    do: for({name, value} <- headers, do: {to_charlist(name), to_charlist(value)})
-
-  defp verb("PUT"), do: :put
-  defp verb("GET"), do: :get
-  defp verb("HEAD"), do: :head
-  defp verb("DELETE"), do: :delete
+  defp send_request(method, url, headers, body, timeout),
+    do: HttpOnce.request(method, url, headers, body, timeout: timeout)
 
   defp header(headers, name) do
-    Enum.find_value(headers, "", fn {key, value} ->
-      if String.downcase(to_string(key)) == name, do: to_string(value)
-    end)
+    case List.keyfind(headers, name, 0) do
+      {_name, value} -> value
+      nil -> ""
+    end
   end
 
   defp error({:error, _reason} = error), do: error
@@ -135,13 +113,5 @@ defmodule Zahlungs.Uploads.S3 do
       [_, code] -> code
       nil -> nil
     end
-  end
-
-  defp tls_options do
-    [
-      verify: :verify_peer,
-      cacerts: :public_key.cacerts_get(),
-      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
-    ]
   end
 end

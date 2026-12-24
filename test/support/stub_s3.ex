@@ -51,8 +51,11 @@ defmodule Zahlungs.StubS3 do
   @doc "Undoes `fail/2`."
   def work(action), do: :ets.delete(@table, {:fail, action})
 
-  @doc "Makes the bucket answer without a key."
-  def make_public, do: :ets.insert(@table, {{:public}, true})
+  @doc "How the bucket answers without a key: `:public`, `:private` (as it starts) or `:unknown`."
+  def set_access(access), do: :ets.insert(@table, {{:access}, access})
+
+  @doc "Uploads arrive, but the answer comes too late."
+  def answer_puts_late, do: :ets.insert(@table, {{:late}, true})
 
   @doc "Reads come back with other bytes than were stored."
   def garble, do: :ets.insert(@table, {{:garble}, true})
@@ -81,7 +84,7 @@ defmodule Zahlungs.StubS3 do
   def put(@config, key, bytes, _content_type) do
     answer(:put, key, fn ->
       store(key, bytes)
-      :ok
+      if :ets.member(@table, {:late}), do: {:error, :timeout}, else: :ok
     end)
   end
 
@@ -105,7 +108,12 @@ defmodule Zahlungs.StubS3 do
     end)
   end
 
-  def public?(@config, _key), do: :ets.member(@table, {:public})
+  def access(@config, _key) do
+    case :ets.lookup(@table, {:access}) do
+      [{_key, access}] -> access
+      [] -> :private
+    end
+  end
 
   defp find(key) do
     case :ets.lookup(@table, {:object, key}) do

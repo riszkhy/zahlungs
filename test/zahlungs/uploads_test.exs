@@ -87,6 +87,15 @@ defmodule Zahlungs.UploadsTest do
       refute File.exists?(Uploads.path(key))
     end
 
+    test "an upload whose answer came too late is taken away again" do
+      key = new_key()
+      StubS3.answer_puts_late()
+
+      capture_log(fn -> assert Uploads.put(key, "isi") == {:error, :storage} end)
+      assert StubS3.objects() == %{}
+      refute File.exists?(Uploads.path(key))
+    end
+
     test "a copy that can't be written doesn't undo the upload" do
       key = unwritable_key()
       assert capture_log(fn -> assert Uploads.put(key, "isi") == :ok end) =~ key

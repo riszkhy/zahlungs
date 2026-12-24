@@ -46,6 +46,9 @@ defmodule Zahlungs.Uploads.S3Test do
     defp answer(conn, ["moved" | _]),
       do: conn |> put_resp_header("location", "/good/x") |> send_resp(301, "")
 
+    defp answer(conn, ["busy" | _]),
+      do: conn |> put_resp_header("retry-after", "1") |> send_resp(503, "")
+
     defp answer(conn, ["slow" | _]) do
       Process.sleep(400)
       send_resp(conn, 200, "")
@@ -138,12 +141,25 @@ defmodule Zahlungs.Uploads.S3Test do
     assert S3.get(config("http://127.0.0.1:1", "good"), @key) == {:error, :network}
   end
 
-  test "public? asks without a signature", ctx do
-    refute S3.public?(config(ctx.endpoint, "private"), @key)
+  test "a busy provider is an answer, not something to wait for", ctx do
+    busy = config(ctx.endpoint, "busy")
+    assert S3.get(busy, @key) == {:error, {503, nil}}
+    assert S3.put(busy, @key, "isi", "image/jpeg") == {:error, {503, nil}}
+  end
+
+  test "access asks without a signature; only a refusal means private", ctx do
+    assert S3.access(config(ctx.endpoint, "private"), @key) == :private
     assert_received {:request, "GET", _path, headers, ""}
     refute Map.has_key?(headers, "authorization")
 
-    assert S3.public?(config(ctx.endpoint, "good"), @key)
+    assert S3.access(config(ctx.endpoint, "good"), @key) == :public
+
+    for unsure <- [
+          config(ctx.endpoint, "busy"),
+          config(ctx.endpoint, "moved"),
+          config(ctx.endpoint, "slow", %{timeout: 100})
+        ],
+        do: assert(S3.access(unsure, @key) == :unknown)
   end
 
   test "an http endpoint is refused", ctx do
