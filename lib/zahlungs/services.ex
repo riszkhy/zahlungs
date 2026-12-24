@@ -336,9 +336,21 @@ defmodule Zahlungs.Services do
   central services), `"manual"`, or nil when it can't.
   """
   def sales_channel(%Stores.Store{} = store) do
+    with %{channel: channel} <- selling(store), do: channel
+  end
+
+  @doc """
+  What the store sells services through now, `%{source, account_id, channel}`,
+  or nil when it can't. When it changes, what a screen has chosen is over; see
+  `subscribe_selling/1`.
+  """
+  def selling(%Stores.Store{} = store) do
     case seller(store, CentralServices.source(store.organization_id)) do
-      {:ok, seller} -> seller.channel
-      {:error, _reason} -> nil
+      {:ok, %{account: account} = seller} ->
+        %{source: seller.source, account_id: account && account.id, channel: seller.channel}
+
+      {:error, _reason} ->
+        nil
     end
   end
 
@@ -1225,6 +1237,22 @@ defmodule Zahlungs.Services do
 
   @doc "Subscribes to `{:service_changed, transaction_id}` for a store's services."
   def subscribe(store_id), do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(store_id))
+
+  @doc """
+  Subscribes to `{:selling_changed, organization_id}`: the platform operator
+  changed the organization's source, a deposit account, or a store's account.
+  """
+  def subscribe_selling(organization_id),
+    do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, selling_topic(organization_id))
+
+  @doc false
+  # After the commit of such a change.
+  def announce_selling(organization_id) do
+    message = {:selling_changed, organization_id}
+    Phoenix.PubSub.broadcast(Zahlungs.PubSub, selling_topic(organization_id), message)
+  end
+
+  defp selling_topic(organization_id), do: "services:selling:#{organization_id}"
 
   @central_topic "services:central"
 

@@ -124,7 +124,11 @@ defmodule Zahlungs.Services.Provider.SbiTest do
       assert {:ok, %{status: :failed, message: "Saldo tidak cukup"}} =
                Sbi.pay(@credentials, request())
 
-      assert {:ok, %{status: :failed, message: "Periksa kredensial / IP server di SBI"}} =
+      assert {:ok,
+              %{
+                status: :failed,
+                message: "Akun SBI ditolak penyedia. Hubungi pengelola Zahlungs."
+              }} =
                Sbi.pay(@credentials, request())
     end
   end

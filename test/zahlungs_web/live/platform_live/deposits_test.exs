@@ -11,6 +11,7 @@ defmodule ZahlungsWeb.PlatformLive.DepositsTest do
   import ZahlungsWeb.LiveDriver
 
   alias Zahlungs.{Accounts, Deposits, Stores}
+  alias Zahlungs.Services.Provider.Sbi.StubClient
   alias ZahlungsWeb.PlatformLive.Deposits, as: Page
 
   setup do
@@ -172,6 +173,27 @@ defmodule ZahlungsWeb.PlatformLive.DepositsTest do
       assert rendered =~
                ~r/<input type="password"[^>]*name="account\[credentials\]\[#{key}\]"[^>]*phx-update="ignore"/
     end
+  end
+
+  test "the stored connection is tested only when asked", ctx do
+    manual = deposit_account_fixture()
+    account = sbi_account()
+    refute ctx |> edit(manual.id) |> text() =~ "Tes koneksi"
+
+    socket = edit(ctx, account.id)
+    assert text(socket) =~ "Tes koneksi"
+    refute text(socket) =~ "Terhubung"
+
+    StubClient.expect("balance", {:ok, 200, %{"data" => %{"saldo" => 2_450_000}}})
+    assert socket |> event("check") |> text() =~ "Terhubung. Saldo Rp 2.450.000."
+
+    StubClient.expect("balance", {:error, :timeout})
+    socket = event(socket, "check")
+    assert text(socket) =~ "SBI tidak menjawab."
+
+    # What is typed now isn't what was tested.
+    typed = event(socket, "validate", %{"account" => %{"name" => "Baru"}})
+    refute text(typed) =~ "SBI tidak menjawab."
   end
 
   test "gives a store another account", ctx do

@@ -9,7 +9,7 @@ defmodule Zahlungs.Services.Provider.Sbi.Reply do
   - `status` 1 is success, 2 pending, 11 failed; another status is pending.
   - An RC in the message decides over the status: RC:94 (duplicate ref) and
     RC:08 (biller timeout) are pending, RC:31 a refund, RC:91/92/93/95 a failure
-    the admin must fix in SBI's settings.
+    of the credentials or the server's address, which the platform operator fixes.
   - The SN is read from `msg` (`SN:` up to `REFID:`), the actual cost from
     `total_payment` (or `HRG:`), a failure's reason from `KET:`.
   """
@@ -17,7 +17,7 @@ defmodule Zahlungs.Services.Provider.Sbi.Reply do
   @config_rcs ~w(91 92 93 95)
   @pending_rcs ~w(02 08 94)
   @failed_rcs ~w(05 12 14 15 16 17 21 22 23 24 25 26 27 30 405 406 407 47 53 83 84 85 86 87 88 89 90 96 97 98 99)
-  @config_message "Periksa kredensial / IP server di SBI"
+  @config_message "Akun SBI ditolak penyedia. Hubungi pengelola Zahlungs."
   @payload_limit 4000
 
   @doc """

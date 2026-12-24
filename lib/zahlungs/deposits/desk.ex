@@ -15,7 +15,7 @@ defmodule Zahlungs.Deposits.Desk do
 
   import Ecto.Query, warn: false
 
-  alias Zahlungs.{Deposits, Repo, ServiceWallets}
+  alias Zahlungs.{Deposits, Repo, Services, ServiceWallets}
   alias Zahlungs.Accounts.User
   alias Zahlungs.Deposits.Account
   alias Zahlungs.Stores.Store
@@ -51,6 +51,40 @@ defmodule Zahlungs.Deposits.Desk do
   def count_accounts(%User{} = operator, organization_id) do
     with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
          do: {:ok, Repo.aggregate(Account, :count, org_id: organization.id)}
+  end
+
+  @doc """
+  The organization's active stores, by name, that have no active account: they
+  can't sell services through an account of their own.
+  """
+  def stores_without_account(%User{} = operator, organization_id) do
+    with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id) do
+      {:ok,
+       Repo.all(
+         from(s in Store,
+           left_join: a in Account,
+           on: a.id == s.deposit_account_id and a.active,
+           where: s.active and is_nil(a.id),
+           order_by: [s.name, s.id]
+         ),
+         org_id: organization.id
+       )}
+    end
+  end
+
+  @doc """
+  Asks the provider whether the account works, with what is stored:
+  `{:ok, balance}` (nil when it has none to tell), `{:error, message}`,
+  `{:error, :credentials}` when they can't be read, or `{:error, :manual}`.
+  """
+  def check(%User{} = operator, organization_id, id) do
+    with {:ok, account} <- get_account(operator, organization_id, id) do
+      case Deposits.provider(account) do
+        {:ok, adapter, credentials} -> Deposits.ask_balance(adapter, credentials)
+        :manual -> {:error, :manual}
+        {:error, :credentials} -> {:error, :credentials}
+      end
+    end
   end
 
   @doc "One of the organization's accounts."
@@ -114,9 +148,13 @@ defmodule Zahlungs.Deposits.Desk do
   defp parse_id(_id), do: :error
 
   # Runs `fun` with the organization in one transaction; its error undoes it.
+  # Open cashier screens hear of what was changed.
   defp within(operator, organization_id, fun) do
     with {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
-         do: Repo.transaction(fn -> organization |> fun.() |> row_or_rollback() end)
+         {:ok, row} <- Repo.transaction(fn -> organization |> fun.() |> row_or_rollback() end) do
+      Services.announce_selling(organization.id)
+      {:ok, row}
+    end
   end
 
   defp row_or_rollback({:ok, row}), do: row

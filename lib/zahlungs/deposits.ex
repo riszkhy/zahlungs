@@ -159,6 +159,16 @@ defmodule Zahlungs.Deposits do
     end
   end
 
+  @doc """
+  Asks an adapter whether the credentials work: `{:ok, balance}` (nil when it
+  has none to tell) or `{:error, message}`.
+  """
+  def ask_balance(adapter, credentials) do
+    if Code.ensure_loaded?(adapter) and function_exported?(adapter, :balance, 1),
+      do: adapter.balance(credentials),
+      else: with(:ok <- adapter.ping(credentials), do: {:ok, nil})
+  end
+
   ## Entries
 
   @doc """

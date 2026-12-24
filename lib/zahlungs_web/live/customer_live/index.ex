@@ -49,7 +49,19 @@ defmodule ZahlungsWeb.CustomerLive.Index do
   end
 
   def handle_event("save", %{"customer" => params}, socket) do
-    params = AmountInput.typed_params(params, ["credit_limit"])
+    case AmountInput.strict(params["credit_limit"]) do
+      {:ok, limit} when is_map_key(params, "credit_limit") ->
+        save(socket, %{params | "credit_limit" => limit})
+
+      {:ok, _not_sent} ->
+        save(socket, params)
+
+      {:error, message} ->
+        {:noreply, put_flash(socket, :error, "Limit piutang: #{message}.")}
+    end
+  end
+
+  defp save(socket, params) do
     user = socket.assigns.current_user
 
     result =
@@ -146,6 +158,7 @@ defmodule ZahlungsWeb.CustomerLive.Index do
           value={AmountInput.show_whole(@form[:credit_limit].value)}
           label="Limit piutang (0 = tidak boleh berutang)"
           phx-hook="MoneyInput"
+          data-strict
           inputmode="numeric"
         />
         <.input field={@form[:active]} type="checkbox" label="Aktif (boleh berutang)" />

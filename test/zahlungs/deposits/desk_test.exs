@@ -5,12 +5,14 @@ defmodule Zahlungs.Deposits.DeskTest do
   """
   use Zahlungs.DataCase, async: true
 
+  import Ecto.Query, only: [from: 2]
   import Zahlungs.AccountsFixtures
   import Zahlungs.ServicesFixtures
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, Deposits, Repo, Stores}
   alias Zahlungs.Deposits.{Account, Desk}
+  alias Zahlungs.Services.Provider.Sbi.StubClient
 
   setup do
     org = default_org()
@@ -148,6 +150,51 @@ defmodule Zahlungs.Deposits.DeskTest do
 
     assert {:ok, _} = assign.("")
     assert account_of(ctx.store) == nil
+  end
+
+  test "asks the provider for the balance with what is stored", ctx do
+    credentials = %{"member_id" => "MM77", "pin" => "4321", "password" => "kata-sandi-contoh"}
+    account = api_account_fixture(%{provider: "sbi", credentials: credentials})
+    check = fn user, id -> desk(fn -> Desk.check(user, ctx.org.id, id) end) end
+
+    StubClient.expect("balance", {:ok, 200, %{"data" => %{"saldo" => 2_450_000}}})
+    assert {:ok, balance} = check.(ctx.operator, account.id)
+    assert Decimal.equal?(balance, 2_450_000)
+
+    StubClient.expect("balance", {:error, :timeout})
+    assert check.(ctx.operator, account.id) == {:error, "SBI tidak menjawab."}
+
+    # An adapter that can't tell a balance only says it was reached.
+    fake = api_account_fixture()
+    assert {:ok, _balance_or_nil} = check.(ctx.operator, fake.id)
+
+    assert check.(ctx.operator, deposit_account_fixture().id) == {:error, :manual}
+
+    Repo.update_all(from(a in Account, where: a.id == ^account.id), set: [credentials: "rusak"])
+    assert check.(ctx.operator, account.id) == {:error, :credentials}
+
+    {other, theirs, _store} = other_org()
+    assert other.id != ctx.org.id
+    assert check.(ctx.operator, theirs.id) == {:error, :not_found}
+    assert check.(ctx.admin, account.id) == {:error, :not_platform_admin}
+  end
+
+  test "names the active stores that have no active account", ctx do
+    without = fn user -> desk(fn -> Desk.stores_without_account(user, ctx.org.id) end) end
+    names = fn {:ok, stores} -> Enum.map(stores, & &1.name) end
+    second = store_fixture()
+    assert names.(without.(ctx.operator)) == Enum.sort([ctx.store.name, second.name])
+
+    account = deposit_account_fixture()
+    assign_account(ctx.store, account)
+    assert names.(without.(ctx.operator)) == [second.name]
+
+    {:ok, _} = Stores.update_store(second, %{active: false})
+    assert without.(ctx.operator) == {:ok, []}
+
+    change_deposit_account(account, %{active: false})
+    assert names.(without.(ctx.operator)) == [ctx.store.name]
+    assert without.(ctx.admin) == {:error, :not_platform_admin}
   end
 
   test "ids of another organization, or no ids, aren't found", ctx do

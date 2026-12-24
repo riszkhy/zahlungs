@@ -9,6 +9,7 @@ defmodule Zahlungs.CentralServicesTest do
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, CentralServices}
+  alias Zahlungs.Services.CentralCatalog
   alias Zahlungs.Services.Provider.Sbi.StubClient
 
   setup do
@@ -236,6 +237,53 @@ defmodule Zahlungs.CentralServicesTest do
                CentralServices.update_product(operator, product, %{"name" => "Baru"})
 
       assert errors_on(changeset).name == ["produk ini sudah dihapus"]
+    end
+
+    test "stay a bill, or not one, once an organization has priced them", ctx do
+      %{operator: operator} = ctx
+      pulsa = central_product_fixture(operator)
+      bill = central_bill_fixture(operator)
+      to_bill = %{"category" => "tagihan"}
+
+      # Nobody sells it yet: anything goes.
+      {:ok, changed} = CentralServices.update_product(operator, pulsa, to_bill)
+
+      {:ok, pulsa} =
+        CentralServices.update_product(operator, changed, %{
+          "category" => "pulsa",
+          "cost" => "10150"
+        })
+
+      {:ok, admin} = Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = CentralServices.set_source(with_account(operator), default_org().id, "central")
+
+      margins = %{
+        "margin_type" => "amount",
+        "margin_value" => "1500",
+        "bill_fee" => "1500",
+        "price_rounding" => "0"
+      }
+
+      {:ok, 2} = CentralCatalog.set_margins(admin, [pulsa.id, bill.id], margins)
+
+      for {product, category} <- [{pulsa, "tagihan"}, {bill, "pulsa"}] do
+        attrs = %{"category" => category, "cost" => "10150"}
+        assert {:error, changeset} = CentralServices.update_product(operator, product, attrs)
+        assert [message] = errors_on(changeset).category
+        assert message =~ "Buat produk baru"
+        {:ok, same} = CentralServices.get_product(operator, product.id)
+        assert same.category == product.category
+      end
+
+      data = %{"category" => "paket_data", "name" => "Data Contoh"}
+
+      assert {:ok, %{category: "paket_data"}} =
+               CentralServices.update_product(operator, pulsa, data)
+    end
+
+    defp with_account(operator) do
+      central_account_fixture(operator)
+      operator
     end
 
     test "forget what SBI said about another code", %{operator: operator} do

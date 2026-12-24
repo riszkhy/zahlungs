@@ -84,18 +84,12 @@ defmodule Zahlungs.CentralServices do
   def check(%User{} = operator) do
     with {:ok, %Account{} = account} <- get_account(operator),
          {:ok, adapter, credentials} <- connection(account) do
-      ask_balance(adapter, credentials)
+      Deposits.ask_balance(adapter, credentials)
     else
       {:ok, nil} -> {:error, :no_account}
       {:error, :credentials} -> {:error, "Kredensial tidak bisa dibaca. Isi ulang kredensialnya."}
       error -> error
     end
-  end
-
-  defp ask_balance(adapter, credentials) do
-    if Code.ensure_loaded?(adapter) and function_exported?(adapter, :balance, 1),
-      do: adapter.balance(credentials),
-      else: with(:ok <- adapter.ping(credentials), do: {:ok, nil})
   end
 
   ## Which organizations use it
@@ -131,19 +125,22 @@ defmodule Zahlungs.CentralServices do
   def set_source(%User{} = operator, organization_id, source) when source in ["own", "central"] do
     with {:ok, account} <- get_account(operator),
          {:ok, organization} <- ServiceWallets.get_organization(operator, organization_id),
-         :ok <- if(source == "central" and is_nil(account), do: {:error, :no_account}, else: :ok) do
-      Repo.transaction(fn ->
-        Organization
-        |> where([o], o.id == ^organization.id)
-        |> lock("FOR UPDATE")
-        |> Repo.one!()
-        |> switch(source, operator)
-      end)
+         :ok <- if(source == "central" and is_nil(account), do: {:error, :no_account}, else: :ok),
+         {:ok, {before, organization}} <- lock_and_switch(organization, source, operator) do
+      if before != source, do: Services.announce_selling(organization.id)
+      {:ok, organization}
     end
   end
 
   def set_source(%User{} = operator, _organization_id, _source) do
     with :ok <- check_operator(operator), do: {:error, :invalid}
+  end
+
+  defp lock_and_switch(%Organization{id: id}, source, operator) do
+    Repo.transaction(fn ->
+      organization = Repo.one!(from o in Organization, where: o.id == ^id, lock: "FOR UPDATE")
+      {organization.service_source, switch(organization, source, operator)}
+    end)
   end
 
   defp switch(%Organization{service_source: source} = organization, source, _operator),
@@ -238,12 +235,50 @@ defmodule Zahlungs.CentralServices do
          do: %Product{} |> Product.changeset(attrs) |> Repo.insert()
   end
 
+  @doc """
+  Changes a product. Once an organization has priced it, a bill stays one and
+  another product never becomes one: their margins are kept in other fields, so
+  it would be sold with a fee of Rp 0.
+  """
   def update_product(%User{} = operator, %Product{} = product, attrs) do
     with :ok <- check_operator(operator) do
-      product
-      |> Product.changeset(attrs)
-      |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
+      Repo.transaction(fn -> update_locked(product, attrs) end)
     end
+  end
+
+  defp update_locked(product, attrs) do
+    product
+    |> Product.changeset(attrs)
+    |> keep_bill_or_not(product)
+    |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
+    |> case do
+      {:ok, product} -> product
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
+  end
+
+  defp keep_bill_or_not(changeset, product) do
+    bill? = Product.bill?(Ecto.Changeset.apply_changes(changeset))
+
+    if bill? != Product.bill?(product) and priced?(product) do
+      Ecto.Changeset.add_error(
+        changeset,
+        :category,
+        "sudah diberi harga oleh usaha, jadi tidak bisa ditukar antara tagihan dan bukan tagihan. " <>
+          "Buat produk baru."
+      )
+    else
+      changeset
+    end
+  end
+
+  # With the product's row locked: an organization pricing it now waits.
+  defp priced?(%Product{id: id}) do
+    Repo.one(from p in Product, where: p.id == ^id, select: p.id, lock: "FOR UPDATE")
+
+    Repo.exists?(from(l in Services.Product, where: l.central_product_id == ^id),
+      skip_org_id: true
+    )
   end
 
   @doc """
