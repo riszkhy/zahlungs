@@ -15,6 +15,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
     {:ok,
      socket
      |> assign(search: "", category_id: "", active_filter: "", kind_filter: "", scanning: false)
+     |> assign(:menu_options?, Zahlungs.Stores.any_coffee?())
      |> assign(page: 1, per_page: @per_page)
      |> assign(:category_options, Catalog.category_options())
      |> load_products()}
@@ -184,6 +185,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
       <:subtitle>Kelola produk (khusus admin)</:subtitle>
       <:actions>
         <.link patch={~p"/categories"} class="btn btn-sm btn-link">Categories</.link>
+        <.link :if={@menu_options?} navigate={~p"/products/options"} class="btn btn-sm btn-link">Pilihan menu</.link>
         <.link patch={~p"/products/new"}>
           <.button>New Product</.button>
         </.link>

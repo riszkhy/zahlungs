@@ -323,7 +323,11 @@ defmodule Zahlungs.Catalog do
 
   defp put_option_groups(product, changeset, group_ids) do
     with {:error, message} <- Zahlungs.MenuOptions.attach(product, group_ids),
-         do: {:error, Ecto.Changeset.add_error(changeset, :option_group_ids, message)}
+         do:
+           {:error,
+            changeset
+            |> Ecto.Changeset.add_error(:option_group_ids, message)
+            |> Map.put(:action, :validate)}
   end
 
   # A menu product turned goods again starts at zero in every store: the rows

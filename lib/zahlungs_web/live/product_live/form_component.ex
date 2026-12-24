@@ -1,7 +1,7 @@
 defmodule ZahlungsWeb.ProductLive.FormComponent do
   use ZahlungsWeb, :live_component
 
-  alias Zahlungs.Catalog
+  alias Zahlungs.{Catalog, MenuOptions}
   alias ZahlungsWeb.AmountInput
 
   @impl true
@@ -117,6 +117,27 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
             Stok diatur per toko: pilih satu toko di menu atas untuk mengubahnya.
           </p>
         </div>
+
+        <%!-- The option groups the cashier is asked about (Pilihan menu). --%>
+        <fieldset :if={menu?(@form) and @option_groups != []} class="mt-4">
+          <legend class="block text-sm font-semibold leading-6 text-zinc-800">Pilihan</legend>
+          <input type="hidden" name="product[option_group_ids][]" value="" />
+          <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+            <label :for={group <- @option_groups} class="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="product[option_group_ids][]"
+                value={group.id}
+                checked={group.id in @option_group_ids}
+              />
+              <span>
+                {group.name}
+                <span class="text-gray-500">({MenuOptions.label(group.options)})</span>
+              </span>
+            </label>
+          </div>
+          <.error :for={{:option_group_ids, error} <- @form.errors}>{translate_error(error)}</.error>
+        </fieldset>
 
         <.input
           field={@form[:category_id]}
@@ -250,12 +271,31 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
      |> assign(assigns)
      |> assign(:category_options, Catalog.category_options())
      |> assign(:supplier_options, Catalog.supplier_options())
+     |> assign_new(:option_groups, fn -> MenuOptions.list_groups() end)
+     |> assign_new(:option_group_ids, fn -> group_ids(product) end)
      |> assign_new(:scanning, fn -> false end)
      |> assign_new(:remove_photo, fn -> false end)
      |> assign_new(:pending_photo, fn -> nil end)
      |> allow_photo_upload()
      |> assign(:form, to_form(Catalog.change_product(product)))}
   end
+
+  defp group_ids(%{id: nil}), do: []
+
+  defp group_ids(%{id: id}),
+    do: [id] |> MenuOptions.groups_for() |> Map.get(id, []) |> Enum.map(& &1.id)
+
+  # The ticked groups, as far as the form showed them.
+  defp read_groups(socket, %{"option_group_ids" => ids}) when is_list(ids) do
+    ids = for id <- ids, is_binary(id), {id, ""} <- [Integer.parse(id)], do: id
+    assign(socket, :option_group_ids, ids)
+  end
+
+  defp read_groups(socket, _params), do: socket
+
+  # nil leaves them as they are: the form had none to show.
+  defp chosen_groups(%{option_groups: []}), do: nil
+  defp chosen_groups(%{option_group_ids: ids}), do: ids
 
   # One photo, checked again by its bytes when saved (Catalog.Photos).
   defp allow_photo_upload(socket) do
@@ -312,6 +352,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   @impl true
   def handle_event("validate", %{"product" => params} = unsigned, socket) do
+    socket = read_groups(socket, params)
     {params, unclear} = read_money(params)
     params = recalculate(params, unsigned["_target"])
     socket = assign_changeset(socket, params, unclear)
@@ -325,6 +366,8 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
   end
 
   def handle_event("save", %{"product" => params}, socket) do
+    socket = read_groups(socket, params)
+
     case read_money(params) do
       {params, []} -> save(socket, params)
       {params, unclear} -> {:noreply, assign_changeset(socket, params, unclear)}
@@ -447,7 +490,8 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   defp save_product(socket, :edit, params, photo) do
     case Catalog.update_product(socket.assigns.scope, socket.assigns.product, params,
-           photo: photo
+           photo: photo,
+           option_group_ids: chosen_groups(socket.assigns)
          ) do
       {:ok, product} ->
         notify_parent({:saved, product})
@@ -464,7 +508,10 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
   end
 
   defp save_product(socket, :new, params, photo) do
-    case Catalog.create_product(socket.assigns.scope, params, photo: photo) do
+    case Catalog.create_product(socket.assigns.scope, params,
+           photo: photo,
+           option_group_ids: chosen_groups(socket.assigns)
+         ) do
       {:ok, product} ->
         notify_parent({:saved, product})
 
