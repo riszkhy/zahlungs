@@ -296,25 +296,34 @@ defmodule Zahlungs.Catalog do
   @doc """
   Creates a product. A `stock` attribute becomes the stock in the scope's
   store; the product starts at zero everywhere else.
+
+  `opts`: `photo:` (see `Zahlungs.Catalog.Photos`) and `option_group_ids:`, the
+  option groups of a menu product (nil = as they are; goods have none).
   """
   def create_product(%Scope{} = scope, attrs \\ %{}, opts \\ []) do
     %Product{}
     |> Product.changeset(maybe_put_sku(attrs))
-    |> save_with_photo(scope, &Repo.insert/1, opts[:photo], nil)
+    |> save_with_photo(scope, &Repo.insert/1, opts, nil)
   end
 
   # Saves the product and, when the changeset sets `stock`, writes it for the
-  # scope's store — both or neither.
-  defp save_with_stock(changeset, scope, save) do
+  # scope's store, with its option groups — all or nothing.
+  defp save_with_stock(changeset, scope, save, group_ids) do
     Repo.transaction(fn ->
       with {:ok, product} <- save.(changeset),
            :ok <- reset_stock_back_to_goods(product, changeset),
-           :ok <- put_stock(scope, product, changeset) do
+           :ok <- put_stock(scope, product, changeset),
+           :ok <- put_option_groups(product, changeset, group_ids) do
         product
       else
         {:error, reason} -> Repo.rollback(reason)
       end
     end)
+  end
+
+  defp put_option_groups(product, changeset, group_ids) do
+    with {:error, message} <- Zahlungs.MenuOptions.attach(product, group_ids),
+         do: {:error, Ecto.Changeset.add_error(changeset, :option_group_ids, message)}
   end
 
   # A menu product turned goods again starts at zero in every store: the rows
@@ -379,7 +388,7 @@ defmodule Zahlungs.Catalog do
   def update_product(%Scope{} = scope, %Product{} = product, attrs, opts \\ []) do
     product
     |> Product.changeset(attrs)
-    |> save_with_photo(scope, &Repo.update/1, opts[:photo], product.image_url)
+    |> save_with_photo(scope, &Repo.update/1, opts, product.image_url)
   end
 
   # The product's photo (`opts[:photo]`): `{:upload, bytes}` stores a new file
@@ -387,19 +396,19 @@ defmodule Zahlungs.Catalog do
   # attrs (a typed link, or nothing). The new file is written before the save
   # and removed again if the save fails; the old one goes only after the save,
   # so a failure never leaves a file behind or loses the photo it had.
-  defp save_with_photo(changeset, scope, save, photo, old) do
+  defp save_with_photo(changeset, scope, save, opts, old) do
     org_id = Ecto.Changeset.get_field(changeset, :organization_id) || Repo.get_org_id()
 
-    with {:ok, changeset, new} <- apply_photo(changeset, photo, org_id) do
+    with {:ok, changeset, new} <- apply_photo(changeset, opts[:photo], org_id) do
       changeset
-      |> save_or_discard(scope, save, new, org_id)
+      |> save_or_discard(scope, save, opts[:option_group_ids], new, org_id)
       |> tidy_photos(old, new, org_id)
     end
   end
 
   # A save that crashes takes the new file with it, like one that is refused.
-  defp save_or_discard(changeset, scope, save, new, org_id) do
-    save_with_stock(changeset, scope, save)
+  defp save_or_discard(changeset, scope, save, group_ids, new, org_id) do
+    save_with_stock(changeset, scope, save, group_ids)
   rescue
     error ->
       Photos.delete(new, org_id)
