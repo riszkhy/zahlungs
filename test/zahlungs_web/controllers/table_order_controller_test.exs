@@ -38,7 +38,7 @@ defmodule ZahlungsWeb.TableOrderControllerTest do
     assert html =~ "Meja 2"
     assert html =~ "Kopi Susu"
     refute html =~ "Air Mineral Contoh"
-    assert html =~ ~s(name="items[#{ctx.menu.id}]")
+    assert html =~ ~s(name="items[#{ctx.menu.id}][quantity]")
   end
 
   test "closed when no cashier has a shift open", %{conn: conn} = ctx do
