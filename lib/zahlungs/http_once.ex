@@ -1,7 +1,8 @@
 defmodule Zahlungs.HttpOnce do
   @moduledoc """
   One HTTP request over its own connection, sent exactly once and within a time
-  limit that covers all of it, from connecting to the last byte.
+  limit that covers all of it, from connecting to the last byte, also when the
+  caller is gone before the answer comes.
 
   OTP's `:httpc` can't promise that: on a 503 with a short `Retry-After` it
   waits and sends the request again by itself, for as long as the server says
@@ -23,12 +24,17 @@ defmodule Zahlungs.HttpOnce do
     timeout = Keyword.fetch!(opts, :timeout)
 
     # A process of its own: stopping it at the limit ends whatever it waits for
-    # and closes the connection.
+    # and closes the connection. It has the limit set on itself too, for when the
+    # caller is gone by then.
     {pid, monitor} =
-      spawn_monitor(fn -> exit({:answer, exchange(method, url, headers, body, opts)}) end)
+      spawn_monitor(fn ->
+        {:ok, _timer} = :timer.kill_after(timeout)
+        exit({:answer, exchange(method, url, headers, body, opts)})
+      end)
 
     receive do
       {:DOWN, ^monitor, :process, ^pid, {:answer, answer}} -> answer
+      {:DOWN, ^monitor, :process, ^pid, :killed} -> {:error, :timeout}
       {:DOWN, ^monitor, :process, ^pid, _crash} -> {:error, :network}
     after
       timeout ->

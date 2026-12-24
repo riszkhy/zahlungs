@@ -125,6 +125,22 @@ defmodule Zahlungs.HttpOnceTest do
     refute_received _anything
   end
 
+  test "the limit holds when the caller is gone and the server never answers" do
+    test = self()
+
+    url =
+      serve(fn socket, _request ->
+        send(test, {:connection, :gen_tcp.recv(socket, 0, 3_000)})
+      end)
+
+    caller = spawn(fn -> get(url, timeout: 500) end)
+    assert_receive {:request, _request}, 2_000
+    Process.exit(caller, :kill)
+
+    assert_receive {:connection, connection}, 4_000
+    assert connection == {:error, :closed}
+  end
+
   test "nobody listening" do
     # Windows takes about two seconds to say so.
     assert get("http://127.0.0.1:1", timeout: 8_000) == {:error, :network}
