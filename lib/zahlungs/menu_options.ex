@@ -315,6 +315,22 @@ defmodule Zahlungs.MenuOptions do
   def extra(choices, field) when field in [:price, :cost],
     do: Enum.reduce(choices, Decimal.new(0), &Decimal.add(&2, Map.fetch!(&1, field)))
 
+  @doc "What the cheapest answer to every \"Pilih satu\" group adds to the price."
+  def cheapest(groups) do
+    for(%{kind: "one"} = group <- offered(groups), do: group |> prices() |> Enum.min(Decimal))
+    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+  end
+
+  @doc "Whether some choice costs more than `cheapest/1`."
+  def dearer?(groups) do
+    Enum.any?(offered(groups), fn group ->
+      least = if group.kind == "one", do: group |> prices() |> Enum.min(Decimal), else: 0
+      Enum.any?(prices(group), &Decimal.gt?(&1, least))
+    end)
+  end
+
+  defp prices(group), do: Enum.map(group.options, & &1.price)
+
   @doc ~S'The choices as people read them: `"Besar, Extra shot"`.'
   def label(choices), do: Enum.map_join(choices, ", ", & &1.name)
 
