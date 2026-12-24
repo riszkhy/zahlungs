@@ -251,8 +251,8 @@ const shrinkPhoto = (file, maxSide) => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(file)
   const img = new Image()
 
-  img.onload = () => {
-    URL.revokeObjectURL(url)
+  // What goes wrong in here must settle the promise: a form waits for it.
+  const draw = () => {
     const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
     const canvas = document.createElement("canvas")
     canvas.width = Math.round(img.width * scale)
@@ -268,6 +268,11 @@ const shrinkPhoto = (file, maxSide) => new Promise((resolve, reject) => {
     }, "image/jpeg", 0.85)
   }
 
+  img.onload = () => {
+    URL.revokeObjectURL(url)
+    try { draw() } catch (error) { reject(error) }
+  }
+
   img.onerror = () => {
     URL.revokeObjectURL(url)
     reject(new Error("not an image"))
@@ -276,26 +281,63 @@ const shrinkPhoto = (file, maxSide) => new Promise((resolve, reject) => {
   img.src = url
 })
 
+// While a photo is being shrunk its form can't be sent: LiveView only waits for
+// photos it already has, so the form would go without this one. The submit
+// buttons say so (CSS on data-preparing); the marks are set through js(), which
+// keeps them when the server redraws the button meanwhile.
 Hooks.PhotoResize = {
   mounted() {
     this.picker = this.el.querySelector("[data-photo-picker]")
     if (!this.picker) return
 
+    this.preparing = 0
+    this.form = this.el.closest("form")
+
+    this.onSubmit = event => {
+      if (this.preparing === 0) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+
     this.onPick = () => {
       const file = this.picker.files && this.picker.files[0]
       if (!file) return
 
+      this.prepare(1)
+
       shrinkPhoto(file, Number(this.el.dataset.maxSide) || PHOTO_MAX_SIDE)
         .catch(() => file)
         .then(photo => this.upload(this.el.dataset.upload, [photo]))
-        .finally(() => { this.picker.value = "" })
+        .finally(() => {
+          this.picker.value = ""
+          this.prepare(-1)
+        })
     }
 
     this.picker.addEventListener("change", this.onPick)
+    if (this.form) this.form.addEventListener("submit", this.onSubmit, true)
+  },
+
+  prepare(change) {
+    this.preparing += change
+    if (!this.form) return
+
+    // Also the buttons outside the form that name it (form="...").
+    Array.from(this.form.elements).filter(el => el.type === "submit").forEach(button => {
+      if (this.preparing > 0) {
+        this.js().setAttribute(button, "data-preparing", "Menyiapkan foto...")
+        this.js().setAttribute(button, "aria-disabled", "true")
+      } else {
+        this.js().removeAttribute(button, "data-preparing")
+        this.js().removeAttribute(button, "aria-disabled")
+      }
+    })
   },
 
   destroyed() {
-    if (this.picker) this.picker.removeEventListener("change", this.onPick)
+    if (!this.picker) return
+    this.picker.removeEventListener("change", this.onPick)
+    if (this.form) this.form.removeEventListener("submit", this.onSubmit, true)
   }
 }
 

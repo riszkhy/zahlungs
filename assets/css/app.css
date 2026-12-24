@@ -74,6 +74,23 @@
   opacity: 0;
 }
 
+/* A submit button while its form's photo is being shrunk (PhotoResize hook):
+   its own words give way to the attribute's. */
+button[data-preparing] {
+  /* .btn.btn-primary sets its own size, more specifically. */
+  font-size: 0 !important;
+  gap: 0;
+  opacity: 0.38;
+  pointer-events: none;
+}
+button[data-preparing] > * {
+  display: none;
+}
+button[data-preparing]::after {
+  content: attr(data-preparing);
+  font-size: 0.875rem;
+}
+
 /* For Phoenix Live reload script */
 [hidden] {
   display: none;

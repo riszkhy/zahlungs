@@ -242,16 +242,18 @@ defmodule Zahlungs.CentralServices do
   """
   def update_product(%User{} = operator, %Product{} = product, attrs) do
     with :ok <- check_operator(operator) do
-      Repo.transaction(fn ->
-        product
-        |> Product.changeset(attrs)
-        |> keep_bill_or_not(product)
-        |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
-        |> case do
-          {:ok, product} -> product
-          {:error, changeset} -> Repo.rollback(changeset)
-        end
-      end)
+      Repo.transaction(fn -> update_locked(product, attrs) end)
+    end
+  end
+
+  defp update_locked(product, attrs) do
+    product
+    |> Product.changeset(attrs)
+    |> keep_bill_or_not(product)
+    |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
+    |> case do
+      {:ok, product} -> product
+      {:error, changeset} -> Repo.rollback(changeset)
     end
   end
 
