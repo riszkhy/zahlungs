@@ -16,11 +16,14 @@ defmodule Zahlungs.Sales.SaleItem do
     # Did this line take units out of stock (goods)? Copied at sale time, so a
     # return or void puts back only what was taken, whatever the product is now.
     field :stocked, :boolean, default: true
+    # What the customer asked for with a menu item ("es sedikit").
+    field :note, :string
 
     belongs_to :sale, Zahlungs.Sales.Sale
     belongs_to :product, Zahlungs.Catalog.Product
     belongs_to :supplier, Zahlungs.Catalog.Supplier
     belongs_to :promotion, Zahlungs.Promotions.Promotion
+    has_many :options, Zahlungs.Sales.SaleItemOption, preload_order: [asc: :id]
 
     timestamps()
   end
@@ -40,7 +43,8 @@ defmodule Zahlungs.Sales.SaleItem do
       :discount,
       :promotion_id,
       :promotion_name,
-      :stocked
+      :stocked,
+      :note
     ])
     |> validate_required([:quantity, :unit_price, :line_total])
     |> validate_number(:quantity, greater_than: 0)

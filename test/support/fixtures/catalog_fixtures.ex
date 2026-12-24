@@ -49,9 +49,6 @@ defmodule Zahlungs.CatalogFixtures do
     attrs = Map.new(attrs)
     {products, attrs} = Map.pop(attrs, :products, [])
 
-    {:ok, admin} =
-      Zahlungs.Accounts.set_user_role(Zahlungs.AccountsFixtures.user_fixture(), "admin")
-
     options =
       attrs
       |> Map.get(:options, [{"Reguler", 0, 0}, {"Besar", 5000, 2000}])
@@ -62,7 +59,7 @@ defmodule Zahlungs.CatalogFixtures do
 
     {:ok, group} =
       Zahlungs.MenuOptions.save_group(
-        admin,
+        group_admin(),
         %Zahlungs.MenuOptions.Group{},
         %{name: "Grup #{System.unique_integer([:positive])}", kind: "one"}
         |> Map.merge(attrs)
@@ -70,6 +67,15 @@ defmodule Zahlungs.CatalogFixtures do
       )
 
     group
+  end
+
+  # One admin per test is enough to save its groups.
+  defp group_admin do
+    Process.get(:option_group_admin) ||
+      Zahlungs.AccountsFixtures.user_fixture()
+      |> Zahlungs.Accounts.set_user_role("admin")
+      |> elem(1)
+      |> tap(&Process.put(:option_group_admin, &1))
   end
 
   @doc "The id of a group's option by its name."
