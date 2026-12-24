@@ -86,7 +86,7 @@ defmodule ZahlungsWeb.DepositLiveTest do
 
       socket = event(socket, "fetch_balance", %{})
       rendered = html(socket)
-      assert rendered =~ ~s(value="1000000")
+      assert rendered =~ ~s(value="1.000.000")
       assert rendered =~ "Selisih Rp 100.000,00"
     end
 
@@ -197,6 +197,37 @@ defmodule ZahlungsWeb.DepositLiveTest do
       })
 
       assert Decimal.equal?(Deposits.estimated_balance(account), Decimal.new("250000"))
+    end
+
+    test "unclear amounts are refused, not read as others", %{admin: admin, account: account} do
+      socket = show(admin, account)
+      topup = %{"amount" => "250000.00", "source" => "outside", "note" => ""}
+      refused = event(socket, "topup", %{"topup" => topup})
+      assert flash(refused, :error) == "Jumlah: tulis seperti 1.500.000."
+
+      actual = %{"actual_balance" => "250000.00", "note" => ""}
+      refused = event(socket, "reconcile_preview", actual)
+      refute html(refused) =~ "Selisih"
+      assert html(refused) =~ ~s(value="250000.00")
+      refused = event(refused, "reconcile", actual)
+      assert flash(refused, :error) == "Saldo: tulis seperti 1.500.000."
+      assert Decimal.equal?(Deposits.estimated_balance(account), 0)
+    end
+
+    test "the provider's balance, cents and all, can be saved as shown" do
+      admin = admin_fixture()
+      credentials = %{"member_id" => "MM77", "pin" => "4321", "password" => "kata-sandi-contoh"}
+      account = api_account_fixture(%{provider: "sbi", credentials: credentials})
+      answer = {:ok, 200, %{"data" => %{"saldo" => "250000.50"}}}
+      Zahlungs.Services.Provider.Sbi.StubClient.expect("balance", answer)
+
+      socket = admin |> show(account) |> event("fetch_balance")
+      [field] = Regex.run(~r/<input[^>]*name="actual_balance"[^>]*>/, html(socket))
+      [_, shown] = Regex.run(~r/value="([^"]*)"/, field)
+      assert shown == "250.000,50"
+
+      event(socket, "reconcile", %{"actual_balance" => shown, "note" => ""})
+      assert Decimal.equal?(Deposits.estimated_balance(account), Decimal.new("250000.50"))
     end
 
     test "the drawer is offered only to an admin with an open shift", %{

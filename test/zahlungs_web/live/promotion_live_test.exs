@@ -106,6 +106,30 @@ defmodule ZahlungsWeb.PromotionLiveTest do
     end
   end
 
+  test "an unclear rupiah value is refused, not read as another" do
+    product = product_fixture()
+    name = "Promo #{System.unique_integer([:positive])}"
+    today = Date.to_iso8601(LocalTime.today(default_store()))
+
+    socket =
+      PromotionLive.Index
+      |> mount_live(admin(), action: :new)
+      |> event("add_product", %{"id" => product.id})
+      |> event("save", %{
+        "promotion" => %{
+          "name" => name,
+          "kind" => "amount",
+          "value" => "1500.00",
+          "starts_on" => today,
+          "ends_on" => today,
+          "all_stores" => "true"
+        }
+      })
+
+    assert flash(socket, :error) == "Nilai: tulis seperti 1.500.000."
+    refute Enum.any?(Promotions.list_promotions(), &(&1.promotion.name == name))
+  end
+
   test "a promotion without a target stays on the form" do
     socket =
       PromotionLive.Index

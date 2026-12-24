@@ -30,13 +30,14 @@ defmodule ZahlungsWeb.CustomerLive.Show do
   end
 
   def handle_event("refund_overpayment", %{"amount" => amount}, socket) do
-    case Customers.refund_overpayment(
-           socket.assigns.current_user,
-           socket.assigns.customer.id,
-           AmountInput.parse(amount)
-         ) do
-      {:ok, _movement} ->
-        {:noreply, socket |> put_flash(:info, "Kelebihan bayar dikembalikan.") |> load()}
+    %{current_user: user, customer: customer} = socket.assigns
+
+    with {:ok, amount} <- AmountInput.strict(amount),
+         {:ok, _movement} <- Customers.refund_overpayment(user, customer.id, amount) do
+      {:noreply, socket |> put_flash(:info, "Kelebihan bayar dikembalikan.") |> load()}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Jumlah: #{message}.")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
@@ -112,6 +113,7 @@ defmodule ZahlungsWeb.CustomerLive.Show do
             name="amount"
             value={AmountInput.show_whole(Decimal.abs(@balance))}
             phx-hook="MoneyInput"
+            data-strict
             inputmode="numeric"
             required
             class="form-control"

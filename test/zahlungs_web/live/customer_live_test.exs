@@ -109,6 +109,20 @@ defmodule ZahlungsWeb.CustomerLiveTest do
       assert Decimal.equal?(Customers.get_customer!(customer.id).credit_limit, 1_500_000)
     end
 
+    test "an unclear limit is refused, not read as another" do
+      name = "Pelanggan #{System.unique_integer([:positive])}"
+      params = %{"name" => name, "credit_limit" => "1500000.00", "active" => "true"}
+
+      socket =
+        CustomerLive.Index
+        |> mount_live(admin(), action: :new)
+        |> event("save", %{"customer" => params})
+
+      assert flash(socket, :error) == "Limit piutang: tulis seperti 1.500.000."
+      assert html(socket) =~ "data-strict"
+      refute Enum.any?(Customers.list_customers(), &(&1.name == name))
+    end
+
     test "an invalid customer stays on the form with its error" do
       socket =
         CustomerLive.Index
@@ -183,6 +197,12 @@ defmodule ZahlungsWeb.CustomerLiveTest do
       assert field =~ ~s(value="20.000")
       assert field =~ ~s(type="text")
       assert field =~ ~s(phx-hook="MoneyInput")
+
+      assert field =~ "data-strict"
+
+      unclear = event(socket, "refund_overpayment", %{"amount" => "150.00"})
+      assert flash(unclear, :error) == "Jumlah: tulis seperti 1.500.000."
+      assert Decimal.equal?(Customers.balance(ctx.customer), Decimal.new("-20000"))
 
       refused = event(socket, "refund_overpayment", %{"amount" => "20.001"})
       assert flash(refused, :error) =~ "Melebihi"

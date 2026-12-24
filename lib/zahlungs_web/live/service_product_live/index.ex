@@ -64,28 +64,14 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
   end
 
   def handle_event("validate", %{"product" => params}, socket) do
-    {:noreply, change(socket, typed(params), :validate)}
+    {params, unclear} = typed(params)
+    {:noreply, change(socket, params, :validate, unclear)}
   end
 
   def handle_event("save", %{"product" => params}, socket) do
-    params = typed(params)
-
-    result =
-      case socket.assigns.product do
-        %Product{id: nil} -> Services.create_product(params)
-        product -> Services.update_product(product, params)
-      end
-
-    case result do
-      {:ok, product} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Produk layanan #{product.name} disimpan.")
-         |> load_products()
-         |> push_patch(to: ~p"/admin/services")}
-
-      {:error, changeset} ->
-        {:noreply, socket |> assign(:form, to_form(changeset)) |> assign_preview(changeset)}
+    case typed(params) do
+      {params, unclear} when unclear == %{} -> save(socket, params)
+      {params, unclear} -> {:noreply, change(socket, params, :validate, unclear)}
     end
   end
 
@@ -155,24 +141,77 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
      socket |> put_flash(:info, "Produk layanan #{product.name} dihapus.") |> load_products()}
   end
 
-  # The amounts as typed ("10.150") → plain numbers; the margin by its kind.
-  defp typed(params) do
-    params = AmountInput.typed_params(params, ["cost", "api_extra_fee"])
+  defp save(socket, params) do
+    result =
+      case socket.assigns.product do
+        %Product{id: nil} -> Services.create_product(params)
+        product -> Services.update_product(product, params)
+      end
 
-    case params do
-      %{"margin_value" => value} ->
-        %{params | "margin_value" => AmountInput.typed(value, params["margin_type"])}
+    case result do
+      {:ok, product} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Produk layanan #{product.name} disimpan.")
+         |> load_products()
+         |> push_patch(to: ~p"/admin/services")}
 
-      _ ->
-        params
+      {:error, changeset} ->
+        {:noreply,
+         socket
+         |> assign(form: to_form(changeset), unclear: %{})
+         |> assign_preview(changeset)}
     end
   end
 
-  defp change(socket, params, action \\ nil) do
+  # The amounts as typed ("10.150") → plain numbers, the margin by its kind; and
+  # the fields that aren't clearly an amount, with their text and what is wrong.
+  defp typed(params) do
+    percent? = params["margin_type"] == "percent"
+
+    Enum.reduce(~w(cost margin_value api_extra_fee)a, {params, %{}}, fn field,
+                                                                        {params, unclear} ->
+      key = to_string(field)
+
+      case read_amount(params[key], percent? and field == :margin_value) do
+        :none ->
+          {params, unclear}
+
+        {:ok, plain} ->
+          {Map.put(params, key, plain), unclear}
+
+        {:error, message} ->
+          {Map.put(params, key, ""), Map.put(unclear, field, {params[key], message})}
+      end
+    end)
+  end
+
+  defp read_amount(nil, _percent?), do: :none
+  defp read_amount(value, true), do: {:ok, AmountInput.typed(value, "percent")}
+  defp read_amount(value, false), do: AmountInput.strict(value)
+
+  defp change(socket, params, action \\ nil, unclear \\ %{}) do
     changeset = Services.change_product(socket.assigns.product, params)
     changeset = if action, do: Map.put(changeset, :action, action), else: changeset
 
-    socket |> assign(:form, to_form(changeset)) |> assign_preview(changeset)
+    changeset =
+      Enum.reduce(unclear, changeset, fn {field, {_typed, message}}, changeset ->
+        Ecto.Changeset.add_error(
+          %{changeset | errors: Keyword.delete(changeset.errors, field)},
+          field,
+          message
+        )
+      end)
+
+    socket |> assign(form: to_form(changeset), unclear: unclear) |> assign_preview(changeset)
+  end
+
+  # What the field shows: text that isn't clearly an amount stays as typed.
+  defp shown(form, unclear, field, kind \\ "amount") do
+    case unclear do
+      %{^field => {typed, _message}} -> typed
+      _ -> AmountInput.show(form[field].value, kind)
+    end
   end
 
   # The price as the form stands, when the numbers make one.
@@ -420,7 +459,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
           field={@form[:cost]}
           type="text"
           inputmode="decimal"
-          value={AmountInput.show(@form[:cost].value)}
+          value={shown(@form, @unclear, :cost)}
           label={if bill_form?(@form), do: "Biaya penyedia (Rp, di atas tagihan)", else: "Modal (Rp, yang dipotong penyedia)"}
         />
         <.input field={@form[:margin_type]} type="select" label="Jenis margin" options={[{"Rupiah", "amount"}, {"Persen", "percent"}]} />
@@ -428,7 +467,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
           field={@form[:margin_value]}
           type="text"
           inputmode="decimal"
-          value={AmountInput.show(@form[:margin_value].value, to_string(@form[:margin_type].value))}
+          value={shown(@form, @unclear, :margin_value, to_string(@form[:margin_type].value))}
           label={if bill_form?(@form), do: "Biaya admin ke pelanggan", else: "Margin"}
         />
         <.input
@@ -436,7 +475,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
           field={@form[:api_extra_fee]}
           type="text"
           inputmode="decimal"
-          value={AmountInput.show(@form[:api_extra_fee].value)}
+          value={shown(@form, @unclear, :api_extra_fee)}
           label="Biaya tambahan toko (akun API), per bulan di atas total penyedia"
         />
         <div :if={bill_form?(@form)}>

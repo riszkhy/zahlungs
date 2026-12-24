@@ -440,6 +440,22 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
       assert Decimal.equal?(saved.api_extra_fee, 2500)
     end
 
+    test "an unclear amount is told, kept as typed and not saved", %{socket: socket} do
+      name = "Pulsa #{System.unique_integer([:positive])}"
+      typed = %{@pulsa | "cost" => "10150.00"} |> Map.put("name", name)
+
+      for name <- ~w(validate save) do
+        rendered = socket |> event(name, %{"product" => typed}) |> html()
+        assert rendered =~ "tulis seperti 1.500.000"
+        assert rendered =~ ~s(value="10150.00")
+      end
+
+      refute Enum.any?(Services.list_products(), &(&1.name == name))
+
+      fixed = event(socket, "save", %{"product" => %{typed | "cost" => "10.150,00"}})
+      assert flash(fixed, :info) =~ "disimpan"
+    end
+
     test "a percent margin keeps its decimals, with a dot or a comma", %{socket: socket} do
       for margin <- ["2.5", "2,5"] do
         name = "Pulsa #{System.unique_integer([:positive])}"
@@ -454,7 +470,7 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
     test "a negative amount is refused, not turned positive", %{socket: socket} do
       socket = event(socket, "save", %{"product" => %{@pulsa | "cost" => "-10.150"}})
 
-      assert html(socket) =~ "tidak boleh negatif"
+      assert html(socket) =~ "isi tanpa tanda minus"
       assert is_nil(live_redirect(socket))
     end
 

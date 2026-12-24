@@ -91,11 +91,44 @@ defmodule ZahlungsWeb.PromotionLive.Index do
   end
 
   def handle_event("save", %{"promotion" => params}, socket) do
+    case read_value(params) do
+      {:ok, value} -> save(socket, Map.put(params, "value", value))
+      {:error, message} -> {:noreply, put_flash(socket, :error, "Nilai: #{message}.")}
+    end
+  end
+
+  def handle_event("toggle_active", %{"id" => id}, socket) do
+    promotion = Promotions.get_promotion!(to_int(id))
+
+    case Promotions.set_active(socket.assigns.current_user, promotion, not promotion.active) do
+      {:ok, _} -> {:noreply, load_promotions(socket)}
+      {:error, _} -> {:noreply, put_flash(socket, :error, "Promo tidak bisa diubah.")}
+    end
+  end
+
+  def handle_event("save_limit", %{"limit" => limit}, socket) do
+    case Promotions.set_cashier_discount_limit(socket.assigns.current_user, limit) do
+      {:ok, organization} ->
+        {:noreply,
+         socket
+         |> assign(:limit, format_limit(organization.max_cashier_discount_percent))
+         |> put_flash(:info, "Batas diskon kasir disimpan.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Batas harus antara 0 dan 100, atau kosong.")}
+    end
+  end
+
+  defp read_value(%{"kind" => "percent"} = params),
+    do: {:ok, AmountInput.typed(params["value"], "percent")}
+
+  defp read_value(params), do: AmountInput.strict(params["value"])
+
+  defp save(socket, params) do
     user = socket.assigns.current_user
 
     params =
       params
-      |> Map.put("value", AmountInput.typed(params["value"], params["kind"]))
       |> Map.put("product_ids", Enum.map(socket.assigns.picked, & &1.id))
       |> Map.put_new("category_ids", [])
       |> Map.put_new("store_ids", [])
@@ -120,28 +153,6 @@ defmodule ZahlungsWeb.PromotionLive.Index do
 
       {:error, :unauthorized} ->
         {:noreply, put_flash(socket, :error, "Hanya admin yang bisa mengatur promo.")}
-    end
-  end
-
-  def handle_event("toggle_active", %{"id" => id}, socket) do
-    promotion = Promotions.get_promotion!(to_int(id))
-
-    case Promotions.set_active(socket.assigns.current_user, promotion, not promotion.active) do
-      {:ok, _} -> {:noreply, load_promotions(socket)}
-      {:error, _} -> {:noreply, put_flash(socket, :error, "Promo tidak bisa diubah.")}
-    end
-  end
-
-  def handle_event("save_limit", %{"limit" => limit}, socket) do
-    case Promotions.set_cashier_discount_limit(socket.assigns.current_user, limit) do
-      {:ok, organization} ->
-        {:noreply,
-         socket
-         |> assign(:limit, format_limit(organization.max_cashier_discount_percent))
-         |> put_flash(:info, "Batas diskon kasir disimpan.")}
-
-      {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Batas harus antara 0 dan 100, atau kosong.")}
     end
   end
 

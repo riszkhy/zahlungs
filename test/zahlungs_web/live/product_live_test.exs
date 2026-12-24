@@ -216,6 +216,35 @@ defmodule ZahlungsWeb.ProductLiveTest do
       socket
     end
 
+    test "an unclear price is told and not saved, not read as another" do
+      product = product_fixture(price: Decimal.new("2000"))
+      typed = %{"name" => product.name, "price" => "1500000.00"}
+
+      {:noreply, socket} =
+        FormComponent.handle_event(
+          "validate",
+          %{"product" => typed, "_target" => ["product", "price"]},
+          form_socket(product)
+        )
+
+      told = fn socket ->
+        socket.assigns
+        |> Map.put(:__changed__, nil)
+        |> FormComponent.render()
+        |> Phoenix.LiveViewTest.rendered_to_string()
+      end
+
+      assert told.(socket) =~ "tulis seperti 1.500.000"
+      assert told.(socket) =~ "data-strict"
+
+      socket = save(socket, typed)
+      assert told.(socket) =~ "tulis seperti 1.500.000"
+      assert Decimal.equal?(Catalog.get_product!(store_scope(), product.id).price, 2000)
+
+      save(form_socket(product), %{typed | "price" => "1.500.000,00"})
+      assert Decimal.equal?(Catalog.get_product!(store_scope(), product.id).price, 1_500_000)
+    end
+
     @jpeg <<0xFF, 0xD8, 0xFF, 0xE0>> <> "jpeg"
 
     test "a link typed after Hapus foto is kept" do

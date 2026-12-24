@@ -25,22 +25,25 @@ defmodule ZahlungsWeb.DepositLive.Index do
   end
 
   defp apply_action(socket, :index, _params),
-    do: assign(socket, account: nil, reconcile: nil)
+    do: assign(socket, account: nil, reconcile: nil, actual: "")
 
   defp apply_action(socket, :show, %{"id" => id}) do
     socket
-    |> assign(account: Deposits.get_account!(id), reconcile: nil)
+    |> assign(account: Deposits.get_account!(id), reconcile: nil, actual: "")
     |> load_account()
   end
 
   @impl true
   def handle_event("topup", %{"topup" => params}, socket) do
-    params = Map.update(params, "amount", "", &digits/1)
+    %{current_user: user, account: account} = socket.assigns
 
-    case Deposits.record_topup(socket.assigns.current_user, socket.assigns.account, params) do
-      {:ok, _entry} ->
-        {:noreply,
-         socket |> put_flash(:info, "Isi ulang dicatat.") |> load_account() |> load_rows()}
+    with {:ok, amount} <- AmountInput.strict(params["amount"]),
+         {:ok, _entry} <- Deposits.record_topup(user, account, Map.put(params, "amount", amount)) do
+      {:noreply,
+       socket |> put_flash(:info, "Isi ulang dicatat.") |> load_account() |> load_rows()}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Jumlah: #{message}.")}
 
       {:error, :no_open_shift} ->
         {:noreply, put_flash(socket, :error, "Buka shift dulu untuk mengambil dari kas laci.")}
@@ -50,23 +53,39 @@ defmodule ZahlungsWeb.DepositLive.Index do
     end
   end
 
-  def handle_event("reconcile_preview", %{"actual_balance" => actual}, socket) do
-    {:noreply, assign(socket, :reconcile, preview(socket.assigns.balance, digits(actual)))}
+  def handle_event("reconcile_preview", %{"actual_balance" => typed}, socket) do
+    # Nothing to compare while it isn't an amount yet; saving says what is wrong.
+    actual =
+      case AmountInput.strict(typed) do
+        {:ok, actual} -> actual
+        {:error, _message} -> ""
+      end
+
+    {:noreply, assign(socket, actual: typed, reconcile: preview(socket.assigns.balance, actual))}
   end
 
   def handle_event("reconcile", %{"actual_balance" => actual} = params, socket) do
-    account = socket.assigns.account
+    %{current_user: user, account: account} = socket.assigns
 
-    case Deposits.reconcile(socket.assigns.current_user, account, digits(actual), params["note"]) do
+    result =
+      with {:ok, actual} <- AmountInput.strict(actual),
+           do: Deposits.reconcile(user, account, actual, params["note"])
+
+    case result do
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Saldo: #{message}.")}
+
       {:ok, :matched} ->
         {:noreply,
-         socket |> put_flash(:info, "Cocok, tidak ada selisih.") |> assign(:reconcile, nil)}
+         socket
+         |> put_flash(:info, "Cocok, tidak ada selisih.")
+         |> assign(reconcile: nil, actual: "")}
 
       {:ok, entry} ->
         {:noreply,
          socket
          |> put_flash(:info, "Selisih #{format_money(entry.amount)} disimpan sebagai koreksi.")
-         |> assign(:reconcile, nil)
+         |> assign(reconcile: nil, actual: "")
          |> load_account()
          |> load_rows()}
 
@@ -105,7 +124,11 @@ defmodule ZahlungsWeb.DepositLive.Index do
   def handle_event("fetch_balance", _params, socket) do
     case Deposits.provider_balance(socket.assigns.account) do
       {:ok, actual} ->
-        {:noreply, assign(socket, :reconcile, preview(socket.assigns.balance, actual))}
+        {:noreply,
+         assign(socket,
+           actual: AmountInput.show(actual),
+           reconcile: preview(socket.assigns.balance, actual)
+         )}
 
       {:error, _reason} ->
         {:noreply,
@@ -134,9 +157,6 @@ defmodule ZahlungsWeb.DepositLive.Index do
       in_review: Services.list_in_review(account)
     )
   end
-
-  # Amounts arrive as typed ("250.000", "250.000,00").
-  defp digits(value), do: AmountInput.parse(value)
 
   defp entry_label(%{kind: "topup", source: "drawer"}), do: "Isi ulang (kas laci)"
   defp entry_label(%{kind: "topup"}), do: "Isi ulang (luar laci)"
@@ -223,7 +243,7 @@ defmodule ZahlungsWeb.DepositLive.Index do
               type="text"
               inputmode="numeric"
               name="actual_balance"
-              value={@reconcile && Decimal.to_string(@reconcile.actual, :normal)}
+              value={@actual}
               required
               class="form-control"
               autocomplete="off"

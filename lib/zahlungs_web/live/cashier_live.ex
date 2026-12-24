@@ -43,7 +43,8 @@ defmodule ZahlungsWeb.CashierLive do
      )
      |> assign(category_id: nil, cart_open: false, held_open: false, held: [])
      |> assign(:category_options, Zahlungs.Catalog.category_options())
-     |> assign(opening_cash: "", closing: false, counted_cash: "", close_note: "", summary: nil)
+     |> assign(opening_cash: "", closing: false, close_note: "", summary: nil)
+     |> assign(counted_cash: "", counted_unclear: nil)
      |> assign(:closed_shift_id, nil)
      |> assign(:services_processing, 0)
      |> assign(
@@ -347,19 +348,22 @@ defmodule ZahlungsWeb.CashierLive do
 
   @impl true
   def handle_event("open_shift", %{"opening_cash" => opening_cash}, socket) do
-    case Shifts.open_shift(socket.assigns.current_scope, strip_money(opening_cash)) do
-      {:ok, shift} ->
-        {:noreply,
-         socket
-         |> assign_shift(shift)
-         |> assign(:closed_shift_id, nil)
-         |> load_movements()
-         |> load_products()
-         |> load_held_count()
-         |> subscribe_held()
-         |> load_table_orders()
-         |> subscribe_table_orders()
-         |> put_flash(:info, "Shift opened.")}
+    with {:ok, cash} <- AmountInput.strict(opening_cash),
+         {:ok, shift} <- Shifts.open_shift(socket.assigns.current_scope, cash) do
+      {:noreply,
+       socket
+       |> assign_shift(shift)
+       |> assign(:closed_shift_id, nil)
+       |> load_movements()
+       |> load_products()
+       |> load_held_count()
+       |> subscribe_held()
+       |> load_table_orders()
+       |> subscribe_table_orders()
+       |> put_flash(:info, "Shift opened.")}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Modal awal: #{message}.")}
 
       {:error, :already_open} ->
         {:noreply,
@@ -381,26 +385,39 @@ defmodule ZahlungsWeb.CashierLive do
      socket
      |> assign(:closing, not socket.assigns.closing)
      |> assign(:summary, socket.assigns.shift && Shifts.shift_summary(socket.assigns.shift))
-     |> assign(counted_cash: "", close_note: "")}
+     |> assign(counted_cash: "", counted_unclear: nil, close_note: "")}
   end
 
   def handle_event("close_change", params, socket) do
+    typed = params["counted_cash"] || ""
+
+    # Text that isn't clearly an amount stays as typed, with what is wrong.
+    {counted, unclear} =
+      case AmountInput.strict(typed) do
+        {:ok, counted} -> {counted, nil}
+        {:error, message} -> {"", %{typed: typed, message: message}}
+      end
+
     {:noreply,
      assign(socket,
-       counted_cash: AmountInput.typed(params["counted_cash"]),
+       counted_cash: counted,
+       counted_unclear: unclear,
        close_note: params["note"] || ""
      )}
   end
 
   def handle_event("close_shift", %{"counted_cash" => counted, "note" => note}, socket) do
-    case close_shift(socket.assigns.shift, AmountInput.typed(counted), note) do
-      {:ok, closed} ->
-        {:noreply,
-         socket
-         |> assign(closing: false, movements: [], closed_shift_id: closed.id)
-         |> assign_shift(nil)
-         |> drop_stale_table_order()
-         |> put_flash(:info, "Shift closed. Variance: #{format_price(closed.variance)}.")}
+    with {:ok, counted} <- AmountInput.strict(counted),
+         {:ok, closed} <- close_shift(socket.assigns.shift, counted, note) do
+      {:noreply,
+       socket
+       |> assign(closing: false, movements: [], closed_shift_id: closed.id)
+       |> assign_shift(nil)
+       |> drop_stale_table_order()
+       |> put_flash(:info, "Shift closed. Variance: #{format_price(closed.variance)}.")}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Uang di laci: #{message}.")}
 
       {:error, :not_open} ->
         {:noreply,
@@ -442,18 +459,21 @@ defmodule ZahlungsWeb.CashierLive do
   def handle_event("save_movement", params, socket) do
     attrs = %{
       "category" => params["category"],
-      "amount" => strip_money(params["amount"] || ""),
       "note" => params["note"],
       "supplier_id" => blank_to_nil(params["supplier_id"])
     }
 
-    case Shifts.add_cash_movement(socket.assigns.shift, attrs) do
-      {:ok, _movement} ->
-        {:noreply,
-         socket
-         |> assign(movement_open: false)
-         |> load_movements()
-         |> put_flash(:info, "Gerakan kas dicatat.")}
+    with {:ok, amount} <- AmountInput.strict(params["amount"]),
+         {:ok, _movement} <-
+           Shifts.add_cash_movement(socket.assigns.shift, Map.put(attrs, "amount", amount)) do
+      {:noreply,
+       socket
+       |> assign(movement_open: false)
+       |> load_movements()
+       |> put_flash(:info, "Gerakan kas dicatat.")}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Jumlah: #{message}.")}
 
       {:error, %Ecto.Changeset{}} ->
         {:noreply, put_flash(socket, :error, "Gagal mencatat (cek jumlah & supplier).")}
@@ -735,22 +755,20 @@ defmodule ZahlungsWeb.CashierLive do
     customer = socket.assigns.receivable_customer
 
     attrs =
-      Map.take(params, [
-        "amount",
-        "payment_method",
-        "transfer_account_id",
-        "transfer_expected",
-        "note"
-      ])
-      |> Map.update("amount", "", &strip_money/1)
+      Map.take(params, ["payment_method", "transfer_account_id", "transfer_expected", "note"])
 
-    case Customers.receive_payment(socket.assigns.current_user, customer.id, attrs) do
-      {:ok, payment} ->
-        {:noreply,
-         socket
-         |> assign(:last_payment, payment)
-         |> load_receivable(customer)
-         |> put_flash(:info, "Pelunasan #{format_price(payment.amount)} diterima.")}
+    with {:ok, amount} <- AmountInput.strict(params["amount"]),
+         attrs = Map.put(attrs, "amount", amount),
+         {:ok, payment} <-
+           Customers.receive_payment(socket.assigns.current_user, customer.id, attrs) do
+      {:noreply,
+       socket
+       |> assign(:last_payment, payment)
+       |> load_receivable(customer)
+       |> put_flash(:info, "Pelunasan #{format_price(payment.amount)} diterima.")}
+    else
+      {:error, message} when is_binary(message) ->
+        {:noreply, put_flash(socket, :error, "Jumlah: #{message}.")}
 
       {:error, :no_open_shift} ->
         {:noreply, socket |> refresh_shift() |> put_flash(:error, error_message(:no_open_shift))}
@@ -1419,6 +1437,7 @@ defmodule ZahlungsWeb.CashierLive do
             value={@opening_cash}
             label="Opening cash (modal awal)"
             phx-hook="MoneyInput"
+            data-strict
             phx-update="ignore"
             inputmode="numeric"
             placeholder="0"
@@ -2185,9 +2204,11 @@ defmodule ZahlungsWeb.CashierLive do
         <.md_text_field
           id="counted-cash-input"
           name="counted_cash"
-          value={AmountInput.show(@counted_cash)}
+          value={if @counted_unclear, do: @counted_unclear.typed, else: AmountInput.show(@counted_cash)}
+          errors={if @counted_unclear, do: [@counted_unclear.message], else: []}
           label="Counted cash (hitung fisik)"
           phx-hook="MoneyInput"
+          data-strict
           inputmode="numeric"
           required
         />
@@ -2236,6 +2257,7 @@ defmodule ZahlungsWeb.CashierLive do
           value={@mv_amount}
           label="Jumlah"
           phx-hook="MoneyInput"
+          data-strict
           phx-update="ignore"
           inputmode="numeric"
           placeholder="0"

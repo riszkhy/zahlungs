@@ -1342,14 +1342,66 @@ defmodule ZahlungsWeb.CashierLiveTest do
       end
     end
 
-    test "blank or negative counted cash doesn't close the shift", %{socket: socket, user: user} do
-      socket = event(socket, "toggle_close")
+    test "blank, negative or unclear counted cash doesn't close the shift", ctx do
+      socket = event(ctx.socket, "toggle_close")
 
-      for counted <- ["", " ", "-", "-5.000", " -5000"] do
+      for {counted, message} <- [
+            {"", "Could not close the shift."},
+            {" ", "Could not close the shift."},
+            {"-", "Uang di laci: tulis seperti 1.500.000."},
+            {"-5.000", "Uang di laci: isi tanpa tanda minus."},
+            {"1500000.00", "Uang di laci: tulis seperti 1.500.000."},
+            {"1,500,000", "Uang di laci: tulis seperti 1.500.000."}
+          ] do
         refused = event(socket, "close_shift", %{"counted_cash" => counted, "note" => ""})
-        assert flash(refused, :error) == "Could not close the shift."
-        assert Shifts.current_shift(user)
+        assert flash(refused, :error) == message
+        assert Shifts.current_shift(ctx.user)
       end
+    end
+
+    test "an unclear counted cash is told while typing, and stays as typed", %{socket: socket} do
+      change = &event(&1, "close_change", %{"counted_cash" => &2, "note" => ""})
+      socket = socket |> event("toggle_close") |> change.("1500000.00")
+      assert html(socket) =~ "tulis seperti 1.500.000"
+      assert socket |> html() |> input("counted_cash") =~ ~s(value="1500000.00")
+
+      socket = change.(socket, "1.500.000,00")
+      refute html(socket) =~ "tulis seperti"
+      assert html(socket) =~ "Rp 1.400.000"
+    end
+
+    test "an unclear amount is refused, not read as another", %{socket: socket, shift: shift} do
+      movement = %{"category" => "expense", "note" => "", "supplier_id" => ""}
+      socket = event(socket, "toggle_movement")
+
+      refused = event(socket, "save_movement", Map.put(movement, "amount", "5000.00"))
+      assert flash(refused, :error) == "Jumlah: tulis seperti 1.500.000."
+      assert refused.assigns.movement_open
+      assert Decimal.equal?(Shifts.expected_cash(shift), 100_000)
+
+      event(socket, "save_movement", Map.put(movement, "amount", "5.000,00"))
+      assert Decimal.equal?(Shifts.expected_cash(shift), 95_000)
+    end
+
+    test "money fields leave unclear text for the server", %{socket: socket} do
+      closing = socket |> event("toggle_close") |> html()
+      assert input(closing, "counted_cash") =~ "data-strict"
+      moving = socket |> event("toggle_movement") |> html()
+      assert input(moving, "amount") =~ "data-strict"
+      before = CashierLive |> mount_live(user_fixture()) |> html()
+      assert input(before, "opening_cash") =~ "data-strict"
+    end
+
+    test "an unclear opening cash opens no shift" do
+      user = user_fixture()
+      socket = mount_live(CashierLive, user)
+
+      refused = event(socket, "open_shift", %{"opening_cash" => "100000.00"})
+      assert flash(refused, :error) == "Modal awal: tulis seperti 1.500.000."
+      refute Shifts.current_shift(user)
+
+      event(socket, "open_shift", %{"opening_cash" => "100.000,00"})
+      assert Decimal.equal?(Shifts.current_shift(user).opening_cash, 100_000)
     end
 
     test "an empty drawer is counted as 0", %{socket: socket, shift: shift} do
@@ -1498,6 +1550,12 @@ defmodule ZahlungsWeb.CashierLiveTest do
         |> event("receivable_pick", %{"id" => ctx.customer.id})
 
       assert html(socket) =~ "Rp 40.000"
+
+      refused =
+        event(socket, "receive_payment", %{"amount" => "100.00", "payment_method" => "cash"})
+
+      assert flash(refused, :error) == "Jumlah: tulis seperti 1.500.000."
+      assert Decimal.equal?(Customers.balance(ctx.customer), Decimal.new("40000"))
 
       socket =
         event(socket, "receive_payment", %{

@@ -2,6 +2,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
   use ZahlungsWeb, :live_component
 
   alias Zahlungs.Catalog
+  alias ZahlungsWeb.AmountInput
 
   @impl true
   def render(assigns) do
@@ -195,7 +196,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   # A thousands-formatted money input (integer Rupiah). The visible value is
   # formatted client-side by the MoneyInput hook; the form submits the formatted
-  # string and the server strips the separators (see strip_money/1).
+  # string and the server reads it (see read_money/1).
   attr :field, Phoenix.HTML.FormField, required: true
   attr :id, :string, required: true
   attr :label, :string, required: true
@@ -210,6 +211,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
         name={@field.name}
         value={money_str(@field.value)}
         phx-hook="MoneyInput"
+        data-strict
         phx-update="ignore"
         inputmode="numeric"
         class="form-control"
@@ -231,7 +233,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
   defp money_str(n) when is_integer(n), do: Integer.to_string(n)
 
   defp money_str(s) when is_binary(s) do
-    case s |> String.replace(".", "") |> Decimal.parse() do
+    case Decimal.parse(s) do
       {d, _} -> money_str(d)
       :error -> ""
     end
@@ -310,16 +312,41 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
 
   @impl true
   def handle_event("validate", %{"product" => params} = unsigned, socket) do
-    params = params |> strip_money() |> recalculate(unsigned["_target"])
-    changeset = Catalog.change_product(socket.assigns.product, params)
+    {params, unclear} = read_money(params)
+    params = recalculate(params, unsigned["_target"])
+    socket = assign_changeset(socket, params, unclear)
 
+    # An unclear selling price stays as typed.
     {:noreply,
-     socket
-     |> assign(form: to_form(changeset, action: :validate))
-     |> maybe_push_price(unsigned["_target"], params)}
+     if(unclear == [],
+       do: maybe_push_price(socket, unsigned["_target"], params),
+       else: socket
+     )}
   end
 
   def handle_event("save", %{"product" => params}, socket) do
+    case read_money(params) do
+      {params, []} -> save(socket, params)
+      {params, unclear} -> {:noreply, assign_changeset(socket, params, unclear)}
+    end
+  end
+
+  defp assign_changeset(socket, params, unclear) do
+    changeset = Catalog.change_product(socket.assigns.product, params)
+
+    changeset =
+      Enum.reduce(unclear, changeset, fn {field, message}, changeset ->
+        Ecto.Changeset.add_error(
+          %{changeset | errors: Keyword.delete(changeset.errors, field)},
+          field,
+          message
+        )
+      end)
+
+    assign(socket, form: to_form(changeset, action: :validate))
+  end
+
+  defp save(socket, params) do
     photos =
       consume_uploaded_entries(socket, :photo, fn %{path: path}, _entry ->
         {:ok, File.read!(path)}
@@ -332,7 +359,7 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
         do: [socket.assigns.pending_photo],
         else: photos
 
-    params = params |> strip_money() |> link_param()
+    params = link_param(params)
 
     # A link typed after "Hapus foto" is the product's new image, not nothing.
     remove? = socket.assigns.remove_photo and not Map.has_key?(params, "image_url")
@@ -353,22 +380,20 @@ defmodule ZahlungsWeb.ProductLive.FormComponent do
     end
   end
 
-  # The money inputs submit thousands-separated strings ("12.500"); strip the
-  # separators so the changeset and price math see clean numbers.
-  defp strip_money(params) do
-    params
-    |> strip_separators("purchase_price")
-    |> strip_separators("price")
-  end
+  # The money inputs submit thousands-separated strings ("12.500"): plain
+  # numbers for the changeset and the price math, and the fields that aren't
+  # clearly an amount, left blank, with what is wrong.
+  defp read_money(params) do
+    [:purchase_price, :price]
+    |> Enum.filter(&is_binary(params[to_string(&1)]))
+    |> Enum.reduce({params, []}, fn field, {params, unclear} ->
+      key = to_string(field)
 
-  defp strip_separators(params, key) do
-    case params do
-      %{^key => value} when is_binary(value) ->
-        Map.put(params, key, String.replace(value, ".", ""))
-
-      _ ->
-        params
-    end
+      case AmountInput.strict(params[key]) do
+        {:ok, plain} -> {Map.put(params, key, plain), unclear}
+        {:error, message} -> {Map.put(params, key, ""), [{field, message} | unclear]}
+      end
+    end)
   end
 
   # When purchase price or margin changed, the selling price was recomputed —
