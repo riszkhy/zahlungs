@@ -15,6 +15,7 @@
       .line { border-top: 1px dashed #999; margin: 8px 0; }
       .row { display: flex; justify-content: space-between; font-size: 12px; padding: 1px 0; }
       .b { font-weight: bold; }
+      .queue { font-size: 26px; font-weight: bold; text-align: center; margin: 8px 0; }
       .returned { color: #b00020; font-weight: bold; text-align: center; margin-top: 8px; }
       .foot { text-align: center; font-size: 11px; color: #666; margin-top: 12px; }
       .noprint { text-align: center; margin-top: 16px; }
@@ -31,6 +32,7 @@
       {Calendar.strftime(Zahlungs.LocalTime.to_local(@sale.inserted_at, @sale.store), "%d %b %Y %H:%M")}<br />
       Cashier: {@sale.user && @sale.user.email}
     </p>
+    <p :if={@sale.barista_order} class="queue">Antrean {@sale.barista_order.number}</p>
     <p :if={@sale.table_number} class="c b">Meja {@sale.table_number} · {@sale.order_name}</p>
 
     <div class="line"></div>

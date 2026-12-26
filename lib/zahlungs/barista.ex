@@ -9,7 +9,7 @@ defmodule Zahlungs.Barista do
   import Ecto.Query, warn: false
 
   alias Zahlungs.Barista.Order
-  alias Zahlungs.{LocalTime, Repo, Scope}
+  alias Zahlungs.{LocalTime, Repo, Scope, Stores}
   alias Zahlungs.Sales.{Sale, SaleItem}
   alias Zahlungs.Stores.Store
 
@@ -17,6 +17,17 @@ defmodule Zahlungs.Barista do
   @kept_seconds 12 * 60 * 60
   @last_done 10
   @max_id 9_223_372_036_854_775_807
+
+  @doc """
+  Does the menu have the barista screen: for a coffee store's cashier, and for
+  an admin whose organization has a coffee store.
+  """
+  def offered?(%Scope{user: %{role: "admin"}}), do: Stores.any_coffee?()
+
+  def offered?(%Scope{user: %{role: "cashier"}, store: %Store{} = store}),
+    do: Stores.business_type(store) == "coffee"
+
+  def offered?(_scope), do: false
 
   @doc "Listens for changes to a store's queue: `{:barista_changed, store_id}`."
   def subscribe(store_id), do: Phoenix.PubSub.subscribe(Zahlungs.PubSub, topic(store_id))

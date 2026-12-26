@@ -591,8 +591,8 @@ defmodule ZahlungsWeb.CoreComponents do
   @doc """
   Renders the body of a sale receipt: header line, item table and totals.
 
-  Expects a `%Sale{}` preloaded with `:user` and `items: :product`. Used by both
-  the cashier (post-sale preview) and the sales history detail so they look
+  Expects a `%Sale{}` preloaded with `:user`, `:barista_order` and
+  `items: :product`. Used by both the cashier (post-sale preview) and the sales history detail so they look
   identical.
   """
   attr :sale, :any, required: true
@@ -600,6 +600,9 @@ defmodule ZahlungsWeb.CoreComponents do
 
   def sale_receipt(assigns) do
     ~H"""
+    <p :if={@sale.barista_order} class="mb-2 text-2xl font-semibold text-gray-900">
+      Antrean {@sale.barista_order.number}
+    </p>
     <p :if={match?(%{name: _}, @sale.store)} class="text-sm font-medium text-gray-700">{@sale.store.name}</p>
     <p class="text-xs text-gray-400">
       {Calendar.strftime(Zahlungs.LocalTime.to_local(@sale.inserted_at, @sale.store), "%d %b %Y %H:%M")} · {@sale.user && @sale.user.email}

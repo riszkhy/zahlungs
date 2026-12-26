@@ -37,6 +37,7 @@ Aturan akses berlapis (router):
 │   │     ├─ Keranjang → metode bayar (Tunai / Piutang; lainnya disabled) → Complete Sale → popup konfirmasi
 │   │     ├─ Piutang: cari pelanggan → sisa utang & nota → terima pelunasan
 │   │     └─ Modal struk: Print receipt · Koreksi/batalkan · New Transaction
+│   ├── /barista                Layar barista (kedai kopi): pesanan yang sudah dibayar, satu kartu per pesanan
 │   ├── /services               Layanan PPOB: catat pulsa/paket/token/tagihan (PLN, BPJS, PDAM…),
 │   │     │                     lalu tandai berhasil (token/SN) atau gagal
 │   │     ├── /services/history       Riwayat layanan: semua transaksi cabang (filter tanggal, status,
@@ -101,6 +102,7 @@ Urutan link disesuaikan peran:
 | Beranda     |   –   |    ✓    |   ✓   | `/home`                |
 | Kasir       |   –   |    ✓    |   ✓   | `/cashier`             |
 | Layanan     |   –   |    ✓    |   ✓   | `/services`            |
+| Layar barista (kedai) | – | ✓  |   ✓   | `/barista`             |
 | Riwayat layanan | – |    ✓    |   ✓   | `/services/history`    |
 | Katalog     |   –   |    ✓    |   ✓   | `/catalog`             |
 | Penjualan   |   –   |    ✓    |   ✓   | `/sales`               |
@@ -146,7 +148,8 @@ Urutan link disesuaikan peran:
 5. Kartu kecil Produk aktif dan Kategori, daftar 5 stok terendah, pintasan
 
 **Kasir:** kartu shift, pintasan besar sesuai tokonya — Kasir; Pesanan meja (N)
-di kedai (`/cashier?pesanan=1` membuka panelnya, N ikut berubah); Layanan,
+di kedai (`/cashier?pesanan=1` membuka panelnya, N ikut berubah) dan Layar
+barista (`/barista`); Layanan,
 Riwayat layanan, Komisi saya bila toko punya akun deposit aktif, selain itu
 Penjualan — dan satu baris "Penjualan toko hari ini". Tanpa angka katalog atau
 organisasi.
@@ -340,6 +343,15 @@ Kelola user (admin):
   **/cashier** (kedai kopi): chip **Pesanan meja (N)** dengan pilihan dan
   catatannya, Ambil / Tolak, keranjang berlabel "Meja N · Nama", Kembalikan ke
   antrean. Pilihan yang sudah tidak ada disebut saat Ambil.
+- **/barista** (kedai kopi; admin atau kasir cabang itu, di menu "Layar
+  barista"): pesanan yang sudah dibayar dan berisi menu, paling lama di depan.
+  Tiap kartu: nomor antrean (mulai 1 tiap hari per cabang), "Meja N · Nama",
+  lama menunggu, menu dengan jumlah, pilihan, dan catatan. **Selesai** sekali
+  ketuk; **Kembalikan** di "Baru selesai" (10 terakhir). Penjualan yang dibatalkan
+  atau diretur menjadi kartu merah "Dibatalkan" sampai ditekan **Tutup**.
+  Berbunyi saat ada pesanan baru ("Nyalakan suara" bila peramban menahannya);
+  kartu hilang sendiri 12 jam setelah dibayar. "Antrean N" juga ada di struk,
+  setelah bayar di /cashier, dan di detail penjualan.
 - **/signup** (tamu): daftar bisnis baru -> organisasi berstatus menunggu,
   "Toko Utama", dan akun pemilik. **/signup/pending**: konfirmasi.
 - **/platform/organizations** (hanya `superadmin`): daftar organisasi + pemilik,
