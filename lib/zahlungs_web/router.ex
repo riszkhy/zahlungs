@@ -208,6 +208,16 @@ defmodule ZahlungsWeb.Router do
     post "/:token", TableOrderController, :create
   end
 
+  # A coffee store's queue numbers for its customers: no login, a layout of its
+  # own without the app's bar, and no on_mount, since who is signed in plays no part.
+  scope "/q", ZahlungsWeb do
+    pipe_through [:browser]
+
+    live_session :queue_screen, layout: false, root_layout: {ZahlungsWeb.Layouts, :screen} do
+      live "/:token", QueueScreenLive, :index
+    end
+  end
+
   scope "/", ZahlungsWeb do
     pipe_through [:browser]
 

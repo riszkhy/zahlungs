@@ -178,7 +178,7 @@ defmodule ZahlungsWeb.BaristaLive do
     <li
       id={"barista-#{@order.id}"}
       data-order={@order.id}
-      data-to-make={not @cancelled?}
+      data-beeps={not @cancelled?}
       class={[
         "flex flex-col rounded-md3-md p-4",
         if(@cancelled?,

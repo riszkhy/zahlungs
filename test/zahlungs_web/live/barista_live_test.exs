@@ -182,7 +182,7 @@ defmodule ZahlungsWeb.BaristaLiveTest do
       for sale <- [done, gone, waiting],
           do: assert(html =~ ~s(data-order="#{sale.barista_order.id}"))
 
-      assert [[_, id]] = Regex.scan(~r{<li[^>]*data-order="(\d+)"[^>]*data-to-make}, html)
+      assert [[_, id]] = Regex.scan(~r{<li[^>]*data-order="(\d+)"[^>]*data-beeps}, html)
       assert id == "#{waiting.barista_order.id}"
     end
 
