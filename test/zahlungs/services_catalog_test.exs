@@ -1,14 +1,9 @@
 defmodule Zahlungs.ServicesCatalogTest do
   @moduledoc """
-  The vendor's catalog: picking products from SBI's price list, and
-  refreshing the shop's products from the member's prices. No request
+  The vendor's catalog: picking products from SBI's price list. No request
   reaches SBI (`Sbi.StubClient`).
   """
   use Zahlungs.DataCase, async: true
-
-  import Zahlungs.ShiftsFixtures
-  import Zahlungs.StoresFixtures
-  import Zahlungs.ServicesFixtures
 
   alias Zahlungs.Services
   alias Zahlungs.Services.CatalogCache
@@ -63,22 +58,11 @@ defmodule Zahlungs.ServicesCatalogTest do
     ]
   }
 
-  setup do
-    account =
-      deposit_account_fixture(%{
-        mode: "api",
-        provider: "sbi",
-        credentials: %{"member_id" => "MM1", "pin" => "1234", "password" => "pw"}
-      })
-
-    %{account: account}
-  end
-
-  describe "search_catalog/2" do
-    test "finds SBI's products by every word, with a category hint", ctx do
+  describe "search_provider_catalog/2" do
+    test "finds SBI's products by every word, with a category hint" do
       StubClient.expect("pricelist", {:ok, 200, @pricelist})
 
-      assert {:ok, items} = Services.search_catalog(ctx.account, "pln 20.000")
+      assert {:ok, items} = Services.search_provider_catalog("sbi", "pln 20.000")
       assert items |> Enum.map(& &1.code) |> Enum.sort() == ["PLN20", "PP20"]
 
       item = Enum.find(items, &(&1.code == "PLN20"))
@@ -86,7 +70,7 @@ defmodule Zahlungs.ServicesCatalogTest do
       assert Decimal.equal?(item.price, d("20775"))
     end
 
-    test "brings each product's brand from SBI's prefix and category", ctx do
+    test "brings each product's brand from SBI's prefix and category" do
       StubClient.expect(
         "pricelist",
         {:ok, 200,
@@ -126,15 +110,15 @@ defmodule Zahlungs.ServicesCatalogTest do
          }}
       )
 
-      {:ok, items} = Services.search_catalog(ctx.account, "")
+      {:ok, items} = Services.search_provider_catalog("sbi", "")
       brands = Map.new(items, &{&1.code, &1.brand})
 
       assert brands == %{"S10" => "telkomsel", "BY10" => "byu", "AX10" => "axis", "PLN20" => nil}
     end
 
-    test "tells data, bills and what can't be sold apart", ctx do
+    test "tells data, bills and what can't be sold apart" do
       StubClient.expect("pricelist", {:ok, 200, @pricelist})
-      {:ok, items} = Services.search_catalog(ctx.account, "")
+      {:ok, items} = Services.search_provider_catalog("sbi", "")
       by_code = Map.new(items, &{&1.code, &1})
 
       assert by_code["T10"].category_hint == "pulsa"
@@ -146,7 +130,7 @@ defmodule Zahlungs.ServicesCatalogTest do
       assert Decimal.equal?(by_code["PLN"].commission, d("1000"))
     end
 
-    test "every item of the PPOB group is a Tagihan", ctx do
+    test "every item of the PPOB group is a Tagihan" do
       pricelist =
         Map.put(
           @pricelist,
@@ -163,16 +147,16 @@ defmodule Zahlungs.ServicesCatalogTest do
         )
 
       StubClient.expect("pricelist", {:ok, 200, pricelist})
-      {:ok, items} = Services.search_catalog(ctx.account, "")
+      {:ok, items} = Services.search_provider_catalog("sbi", "")
       ppob = Enum.filter(items, &(&1.code in ~w(BPJSKS PDAMSLTG TELKOM PGN PLN)))
 
       assert length(ppob) == 5
       assert Enum.all?(ppob, &(&1.category_hint == "tagihan"))
     end
 
-    test "no price list is unavailable", ctx do
+    test "no price list is unavailable" do
       StubClient.expect("pricelist", {:error, :timeout})
-      assert Services.search_catalog(ctx.account, "pln") == {:error, :unavailable}
+      assert Services.search_provider_catalog("sbi", "pln") == {:error, :unavailable}
     end
   end
 
@@ -186,88 +170,5 @@ defmodule Zahlungs.ServicesCatalogTest do
     refute_received :loaded
 
     assert CatalogCache.fetch(key, fn -> {:error, :down} end, 0) == {:error, :down}
-  end
-
-  test "catalog_account/0 is an active api account whose provider has a catalog", ctx do
-    assert Services.catalog_account().id == ctx.account.id
-    assert in_org(organization_fixture(), fn -> Services.catalog_account() end) == nil
-  end
-
-  describe "price updates" do
-    setup do
-      pulsa =
-        service_product_fixture(%{provider_code: "T10", cost: "10150", margin_value: "1850"})
-
-      gone = service_product_fixture(%{provider_code: "XX99"})
-      bill = api_product_fixture(%{provider_code: "PLN"})
-      no_code = service_product_fixture()
-
-      StubClient.respond("price", fn %{"product_code" => code} ->
-        case code do
-          "T10" ->
-            {:ok, 200,
-             %{
-               "data" => %{
-                 "kode" => "T10",
-                 "harga" => "10300",
-                 "gangguan" => "Tidak",
-                 "kosong" => "Tidak"
-               }
-             }}
-
-          "PLN" ->
-            {:ok, 200,
-             %{
-               "data" => %{
-                 "kode" => "PLN",
-                 "harga" => "",
-                 "gangguan" => "Tidak",
-                 "kosong" => "Tidak"
-               }
-             }}
-
-          _ ->
-            {:ok, 200, %{"status" => "failed", "message" => "GAGAL, RC:97. Invalid product code"}}
-        end
-      end)
-
-      %{pulsa: pulsa, gone: gone, bill: bill, no_code: no_code}
-    end
-
-    test "show what would change, without saving", ctx do
-      assert {:ok, rows} = Services.price_update(ctx.account)
-      by_id = Map.new(rows, &{&1.product.id, &1})
-
-      pulsa = by_id[ctx.pulsa.id]
-      assert {pulsa.status, Decimal.equal?(pulsa.old_cost, d("10150"))} == {"normal", true}
-      assert Decimal.equal?(pulsa.new_cost, d("10300"))
-      assert Decimal.equal?(pulsa.new_price, d("12150"))
-
-      assert by_id[ctx.gone.id].status == "tidak_ditemukan"
-      assert Decimal.equal?(by_id[ctx.bill.id].new_cost, ctx.bill.cost)
-      refute Map.has_key?(by_id, ctx.no_code.id)
-
-      assert Decimal.equal?(Services.get_product!(ctx.pulsa.id).cost, d("10150"))
-    end
-
-    test "saving applies the costs and statuses; an unknown code can't be sold", ctx do
-      {:ok, rows} = Services.price_update(ctx.account)
-      assert {:ok, 3} = Services.apply_price_update(ctx.account, rows)
-
-      pulsa = Services.get_product!(ctx.pulsa.id)
-      assert Decimal.equal?(pulsa.cost, d("10300"))
-      assert Decimal.equal?(pulsa.provider_price, d("10300"))
-      assert {pulsa.provider_status, is_nil(pulsa.provider_checked_at)} == {"normal", false}
-
-      assert Services.get_product!(ctx.gone.id).provider_status == "tidak_ditemukan"
-
-      assign_account(default_store(), ctx.account)
-      cashier = user_on_shift_fixture()
-
-      assert Services.record(cashier, ctx.gone.id, %{
-               "customer_ref" => "081234567891",
-               "amount_paid" => "20000"
-             }) == {:error, :product_unavailable}
-    end
   end
 end

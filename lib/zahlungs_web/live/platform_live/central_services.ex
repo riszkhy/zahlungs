@@ -411,6 +411,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
             </p>
           </li>
         </ul>
+        <p :if={@price_update.rows != []} class="mt-2 text-body-md text-on-surface-variant">
+          Modal baru juga mengubah harga jual usaha yang memakai akunnya sendiri.
+        </p>
         <div class="mt-3 flex flex-wrap gap-2">
           <.md_button
             :if={@price_update.rows != []}
@@ -686,6 +689,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
             errors={translate_errors(@errors, :price_rounding)}
           />
           <.check name="active" value={@values["active"]} label="Aktif" />
+          <p class="text-body-sm text-on-surface-variant">
+            Berlaku langsung di semua usaha. Kalau tidak aktif, produk ini berhenti dijual.
+          </p>
 
           <p
             :if={@preview}

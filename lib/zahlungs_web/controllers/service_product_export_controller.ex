@@ -20,17 +20,13 @@ defmodule ZahlungsWeb.ServiceProductExportController do
   ]
 
   @doc """
-  The service products as an Excel file, filtered like the page
-  (`category`, `operator`). Admin only (router).
+  The service products as an Excel file, filtered by `category` like the page.
+  Admin only (router).
   """
   def show(conn, params) do
     category = params["category"] || ""
-    operator = params["operator"] || ""
 
-    rows =
-      [category: category, operator: operator]
-      |> Services.list_products()
-      |> Enum.map(&row/1)
+    rows = [category: category] |> Services.list_products() |> Enum.map(&row/1)
 
     today = LocalTime.today(conn.assigns.current_scope.store)
     filename = "produk-layanan-#{if category == "", do: "semua", else: category}-#{today}.xlsx"

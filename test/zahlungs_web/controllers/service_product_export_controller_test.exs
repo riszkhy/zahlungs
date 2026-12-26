@@ -2,8 +2,11 @@ defmodule ZahlungsWeb.ServiceProductExportControllerTest do
   use ZahlungsWeb.ConnCase, async: false
 
   import Zahlungs.AccountsFixtures
+  import Zahlungs.CentralServicesFixtures
   import Zahlungs.ServicesFixtures
   import Zahlungs.StoresFixtures
+
+  alias Zahlungs.Services.CentralCatalog
 
   defp admin do
     {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
@@ -45,40 +48,54 @@ defmodule ZahlungsWeb.ServiceProductExportControllerTest do
 
   test "the file follows the page's filters", %{conn: conn} do
     n = System.unique_integer([:positive])
-    tsel = service_product_fixture(%{name: "Tsel #{n}", operator: "telkomsel"})
-    tri = service_product_fixture(%{name: "Tri #{n}", operator: "tri"})
+    pulsa = service_product_fixture(%{name: "Pulsa #{n}"})
     token = service_product_fixture(%{name: "Token #{n}", category: "token_pln"})
 
     conn =
       conn
       |> log_in_user(admin())
-      |> get("/admin/services/export.xlsx?category=pulsa&operator=telkomsel")
+      |> get("/admin/services/export.xlsx?category=pulsa")
 
     assert [disposition] = get_resp_header(conn, "content-disposition")
     assert disposition =~ "produk-layanan-pulsa-"
 
     xml = sheet(conn)
-    assert xml =~ tsel.name
-    refute xml =~ tri.name
+    assert xml =~ pulsa.name
     refute xml =~ token.name
   end
 
+  test "on an own account it holds the operator's cost, the margin set on it and typed products",
+       %{conn: conn} do
+    admin = admin()
+    clear_central_services()
+    operator = superadmin_fixture()
+    pulsa = central_product_fixture(operator, %{"name" => "Pulsa Pusat"})
+    bill = central_bill_fixture(operator)
+    fee = %{"margin_type" => "amount", "margin_value" => "1600", "bill_fee" => "3000"}
+    margins = Map.put(fee, "price_rounding", "0")
+    {:ok, 2} = CentralCatalog.set_margins(admin, [pulsa.id, bill.id], margins)
+    service_product_fixture(%{name: "Pulsa Lama"})
+
+    xml = conn |> log_in_user(admin) |> get("/admin/services/export.xlsx") |> sheet()
+
+    for shown <- ["Modal", "Pulsa Pusat", "Pulsa Lama", "<v>10150.00</v>"],
+        do: assert(xml =~ shown)
+
+    assert xml =~ "<v>11750.00</v>"
+    assert xml =~ "<v>3000.00</v>"
+    refute xml =~ "Harga usaha"
+    refute xml =~ "10400"
+  end
+
   test "another organization's products are not in it", %{conn: conn} do
+    admin = admin()
+
     theirs =
       in_org(organization_fixture(), fn ->
-        {:ok, product} =
-          Zahlungs.Services.create_product(%{
-            name: "Asing #{System.unique_integer([:positive])}",
-            category: "pulsa",
-            cost: "1000",
-            margin_type: "amount",
-            margin_value: "100"
-          })
-
-        product
+        service_product_fixture(%{name: "Asing #{System.unique_integer([:positive])}"})
       end)
 
-    xml = conn |> log_in_user(admin()) |> get("/admin/services/export.xlsx") |> sheet()
+    xml = conn |> log_in_user(admin) |> get("/admin/services/export.xlsx") |> sheet()
     refute xml =~ theirs.name
   end
 end

@@ -122,7 +122,6 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     assert names() == ["Data", "pulsa a", "Pulsa B", "Pulsa C"]
     assert names(category: "pulsa") == ["pulsa a", "Pulsa B", "Pulsa C"]
     assert names(category: "pulsa", active: true) == ["pulsa a", "Pulsa B"]
-    assert Services.count_products() == 4
   end
 
   test "the operator's edit reaches an own account", ctx do

@@ -70,7 +70,7 @@ defmodule Zahlungs.Services.ProductLinksTest do
     service_product_fixture(%{provider_code: "OFF"})
     service_product_fixture(%{provider_code: "BILL"})
     gone = service_product_fixture(%{provider_code: "GONE"})
-    {:ok, _} = Services.delete_product(gone)
+    delete_service_product(gone)
 
     before = rows()
     assert ProductLinks.link_all() == {:ok, %{linked: 0, dropped: 0}}
@@ -123,7 +123,7 @@ defmodule Zahlungs.Services.ProductLinksTest do
 
     test "one on sale goes before the last one sold", ctx do
       service_fixture(ctx.cashier, ctx.older)
-      {:ok, _} = Services.update_product(ctx.older, %{active: false})
+      change_service_product(ctx.older, %{active: false})
       assert link_t10(ctx) == ctx.newer.id
     end
 
@@ -317,7 +317,7 @@ defmodule Zahlungs.Services.ProductLinksTest do
     kept = service_product_fixture(%{provider_code: "T10"})
     dropped = service_product_fixture(%{provider_code: "T10", active: false})
     deleted = service_product_fixture(%{provider_code: "T10"})
-    {:ok, _} = Services.delete_product(deleted)
+    delete_service_product(deleted)
     central(ctx, %{"provider_code" => "T10"})
     fresh = central(ctx, %{"provider_code" => "NEW"})
     margins = %{"margin_type" => "amount", "margin_value" => "900", "price_rounding" => "0"}

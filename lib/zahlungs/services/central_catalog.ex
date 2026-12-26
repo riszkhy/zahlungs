@@ -28,7 +28,7 @@ defmodule Zahlungs.Services.CentralCatalog do
 
   @doc """
   The products the current organization priced and the operator still offers,
-  filled for `source`, by name. Options: `:category`, `:operator`, `:active`.
+  filled for `source`, by name. Options: `:category`, `:active`.
   """
   def list_products(source, opts \\ []) do
     opts
@@ -60,7 +60,6 @@ defmodule Zahlungs.Services.CentralCatalog do
     )
     |> selling(opts[:active])
     |> in_category(opts[:category])
-    |> of_operator(opts[:operator])
   end
 
   defp selling(query, nil), do: query
@@ -68,13 +67,6 @@ defmodule Zahlungs.Services.CentralCatalog do
 
   defp in_category(query, category) when category in [nil, ""], do: query
   defp in_category(query, category), do: where(query, [_p, c], c.category == ^category)
-
-  defp of_operator(query, operator) when operator in [nil, ""], do: query
-
-  defp of_operator(query, "other"),
-    do: where(query, [_p, c], is_nil(c.operator) and c.category in ["pulsa", "paket_data"])
-
-  defp of_operator(query, operator), do: where(query, [_p, c], c.operator == ^operator)
 
   @copied ~w(name category operator provider_code provider_check_code owner_check ask_months
              provider_status)a

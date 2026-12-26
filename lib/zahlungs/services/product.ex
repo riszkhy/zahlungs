@@ -69,38 +69,6 @@ defmodule Zahlungs.Services.Product do
   def bill?(%__MODULE__{category: "tagihan"}), do: true
   def bill?(%__MODULE__{}), do: false
 
-  @doc false
-  def changeset(product, attrs) do
-    product
-    |> cast(attrs, [
-      :name,
-      :category,
-      :operator,
-      :provider_code,
-      :provider_check_code,
-      :owner_check,
-      :ask_months,
-      :cost,
-      :margin_type,
-      :margin_value,
-      :api_extra_fee,
-      :price_rounding,
-      :active
-    ])
-    |> validate_required([:name, :category, :cost, :margin_type, :margin_value])
-    |> validate_length(:name, max: 160)
-    |> validate_inclusion(:operator, Zahlungs.Services.Brand.keys())
-    |> validate_length(:provider_code, max: 60)
-    |> validate_length(:provider_check_code, max: 60)
-    |> validate_inclusion(:category, @categories)
-    |> validate_inclusion(:margin_type, @margin_types)
-    |> validate_inclusion(:price_rounding, @price_roundings)
-    |> validate_number(:margin_value, greater_than_or_equal_to: 0)
-    |> validate_number(:api_extra_fee, greater_than_or_equal_to: 0)
-    |> validate_cost()
-    |> Zahlungs.Organizations.put_organization()
-  end
-
   @doc "The organization's margin on a central product (`Zahlungs.Services.CentralCatalog`)."
   def margin_changeset(%__MODULE__{central_product_id: id} = product, attrs) when id != nil do
     fields = [:margin_type, :margin_value, :api_extra_fee, :price_rounding]
@@ -130,20 +98,5 @@ defmodule Zahlungs.Services.Product do
           margin_value: get_field(changeset, :api_extra_fee)
         ),
       else: changeset
-  end
-
-  # A fixed-value product always costs something; a bill's provider fee may be 0.
-  # Checked on the field, not the change: a cost of 0 equals the default and
-  # is no change at all.
-  defp validate_cost(changeset) do
-    cost = get_field(changeset, :cost)
-    bill? = get_field(changeset, :category) == "tagihan"
-
-    cond do
-      is_nil(cost) -> changeset
-      Decimal.negative?(cost) -> add_error(changeset, :cost, "tidak boleh negatif")
-      not bill? and not Decimal.gt?(cost, 0) -> add_error(changeset, :cost, "harus lebih dari 0")
-      true -> changeset
-    end
   end
 end

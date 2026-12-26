@@ -496,7 +496,7 @@ defmodule Zahlungs.CentralServicesTest do
         service_product_fixture(%{name: "Tanpa kode"})
         service_product_fixture(%{name: "Pulsa Z", provider_code: "a10 "})
         gone = service_product_fixture(%{name: "Lama", provider_code: "OLD"})
-        {:ok, _} = Zahlungs.Services.delete_product(gone)
+        delete_service_product(gone)
       end)
 
       in_org(organization_fixture(), fn -> service_product_fixture(%{provider_code: "X1"}) end)

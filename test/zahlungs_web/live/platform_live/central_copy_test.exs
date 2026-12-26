@@ -82,6 +82,9 @@ defmodule ZahlungsWeb.PlatformLive.CentralCopyTest do
     socket = mount_live(CentralCopy, operator)
     assert socket |> event("search", %{"q" => "contoh salin"}) |> html() =~ "Toko Contoh Salin"
     assert socket |> event("search", %{"q" => "%zzz"}) |> html() =~ "Tidak ada usaha"
+
+    assert html(socket) =~
+             ~r/dengan kode yang sama\s+langsung mengikuti daftar pusat; untungnya tetap\./
   end
 
   test "all are ticked at first, and one left out stays out", ctx do
@@ -137,7 +140,8 @@ defmodule ZahlungsWeb.PlatformLive.CentralCopyTest do
 
   test "a list that changed meanwhile is shown again", ctx do
     socket = open(ctx.operator, ctx.org)
-    central_product_fixture(ctx.operator, %{"provider_code" => "B"})
+    # Off, so the organization's own doesn't follow it yet.
+    central_product_fixture(ctx.operator, %{"provider_code" => "B", "active" => "false"})
 
     socket = event(socket, "save", form([ctx.a, ctx.b, ctx.bill]))
     assert flash(socket, :error) =~ "Daftarnya berubah"
