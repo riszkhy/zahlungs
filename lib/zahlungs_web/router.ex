@@ -97,6 +97,13 @@ defmodule ZahlungsWeb.Router do
     get "/users/settings", UserSettingsController, :edit
     put "/users/settings", UserSettingsController, :update
     get "/users/settings/confirm_email/:token", UserSettingsController, :confirm_email
+
+    get "/users/two_factor", TwoFactorController, :show
+    post "/users/two_factor/setup", TwoFactorController, :start
+    get "/users/two_factor/setup", TwoFactorController, :setup
+    post "/users/two_factor/enable", TwoFactorController, :enable
+    post "/users/two_factor/recovery_codes", TwoFactorController, :recovery_codes
+    delete "/users/two_factor", TwoFactorController, :delete
   end
 
   ## Platform operator routes (role superadmin: belongs to no organization)
@@ -106,6 +113,13 @@ defmodule ZahlungsWeb.Router do
 
     get "/balance-requests/:id/proof", TopupProofController, :show
     put "/profile/password", PlatformPasswordController, :update
+
+    get "/two_factor", TwoFactorController, :show
+    post "/two_factor/setup", TwoFactorController, :start
+    get "/two_factor/setup", TwoFactorController, :setup
+    post "/two_factor/enable", TwoFactorController, :enable
+    post "/two_factor/recovery_codes", TwoFactorController, :recovery_codes
+    delete "/two_factor", TwoFactorController, :delete
 
     live_session :require_platform_admin,
       on_mount: [

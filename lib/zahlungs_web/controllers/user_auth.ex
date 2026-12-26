@@ -87,17 +87,20 @@ defmodule ZahlungsWeb.UserAuth do
   end
 
   @doc """
-  `Mfa.verify/2`, unless wrong codes were given too often: then `{:error,
-  {:throttled, message}}`. Counted per user, not per address: whoever gets this
-  far has the password.
+  Runs `check`, which checks a code of `user` (`Mfa.verify/2` by default), unless
+  wrong ones were given too often: then `{:error, {:throttled, message}}`. Counted
+  per user, not per address: whoever gets this far has the password.
   """
-  def checking_code(%User{} = user, code) do
+  def checking_code(%User{} = user, code) when not is_function(code),
+    do: checking_code(user, fn -> Mfa.verify(user, code) end)
+
+  def checking_code(%User{} = user, check) when is_function(check, 0) do
     key = {:mfa, user.id}
 
     case LoginThrottle.attempt(key) do
       :ok ->
-        result = Mfa.verify(user, code)
-        if match?({:ok, _}, result), do: LoginThrottle.reset(key)
+        result = check.()
+        if elem(result, 0) == :ok, do: LoginThrottle.reset(key)
         result
 
       {:error, seconds} ->

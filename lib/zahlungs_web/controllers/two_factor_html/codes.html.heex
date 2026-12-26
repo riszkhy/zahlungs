@@ -1,0 +1,41 @@
+<%!-- Printed: the codes only, without the menu and the buttons. --%>
+<style media="print">
+  body * { visibility: hidden; }
+  #recovery-codes, #recovery-codes * { visibility: visible; }
+  #recovery-codes { position: absolute; left: 0; top: 0; }
+</style>
+<div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
+  <div class="max-w-xl space-y-6">
+    <h1 class="text-title-lg">
+      {if @new?, do: "Verifikasi dua langkah aktif", else: "Kode cadangan baru"}
+    </h1>
+    <p class="text-body-md">
+      <strong>Simpan kode ini sekarang. Kode tidak akan ditampilkan lagi.</strong>
+      Tiap kode berlaku satu kali, untuk masuk bila HP Anda hilang. Jangan simpan di HP yang sama.
+    </p>
+
+    <div id="recovery-codes" class="rounded-md3-lg bg-surface-container-high p-4">
+      <p class="mb-2 text-body-sm text-on-surface-variant">
+        Kode cadangan Zahlungs · {@current_user.email}
+      </p>
+      <ol class="grid grid-cols-1 gap-x-6 gap-y-1 font-mono text-body-lg sm:grid-cols-2">
+        <li :for={code <- @codes}>{code}</li>
+      </ol>
+    </div>
+
+    <div class="flex flex-wrap gap-2">
+      <.md_button
+        type="button"
+        variant="tonal"
+        phx-click={JS.dispatch("zahlungs:copy")}
+        data-copy={Enum.join(@codes, "\n")}
+        title="Salin semua kode"
+      >
+        <:icon><.md_icon name="copy" class="size-4" /></:icon>
+        Salin semua
+      </.md_button>
+      <.md_button type="button" variant="outlined" onclick="window.print()">Cetak</.md_button>
+      <.md_button href={profile_path(@current_user)}>Sudah saya simpan</.md_button>
+    </div>
+  </div>
+</div>
