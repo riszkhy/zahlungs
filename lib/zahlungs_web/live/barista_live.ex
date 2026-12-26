@@ -12,8 +12,8 @@ defmodule ZahlungsWeb.BaristaLive do
   # The minutes go on, and an old order leaves, without anything happening.
   @tick_ms 30_000
 
-  # A finished card makes room for the next one: a second tap this soon was
-  # meant for the first.
+  # A card that leaves makes room for the next one: a tap this soon after was
+  # meant for the first (a double tap, or another tablet finished it).
   @double_tap_ms 400
 
   @impl true
@@ -49,13 +49,11 @@ defmodule ZahlungsWeb.BaristaLive do
   defp press(%{assigns: %{state: :open}} = socket, fun) do
     moved_at = socket.assigns.moved_at
 
-    if moved_at && System.monotonic_time(:millisecond) - moved_at < @double_tap_ms do
+    if moved_at && now_ms() - moved_at < @double_tap_ms do
       socket
     else
       fun.(socket.assigns.current_scope)
-      socket = reload(socket)
-      # From when the cards move, not from the tap: the database may be slow.
-      assign(socket, :moved_at, System.monotonic_time(:millisecond))
+      reload(socket)
     end
   end
 
@@ -63,11 +61,23 @@ defmodule ZahlungsWeb.BaristaLive do
 
   # Beeps for an order this screen hasn't shown, whichever look finds it first.
   defp reload(socket) do
-    known = MapSet.new(socket.assigns.waiting ++ socket.assigns.done, & &1.id)
+    {waiting, done} = {ids(socket.assigns.waiting), ids(socket.assigns.done)}
     socket = load(socket)
-    new? = Enum.any?(to_make(socket.assigns.waiting), &(&1.id not in known))
+    new? = Enum.any?(ids(to_make(socket.assigns.waiting)), &(&1 not in (waiting ++ done)))
+
+    # A new order goes to the end and moves none.
+    moved? =
+      not List.starts_with?(ids(socket.assigns.waiting), waiting) or
+        ids(socket.assigns.done) != done
+
+    socket = if moved?, do: assign(socket, :moved_at, now_ms()), else: socket
     if new?, do: push_event(socket, "beep", %{type: "ok"}), else: socket
   end
+
+  defp ids(orders), do: Enum.map(orders, & &1.id)
+
+  # Read when the cards have moved, not at the tap: the database may be slow.
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp load(%{assigns: %{state: :open}} = socket) do
     now = NaiveDateTime.utc_now()
@@ -132,7 +142,7 @@ defmodule ZahlungsWeb.BaristaLive do
         <section id="barista-done" class={["mt-8", @done == [] && "hidden"]}>
           <h2 class="text-title-lg">Baru selesai</h2>
           <ul class="mt-2 divide-y divide-outline-variant">
-            <li :for={order <- @done} class="flex items-center justify-between gap-3 py-2">
+            <li :for={order <- @done} data-order={order.id} class="flex items-center justify-between gap-3 py-2">
               <div class="min-w-0">
                 <p class="text-title-md">
                   <.number order={order} /><span :if={order.sale.table_number} class="font-normal">
@@ -167,6 +177,8 @@ defmodule ZahlungsWeb.BaristaLive do
     ~H"""
     <li
       id={"barista-#{@order.id}"}
+      data-order={@order.id}
+      data-to-make={not @cancelled?}
       class={[
         "flex flex-col rounded-md3-md p-4",
         if(@cancelled?,

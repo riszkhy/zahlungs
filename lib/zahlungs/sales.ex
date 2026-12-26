@@ -236,7 +236,7 @@ defmodule Zahlungs.Sales do
       join_barista_queue(sale, store, items)
     end)
     # Cashiers paying at once meet at a product's stock or at the store's queue
-    # number: the later one runs again, whole, on fresh data.
+    # number: the later one runs again (the products, read before, are not).
     |> Repo.retry_transaction()
     |> case do
       {:ok, %{sale: sale, table_order: order, barista_order: barista_order}} ->

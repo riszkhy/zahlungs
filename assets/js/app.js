@@ -191,7 +191,7 @@ Hooks.Beeper = {
 Hooks.SoundButton = {
   ...Hooks.Beeper,
   mounted() {
-    this.handleEvent("beep", (payload) => this.beep(payload && payload.type))
+    this.handleEvent("beep", () => this.sound())
     try {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)()
     } catch (e) {
@@ -202,10 +202,29 @@ Hooks.SoundButton = {
     // A context that may play is "running" only a moment after it was made.
     this.timer = setTimeout(this.show, 500)
     this.tap = (e) => {
-      if (this.el.contains(e.target)) this.beep("ok")
-      else if (this.ctx.state !== "running") this.ctx.resume().catch(() => {})
+      const pressed = this.el.contains(e.target)
+      // Whatever holds it back: iOS also interrupts sound, by locking the screen.
+      const ready = this.ctx.state === "running" ? Promise.resolve() : this.ctx.resume()
+      ready.then(() => pressed && this.sound()).catch(() => {})
     }
     document.addEventListener("click", this.tap)
+  },
+  // Beeps held back would wait, and all sound at once at the next tap.
+  sound() {
+    if (this.ctx && this.ctx.state === "running") this.beep("ok")
+  },
+  // To the server a reconnect is a page just opened, which is silent: an order
+  // paid while the connection was down is noticed here.
+  disconnected() {
+    this.known = this.known || this.orders("[data-order]")
+  },
+  reconnected() {
+    const known = this.known
+    this.known = null
+    if (known && this.orders("[data-to-make]").some((id) => !known.includes(id))) this.sound()
+  },
+  orders(selector) {
+    return [...document.querySelectorAll(selector)].map((el) => el.dataset.order)
   },
   destroyed() {
     clearTimeout(this.timer)

@@ -152,6 +152,40 @@ defmodule ZahlungsWeb.BaristaLiveTest do
       assert socket |> pause() |> press("finish", second) |> queue() == {[], [2, 1]}
     end
 
+    test "a tap just after another tablet moved the cards does nothing", ctx do
+      [first, second, third] = for _ <- 1..3, do: sell(ctx)
+      socket = open(ctx)
+
+      :ok = Barista.finish(scope(ctx.cashier), first.barista_order.id)
+      socket = socket |> changed(ctx) |> press("finish", third)
+      assert queue(socket) == {[2, 3], [1]}
+
+      :ok = Barista.finish(scope(ctx.cashier), second.barista_order.id)
+      socket = socket |> pause() |> changed(ctx) |> press("undo", first)
+      assert queue(socket) == {[3], [2, 1]}
+      assert socket |> pause() |> press("undo", first) |> queue() == {[1, 3], [2]}
+    end
+
+    test "a new order at the end moves nothing: a tap counts at once", ctx do
+      first = sell(ctx)
+      socket = open(ctx)
+      sell(ctx)
+      assert socket |> changed(ctx) |> press("finish", first) |> queue() == {[2], [1]}
+    end
+
+    test "tell the sound button what is there and what is still to be made", ctx do
+      [done, gone, waiting] = for _ <- 1..3, do: sell(ctx)
+      :ok = Barista.finish(scope(ctx.cashier), done.barista_order.id)
+      {:ok, _} = Sales.void_sale(gone, ctx.cashier, "salah input")
+      html = ctx |> open() |> html()
+
+      for sale <- [done, gone, waiting],
+          do: assert(html =~ ~s(data-order="#{sale.barista_order.id}"))
+
+      assert [[_, id]] = Regex.scan(~r{<li[^>]*data-order="(\d+)"[^>]*data-to-make}, html)
+      assert id == "#{waiting.barista_order.id}"
+    end
+
     test "of a sale taken back say so, and are put away", ctx do
       sale = sell(ctx)
       socket = open(ctx)

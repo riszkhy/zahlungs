@@ -105,7 +105,8 @@ cabang; cabang ritel mendapat keterangan bahwa halaman ini untuk kedai kopi.
   dibuka. Peramban menahan bunyi sampai layar disentuh, jadi selama belum bisa
   berbunyi ada tombol "Nyalakan suara".
 - **Ketukan ganda:** kartu yang selesai pergi dan kartu berikutnya menempati
-  tempatnya, jadi ketukan dalam 0,4 detik setelah kartu bergeser diabaikan.
+  tempatnya, jadi ketukan dalam 0,4 detik setelah kartu bergeser diabaikan, juga
+  bila tablet lain yang menggesernya.
 - **Sambungan putus:** tampil "Terputus, menyambung lagi…", supaya daftar lama
   tidak disangka kosong dari pesanan baru. Setelah tersambung, daftar dimuat ulang.
 - Judul halaman memuat jumlah yang menunggu. Tanpa pesanan: "Belum ada pesanan."
