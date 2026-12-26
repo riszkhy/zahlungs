@@ -176,7 +176,7 @@ defmodule ZahlungsWeb.BaristaLive do
       ]}
     >
       <div class="flex items-baseline justify-between gap-3">
-        <p class="text-headline-lg font-semibold tabular-nums"><.number order={@order} /></p>
+        <p class="text-5xl font-semibold tabular-nums"><.number order={@order} /></p>
         <p class="text-title-md">{waited(@order, @now)}</p>
       </div>
       <p :if={@order.sale.table_number} class="break-words text-title-md">{table_name(@order.sale)}</p>
