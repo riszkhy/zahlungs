@@ -1744,6 +1744,8 @@ defmodule ZahlungsWeb.CashierLive do
   def render(assigns) do
     ~H"""
     <div id="cashier-beeper" phx-hook="Beeper" class="hidden"></div>
+    <%!-- Keeps a copy of the cart on this tablet (see CartBackup). --%>
+    <div id="cart-keeper" phx-hook="CartKeeper" data-user-id={@current_user.id} class="hidden"></div>
 
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
       <.header>
@@ -1920,7 +1922,12 @@ defmodule ZahlungsWeb.CashierLive do
                 </div>
               </div>
               <div class="flex shrink-0 gap-2">
-                <.md_button variant="tonal" type="button" phx-click={JS.push("take_table_order", value: %{id: order.id})}>
+                <.md_button
+                  variant="tonal"
+                  type="button"
+                  phx-click={JS.push("take_table_order", value: %{id: order.id})}
+                  class="offline-lock"
+                >
                   Ambil
                 </.md_button>
                 <.md_button
@@ -2061,7 +2068,12 @@ defmodule ZahlungsWeb.CashierLive do
                 <p class="text-body-sm text-on-surface-variant">{held_age(held.inserted_at)}</p>
               </div>
               <div class="flex shrink-0 gap-2">
-                <.md_button variant="tonal" type="button" phx-click={JS.push("resume_held", value: %{id: held.id})}>
+                <.md_button
+                  variant="tonal"
+                  type="button"
+                  phx-click={JS.push("resume_held", value: %{id: held.id})}
+                  class="offline-lock"
+                >
                   Lanjutkan
                 </.md_button>
                 <.md_button
@@ -2096,7 +2108,7 @@ defmodule ZahlungsWeb.CashierLive do
               type="button"
               phx-click={JS.push("add", value: %{id: product.id})}
               disabled={not is_nil(unsellable(product, @business_type))}
-              class="md-state group flex min-h-[88px] flex-col justify-start rounded-md3-md bg-surface-container-low p-3 text-left disabled:!opacity-100"
+              class="offline-lock md-state group flex min-h-[88px] flex-col justify-start rounded-md3-md bg-surface-container-low p-3 text-left disabled:!opacity-100"
             >
               <span
                 :if={@business_type == "coffee"}
@@ -2169,7 +2181,7 @@ defmodule ZahlungsWeb.CashierLive do
                     type="button"
                     phx-click={JS.push("edit_line", value: %{id: item.id})}
                     aria-label={"Ubah #{item.name}"}
-                    class={if item.missing == [], do: "-ml-3", else: "mt-1"}
+                    class={["offline-lock", if(item.missing == [], do: "-ml-3", else: "mt-1")]}
                   >
                     Ubah
                   </.md_button>
@@ -2181,7 +2193,7 @@ defmodule ZahlungsWeb.CashierLive do
                       type="button"
                       phx-click={JS.push("dec", value: %{id: item.id})}
                       aria-label="Kurangi"
-                      class="!h-11 !w-11 !px-0"
+                      class="offline-lock !h-11 !w-11 !px-0"
                     >
                       <.md_icon name="minus" />
                     </.md_button>
@@ -2191,7 +2203,7 @@ defmodule ZahlungsWeb.CashierLive do
                       type="button"
                       phx-click={JS.push("inc", value: %{id: item.id})}
                       aria-label="Tambah"
-                      class="!h-11 !w-11 !px-0"
+                      class="offline-lock !h-11 !w-11 !px-0"
                     >
                       <.md_icon name="plus" />
                     </.md_button>
@@ -2206,7 +2218,7 @@ defmodule ZahlungsWeb.CashierLive do
                 <td class="py-2 text-right">
                   <.link
                     phx-click={JS.push("remove", value: %{id: item.id})}
-                    class="text-label-md text-error"
+                    class="offline-lock text-label-md text-error"
                   >
                     remove
                   </.link>
@@ -2253,6 +2265,7 @@ defmodule ZahlungsWeb.CashierLive do
             <div :if={@payment_method == "cash"} class="mt-3">
               <.md_text_field
                 id="amount-paid"
+                value={AmountInput.show(@amount_paid)}
                 label="Amount paid"
                 phx-hook="CurrencyInput"
                 phx-update="ignore"
@@ -2266,7 +2279,11 @@ defmodule ZahlungsWeb.CashierLive do
               role="group"
               aria-label="Nominal cepat"
             >
-              <.md_chip kind="assist" phx-click={JS.push("quick_cash", value: %{amount: "exact"})}>
+              <.md_chip
+                kind="assist"
+                phx-click={JS.push("quick_cash", value: %{amount: "exact"})}
+                class="offline-lock"
+              >
                 Uang pas
               </.md_chip>
               <.md_chip
@@ -2274,6 +2291,7 @@ defmodule ZahlungsWeb.CashierLive do
                 kind="assist"
                 data-quick-cash={amount}
                 phx-click={JS.push("quick_cash", value: %{amount: amount})}
+                class="offline-lock"
               >
                 {format_price(amount)}
               </.md_chip>
@@ -2386,8 +2404,17 @@ defmodule ZahlungsWeb.CashierLive do
               />
             </dl>
 
+            <p class="offline-only mt-4 rounded-md3-md bg-warning-container p-3 text-body-md text-on-warning-container">
+              Keranjang aman di tablet ini. Tunggu tersambung sebelum menerima pembayaran.
+            </p>
+
             <div class="mt-4">
-              <.md_button type="button" phx-click="review_checkout" disabled={not @can_checkout} class="!h-14 w-full">
+              <.md_button
+                type="button"
+                phx-click="review_checkout"
+                disabled={not @can_checkout}
+                class="offline-lock !h-14 w-full"
+              >
                 Complete sale
               </.md_button>
             </div>
@@ -2397,7 +2424,7 @@ defmodule ZahlungsWeb.CashierLive do
               <div class="min-w-0 flex-1">
                 <.md_text_field name="note" maxlength="60" placeholder="Catatan (opsional)" autocomplete="off" />
               </div>
-              <.md_button variant="outlined" type="submit">Tunda</.md_button>
+              <.md_button variant="outlined" type="submit" class="offline-lock">Tunda</.md_button>
             </form>
           </div>
         </.md_sheet>
@@ -2481,7 +2508,12 @@ defmodule ZahlungsWeb.CashierLive do
       <%!-- Batal comes first: the popup focuses it, so a scanner's Enter sells nothing. --%>
       <:actions>
         <.md_button variant="text" type="button" phx-click="cancel_checkout">Batal</.md_button>
-        <.md_button type="button" phx-click="confirm_checkout" phx-disable-with="Menyimpan...">
+        <.md_button
+          type="button"
+          phx-click="confirm_checkout"
+          phx-disable-with="Menyimpan..."
+          class="offline-lock"
+        >
           Ya, selesaikan
         </.md_button>
       </:actions>
