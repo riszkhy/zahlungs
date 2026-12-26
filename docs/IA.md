@@ -8,7 +8,7 @@ navigasi, hierarki halaman, dan alur utama. Sumber kebenaran: `router.ex`,
 
 | Peran       | Deskripsi                                                        |
 | ----------- | ---------------------------------------------------------------- |
-| **Guest**   | Belum login. Hanya bisa login / reset password (akun dibuat admin).|
+| **Guest**   | Belum login. Login / reset password (akun dibuat admin), daftar bisnis (`/signup`), dan halaman pelanggan kedai: pesan dari meja (`/m/:token`), layar panggilan (`/q/:token`). |
 | **Cashier** | Operasional harian: transaksi, shift, riwayat.                    |
 | **Admin**   | Semua akses Cashier + master data, user, supplier, dan laporan.   |
 
@@ -22,6 +22,10 @@ Aturan akses berlapis (router):
 
 ```
 /                               → redirect ke /home (landing)
+│
+├── Pelanggan kedai kopi (tanpa login, lewat link atau QR)
+│   ├── /m/:token               Pesan dari meja
+│   └── /q/:token               Layar panggilan: nomor antrean yang siap dan yang dibuat
 │
 ├── Auth (guest only)
 │   ├── /users/log_in           Login

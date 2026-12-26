@@ -375,7 +375,9 @@ mereka sebelum atau saat upgrade.
   toko sampai adminnya membuka Toko > Layar panggilan dan menekan Buat link. Link
   itu dibuka di layar kedai tanpa login: tablet, stik Android TV, atau layar kedua
   komputer (TV pintar lama mungkin tidak sanggup). Ketuk layarnya sekali supaya
-  bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri.
+  bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri. Muat
+  ulang halaman di tablet barista setelah upgrade: halaman yang masih terbuka dari
+  versi lama tidak berbunyi untuk pesanan yang masuk selama sambungan putus.
 
 ## 10. Rollback
 

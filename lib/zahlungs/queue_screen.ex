@@ -9,6 +9,8 @@ defmodule Zahlungs.QueueScreen do
   """
   import Ecto.Query, warn: false
 
+  require Logger
+
   alias Zahlungs.{Accounts, Barista, Repo}
   alias Zahlungs.Accounts.User
   alias Zahlungs.Barista.Order
@@ -68,6 +70,22 @@ defmodule Zahlungs.QueueScreen do
       end)
 
     List.to_string(token)
+  end
+
+  @doc """
+  What the screen with this link shows now: `{:ok, store, board}`, or `:no_link`.
+  `:unavailable` when the database can't answer: nobody stands beside a TV to
+  reload a page that crashed, so the screen asks again later.
+  """
+  def look(token) do
+    case get_store(token) do
+      nil -> :no_link
+      store -> {:ok, store, board(store)}
+    end
+  rescue
+    error in [DBConnection.ConnectionError, MyXQL.Error] ->
+      Logger.error("queue screen: " <> Exception.message(error))
+      :unavailable
   end
 
   @doc """

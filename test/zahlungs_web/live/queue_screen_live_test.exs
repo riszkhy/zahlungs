@@ -45,6 +45,31 @@ defmodule ZahlungsWeb.QueueScreenLiveTest do
 
   defp changed(socket, ctx), do: info(socket, {:barista_changed, ctx.store.id})
 
+  # Runs `fun` with a database that doesn't answer, as after a restart of the server.
+  defp without_database(fun) do
+    away = [
+      hostname: "127.0.0.1",
+      port: 1,
+      pool: DBConnection.ConnectionPool,
+      pool_size: 1,
+      queue_target: 50,
+      queue_interval: 100
+    ]
+
+    id = System.unique_integer()
+    repo = start_supervised!(Supervisor.child_spec({Repo, [name: nil] ++ away}, id: id))
+    previous = Repo.put_dynamic_repo(repo)
+
+    try do
+      fun.()
+    after
+      Repo.put_dynamic_repo(previous)
+      stop_supervised!(id)
+    end
+  end
+
+  defp away?(socket), do: html(socket) =~ ~s(id="queue-waiting")
+
   # `{ready, making}`, each `[number]`, as the page shows them.
   defp shown(socket) do
     case socket |> html() |> String.split(~s(id="queue-making")) do
@@ -92,9 +117,13 @@ defmodule ZahlungsWeb.QueueScreenLiveTest do
         if ready?, do: finish(ctx, sale)
         html = ctx.conn |> get("/q/#{ctx.token}") |> html_response(200)
         assert html =~ "Meja 3"
-        for text <- ["Sari", "Es Kopi Susu", "Rp"], do: refute(html =~ text)
+        for text <- ["Sari", "Es Kopi Susu"], do: refute(html =~ text)
+        # Outside the tags: the page's own random tokens may hold any two letters.
+        refute Regex.replace(~r/<[^>]*>/, html, "") =~ "Rp"
 
-        attributes = Regex.scan(~r/ (?:id|name|data-[\w-]+|phx-[\w-]+)="([^"]*)"/, html)
+        # `data-order` is the day and the number; its shape is tested below.
+        attributes =
+          Regex.scan(~r/ (?:id|name|data-(?!order|phx-s)[\w-]+|phx-[\w-]+)="([^"]*)"/, html)
 
         for [_, value] <- attributes,
             id <- [sale.id, sale.barista_order.id],
@@ -190,6 +219,55 @@ defmodule ZahlungsWeb.QueueScreenLiveTest do
       refute html(socket) =~ "Kedai Contoh"
     end
 
+    test "opened with a dead link, it comes on when the link works, and follows", ctx do
+      finish(ctx, sell(ctx))
+      sale = sell(ctx)
+      {:ok, store} = Stores.set_store_active(ctx.store, false)
+      socket = open(ctx.token)
+      assert html(socket) =~ @dead
+
+      {:ok, _} = Stores.set_store_active(store, true)
+      socket = info(socket, :tick)
+      assert {shown(socket), pushed_events(socket)} == {{[1], [2]}, []}
+
+      # Listens once, however often it looked.
+      info(info(socket, :tick), :tick)
+      finish(ctx, sale)
+      assert_received {:barista_changed, _id}
+      refute_received {:barista_changed, _id}
+    end
+
+    @tag :capture_log
+    test "keeps its numbers while the database is away, and calls what it missed", ctx do
+      [first, second] = [sell(ctx), sell(ctx)]
+      finish(ctx, first)
+      socket = open(ctx.token)
+      refute away?(socket)
+
+      socket = without_database(fn -> info(socket, :tick) end)
+      assert {shown(socket), pushed_events(socket)} == {{[1], [2]}, []}
+      assert away?(socket)
+      socket = without_database(fn -> changed(socket, ctx) end)
+      assert away?(socket)
+
+      finish(ctx, second)
+      socket = info(socket, :tick)
+      assert {shown(socket), away?(socket)} == {{[2, 1], []}, false}
+      assert [{"beep", _}] = pushed_events(socket)
+    end
+
+    @tag :capture_log
+    test "opened while the database is away, it waits for it", ctx do
+      finish(ctx, sell(ctx))
+      socket = without_database(fn -> open(ctx.token) end)
+      assert away?(socket)
+      refute html(socket) =~ @dead
+
+      socket = info(socket, :tick)
+      assert {shown(socket), away?(socket)} == {{[1], []}, false}
+      assert pushed_events(socket) == []
+    end
+
     test "yesterday's number 1 isn't today's", ctx do
       [yesterday, today] = [sell(ctx), sell(ctx)]
       set(yesterday, day: Date.add(yesterday.barista_order.day, -1))
@@ -232,6 +310,15 @@ defmodule ZahlungsWeb.QueueScreenLiveTest do
       assert [[_, key]] = Regex.scan(~r{<li[^>]*data-order="([^"]+)"[^>]*data-beeps}, html)
       assert key == "#{day}-1"
       assert length(Regex.scan(~r/data-order|data-beeps/, html)) == 2
+    end
+
+    # Else the ninth would sound when a reconnect brings it into view.
+    test "also of the ready ones there is no room for", ctx do
+      sales = for _ <- 1..10, do: sell(ctx)
+      set(sales, status: "done", done_at: ago(5))
+      html = html(open(ctx.token))
+      assert length(Regex.scan(~r/data-order=/, html)) == 10
+      assert length(Regex.scan(~r/data-beeps/, html)) == 8
     end
   end
 end
