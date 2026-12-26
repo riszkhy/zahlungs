@@ -1,7 +1,8 @@
 defmodule ZahlungsWeb.PlatformLive.Profile do
   @moduledoc """
   The platform operator's "Profil": who is signed in, their balance at SBI (the
-  page itself asks SBI only by "Cek sekarang"), their name and their password.
+  page itself asks SBI only by "Cek sekarang"), their name, their password and two-step login
+  (`ZahlungsWeb.TwoFactorController`).
 
   The password form is an ordinary one, sent to
   `ZahlungsWeb.PlatformPasswordController`: a new session can't be written here.
@@ -11,7 +12,7 @@ defmodule ZahlungsWeb.PlatformLive.Profile do
 
   alias Zahlungs.{Accounts, LocalTime}
   alias Zahlungs.CentralServices.ProviderBalance
-  alias ZahlungsWeb.ProviderBalanceCard
+  alias ZahlungsWeb.{ProviderBalanceCard, TwoFactorHTML}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -20,6 +21,7 @@ defmodule ZahlungsWeb.PlatformLive.Profile do
     {:ok,
      socket
      |> assign(page_title: "Profil", name: socket.assigns.current_user.name, name_error: nil)
+     |> assign(:codes_left, TwoFactorHTML.codes_left(socket.assigns.current_user))
      |> load_balance()}
   end
 
@@ -136,6 +138,8 @@ defmodule ZahlungsWeb.PlatformLive.Profile do
           </p>
           <.md_button type="submit">Ganti password</.md_button>
         </.form>
+
+        <TwoFactorHTML.section user={@current_user} left={@codes_left} />
       </div>
     </div>
     """

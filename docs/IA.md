@@ -29,6 +29,7 @@ Aturan akses berlapis (router):
 │
 ├── Auth (guest only)
 │   ├── /users/log_in           Login
+│   ├── /users/log_in/code      Kode verifikasi dua langkah (setelah password)
 │   ├── /users/reset_password   Minta reset password (email)
 │   └── /users/reset_password/:token
 │
@@ -56,7 +57,8 @@ Aturan akses berlapis (router):
 │   ├── /shifts                 Riwayat shift (cashier: milik sendiri; admin: semua)
 │   │     ├── /shifts/:id       Detail: rekonsiliasi, transaksi, gerakan kas
 │   │     └── /shifts/:id/print Laporan X (shift buka) / Z (shift tutup), kertas thermal 58 mm
-│   └── /users/settings         Profil: ubah nama, email, password
+│   ├── /users/settings         Profil: ubah nama, email, password
+│   └── /users/two_factor       Verifikasi dua langkah (admin)
 │
 └── Back-office (admin only)
     ├── /products               Manajemen produk (+ /new, /:id/edit — modal form)
@@ -126,6 +128,7 @@ Urutan link disesuaikan peran:
 | Komisi kasir | –   |    –    |   ✓   | `/reports/commissions` |
 | Komisi saya |   –   |    ✓    |   –   | `/commissions`         |
 | Profil      |   –   |    ✓    |   ✓   | `/users/settings` (superadmin: `/platform/profile`) |
+| Verifikasi dua langkah | – | – |   ✓   | `/users/two_factor` (superadmin: `/platform/two_factor`), dari Profil |
 | Masuk       |   ✓   |    –    |   –   | `/users/log_in`        |
 | Keluar      |   –   |    ✓    |   ✓   | DELETE `/users/log_out`|
 

@@ -2,9 +2,10 @@ defmodule ZahlungsWeb.UserSettingsController do
   use ZahlungsWeb, :controller
 
   alias Zahlungs.Accounts
-  alias ZahlungsWeb.UserAuth
+  alias ZahlungsWeb.{TwoFactorHTML, UserAuth}
 
   plug :assign_email_and_password_changesets
+  plug :assign_recovery_codes_left
 
   def edit(conn, _params) do
     render(conn, :edit)
@@ -72,7 +73,7 @@ defmodule ZahlungsWeb.UserSettingsController do
         conn
         |> put_flash(:info, "Password updated successfully.")
         |> put_session(:user_return_to, ~p"/users/settings")
-        |> UserAuth.log_in_user(user)
+        |> UserAuth.renew_login(user)
 
       {:error, changeset} ->
         render(conn, :edit, password_changeset: changeset)
@@ -92,6 +93,9 @@ defmodule ZahlungsWeb.UserSettingsController do
         |> redirect(to: ~p"/users/settings")
     end
   end
+
+  defp assign_recovery_codes_left(conn, _opts),
+    do: assign(conn, :codes_left, TwoFactorHTML.codes_left(conn.assigns.current_user))
 
   defp assign_email_and_password_changesets(conn, _opts) do
     user = conn.assigns.current_user

@@ -32,7 +32,7 @@ defmodule ZahlungsWeb.PlatformPasswordController do
         conn
         |> put_flash(:info, "Password diganti. Perangkat lain perlu masuk lagi.")
         |> put_session(:user_return_to, ~p"/platform/profile")
-        |> UserAuth.log_in_user(user)
+        |> UserAuth.renew_login(user)
 
       {:error, changeset} ->
         conn

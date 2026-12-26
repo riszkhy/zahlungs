@@ -1,0 +1,55 @@
+<div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
+  <div class="max-w-xl space-y-6">
+    <h1 class="text-title-lg">Verifikasi dua langkah</h1>
+    <.status user={@current_user} left={@left} />
+
+    <.form
+      :if={!Mfa.enabled?(@current_user)}
+      for={%{}}
+      id="two-factor-start"
+      action={address(@current_user, "/setup")}
+      class="space-y-3"
+    >
+      <p class="text-body-md">
+        Siapkan aplikasi autentikator di HP, misalnya Google Authenticator, Microsoft Authenticator, atau Aegis.
+      </p>
+      <.password id="start-password" />
+      <.md_button type="submit">Lanjut</.md_button>
+    </.form>
+
+    <.form
+      :if={Mfa.enabled?(@current_user)}
+      for={%{}}
+      id="two-factor-codes"
+      action={address(@current_user, "/recovery_codes")}
+      class="space-y-3"
+      data-submit-once
+    >
+      <h2 class="text-title-md">Buat kode cadangan baru</h2>
+      <p class="text-body-sm text-on-surface-variant">Kode cadangan yang lama tidak berlaku lagi.</p>
+      <.password id="codes-password" />
+      <.any_code id="codes-code" />
+      <.md_button type="submit" variant="tonal">Buat kode baru</.md_button>
+    </.form>
+
+    <.form
+      :if={Mfa.enabled?(@current_user)}
+      for={%{}}
+      id="two-factor-off"
+      action={address(@current_user)}
+      method="delete"
+      class="space-y-3"
+      data-submit-once
+    >
+      <h2 class="text-title-md">Matikan</h2>
+      <p class="text-body-sm text-on-surface-variant">
+        Ganti HP? Matikan dulu, lalu nyalakan lagi dengan HP baru.
+      </p>
+      <.password id="off-password" />
+      <.any_code id="off-code" />
+      <.md_button type="submit" variant="danger">Matikan verifikasi dua langkah</.md_button>
+    </.form>
+
+    <.md_button variant="text" href={profile_path(@current_user)} class="-ml-3">Kembali</.md_button>
+  </div>
+</div>

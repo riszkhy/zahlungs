@@ -12,6 +12,8 @@ defmodule Zahlungs.Accounts.User do
     field :confirmed_at, :naive_datetime
     field :role, :string, default: "cashier"
     field :active, :boolean, default: true
+    # Two-step login is on (`Zahlungs.Accounts.Mfa`); nil = off.
+    field :mfa_enabled_at, :naive_datetime
 
     # The store a cashier works in. Admins (the owner) may have none.
     belongs_to :store, Zahlungs.Stores.Store

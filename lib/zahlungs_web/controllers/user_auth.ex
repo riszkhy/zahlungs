@@ -9,10 +9,12 @@ defmodule ZahlungsWeb.UserAuth do
   import Plug.Conn
   import Phoenix.Controller
 
+  require Logger
+
   alias Zahlungs.Accounts
-  alias Zahlungs.Accounts.User
+  alias Zahlungs.Accounts.{Mfa, User}
   alias Zahlungs.Scope
-  alias ZahlungsWeb.LoginThrottle
+  alias ZahlungsWeb.{ClientIp, LoginThrottle}
 
   # Make the remember me cookie valid for 60 days.
   # If you want bump or reduce this value, also change
@@ -32,9 +34,15 @@ defmodule ZahlungsWeb.UserAuth do
   so LiveView sessions are identified and automatically
   disconnected on log out. The line can be safely removed
   if you are not using LiveView.
+
+  The session says that the password was right, no more: to a user with two-step
+  login on it opens nothing. For them there is `begin_code_step/3`.
   """
-  def log_in_user(conn, user, params \\ %{}) do
-    token = Accounts.generate_user_session_token(user)
+  def log_in_user(conn, user, params \\ %{}),
+    do: log_in_verified(conn, user, Accounts.generate_user_session_token(user), params)
+
+  @doc "`log_in_user/3` with the session of `Mfa.finish_login/1`."
+  def log_in_verified(conn, user, token, params) do
     user_return_to = get_session(conn, :user_return_to)
 
     conn
@@ -43,6 +51,100 @@ defmodule ZahlungsWeb.UserAuth do
     |> put_session(:live_socket_id, live_socket_id(token))
     |> maybe_write_remember_me_cookie(token, params)
     |> redirect(to: user_return_to || signed_in_path(user))
+  end
+
+  @doc """
+  A new session after one's own password change, which ended them all. When
+  two-step login is on, the session this request came with had passed the code,
+  so the new one has too.
+  """
+  def renew_login(conn, user) do
+    token =
+      Accounts.generate_user_session_token(user, mfa: Mfa.enabled?(conn.assigns.current_user))
+
+    log_in_verified(conn, user, token, %{})
+  end
+
+  @doc """
+  The password was right and two-step login is on: goes on to the code page. Until
+  the code is right there is no session, no remember me cookie and no line in the
+  login log; what they need is kept with the pending login.
+  """
+  def begin_code_step(conn, user, params) do
+    user_return_to = get_session(conn, :user_return_to)
+
+    kept =
+      for key <- ~w(remember_me latitude longitude accuracy),
+          is_binary(params[key]),
+          into: %{"token" => Mfa.start_login(user)},
+          do: {key, String.slice(params[key], 0, 40)}
+
+    conn
+    |> renew_session()
+    |> put_session(:mfa_login, kept)
+    |> put_session(:user_return_to, user_return_to)
+    |> redirect(to: ~p"/users/log_in/code")
+  end
+
+  @doc """
+  Runs `check`, which checks a code of `user` (`Mfa.verify/2` by default), unless
+  wrong ones were given too often: then `{:error, {:throttled, message}}`. Counted
+  per user, not per address: whoever gets this far has the password.
+  """
+  def checking_code(%User{} = user, code) when not is_function(code),
+    do: checking_code(user, fn -> Mfa.verify(user, code) end)
+
+  def checking_code(%User{} = user, check) when is_function(check, 0) do
+    key = {:mfa, user.id}
+
+    case LoginThrottle.attempt(key) do
+      :ok ->
+        result = check.()
+        if elem(result, 0) == :ok, do: LoginThrottle.reset(key)
+        result
+
+      {:error, seconds} ->
+        Logger.warning("Too many wrong login codes for user #{user.id}")
+
+        {:error,
+         {:throttled,
+          "Terlalu banyak percobaan kode. Coba lagi dalam #{LoginThrottle.minutes(seconds)} menit."}}
+    end
+  end
+
+  @doc "What to tell someone whose code didn't pass (`checking_code/2`, `Mfa.enable/4`)."
+  def code_error({:throttled, message}), do: message
+  def code_error(:reused), do: "Kode ini sudah dipakai. Tunggu kode berikutnya."
+  def code_error(:invalid_recovery), do: "Kode cadangan salah atau sudah dipakai."
+
+  def code_error(:unreadable),
+    do: "Verifikasi tidak bisa diperiksa. Hubungi pengelola Zahlungs."
+
+  def code_error(_reason), do: "Kode salah. Pastikan jam HP Anda otomatis."
+
+  @doc """
+  `:ok`, or `{:blocked, reason}`. The platform operator has no organization to be
+  approved; everyone else needs an active one (and a cashier, an active store).
+  """
+  def allow_login(user) do
+    scope = Scope.for_user(user)
+
+    cond do
+      Scope.platform_admin?(scope) -> :ok
+      reason = Scope.block_reason(scope) -> {:blocked, reason}
+      true -> :ok
+    end
+  end
+
+  @doc """
+  Writes the login down, with the position the browser gave in `params`. Where it
+  was made from is bookkeeping: a failure must never keep someone from logging in.
+  """
+  def record_login(conn, user, params) do
+    user_agent = conn |> get_req_header("user-agent") |> List.first()
+    Accounts.record_login(user, params, %{ip: ClientIp.of(conn), user_agent: user_agent})
+  rescue
+    error -> Logger.error("Could not record the login: #{Exception.message(error)}")
   end
 
   defp live_socket_id(token), do: "users_sessions:#{Base.url_encode64(token)}"

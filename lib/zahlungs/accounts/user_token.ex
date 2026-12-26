@@ -16,6 +16,8 @@ defmodule Zahlungs.Accounts.UserToken do
     field :token, :binary
     field :context, :string
     field :sent_to, :string
+    # When this session passed the second login step; nil = the password only.
+    field :mfa_at, :naive_datetime
     belongs_to :user, Zahlungs.Accounts.User
 
     timestamps(updated_at: false)
@@ -40,9 +42,33 @@ defmodule Zahlungs.Accounts.UserToken do
   and devices in the UI and allow users to explicitly expire any
   session they deem invalid.
   """
-  def build_session_token(user) do
+  def build_session_token(user, mfa_at \\ nil) do
     token = :crypto.strong_rand_bytes(@rand_size) |> Base.encode64()
-    {token, %Zahlungs.Accounts.UserToken{token: token, context: "session", user_id: user.id}}
+
+    {token,
+     %Zahlungs.Accounts.UserToken{
+       token: token,
+       context: "session",
+       user_id: user.id,
+       mfa_at: mfa_at
+     }}
+  end
+
+  @doc """
+  A login whose password was right and whose code is still to come. It is no
+  session: another context, and stored as a hash.
+  """
+  def build_pending_login_token(user), do: build_hashed_token(user, "mfa_pending", nil)
+
+  @doc "The pending login of `token`, begun at `since` or later."
+  def pending_login_query(token, since) do
+    with {:ok, decoded} <- Base.url_decode64(token, padding: false) do
+      query =
+        from t in token_and_context_query(:crypto.hash(@hash_algorithm, decoded), "mfa_pending"),
+          where: t.inserted_at >= ^since
+
+      {:ok, query}
+    end
   end
 
   @spec verify_session_token_query(any) :: {:ok, Ecto.Query.t()}
@@ -52,13 +78,16 @@ defmodule Zahlungs.Accounts.UserToken do
   The query returns the user found by the token, if any.
 
   The token is valid if it matches the value in the database and it has
-  not expired (after @session_validity_in_days).
+  not expired (after @session_validity_in_days). A user with two-step login on
+  is found only by a session that passed the code: this is the one gate for
+  every page, LiveView and the remember me cookie.
   """
   def verify_session_token_query(token) do
     query =
       from token in token_and_context_query(token, "session"),
         join: user in assoc(token, :user),
         where: token.inserted_at > ago(@session_validity_in_days, "day"),
+        where: is_nil(user.mfa_enabled_at) or not is_nil(token.mfa_at),
         select: user
 
     {:ok, query}

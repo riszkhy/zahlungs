@@ -1,10 +1,8 @@
 defmodule ZahlungsWeb.UserSessionController do
   use ZahlungsWeb, :controller
 
-  require Logger
-
   alias Zahlungs.Accounts
-  alias Zahlungs.Scope
+  alias Zahlungs.Accounts.Mfa
   alias ZahlungsWeb.{ClientIp, LoginThrottle, UserAuth}
 
   plug :put_page_title
@@ -26,9 +24,13 @@ defmodule ZahlungsWeb.UserSessionController do
     with :ok <- LoginThrottle.attempt_login(counted, ip),
          %{} = user <- Accounts.get_user_by_email_and_password(email, password),
          LoginThrottle.login_succeeded(counted, ip),
-         :ok <- allowed(Scope.for_user(user)) do
-      record_login(conn, user, user_params, ip)
-      UserAuth.log_in_user(conn, user, user_params)
+         :ok <- UserAuth.allow_login(user) do
+      if Mfa.enabled?(user) do
+        UserAuth.begin_code_step(conn, user, user_params)
+      else
+        UserAuth.record_login(conn, user, user_params)
+        UserAuth.log_in_user(conn, user, user_params)
+      end
     else
       {:error, seconds} ->
         render(conn, :new,
@@ -43,25 +45,6 @@ defmodule ZahlungsWeb.UserSessionController do
       {:blocked, reason} ->
         render(conn, :new, error_message: UserAuth.block_message(reason))
     end
-  end
-
-  # The platform operator has no organization to be approved; everyone else
-  # needs an active one (and a cashier, an active store).
-  defp allowed(scope) do
-    cond do
-      Scope.platform_admin?(scope) -> :ok
-      reason = Scope.block_reason(scope) -> {:blocked, reason}
-      true -> :ok
-    end
-  end
-
-  # Where the login was made from is bookkeeping: a failure to write it down
-  # must never keep someone from logging in.
-  defp record_login(conn, user, user_params, ip) do
-    user_agent = conn |> get_req_header("user-agent") |> List.first()
-    Accounts.record_login(user, user_params, %{ip: ip, user_agent: user_agent})
-  rescue
-    error -> Logger.error("Could not record the login: #{Exception.message(error)}")
   end
 
   def delete(conn, _params) do

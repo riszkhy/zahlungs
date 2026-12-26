@@ -1,0 +1,38 @@
+<div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
+  <div class="max-w-xl space-y-6">
+    <h1 class="text-title-lg">Nyalakan verifikasi dua langkah</h1>
+
+    <div class="space-y-3">
+      <h2 class="text-title-md">1. Pindai kode QR ini</h2>
+      <p class="text-body-md">Buka aplikasi autentikator di HP, tambah akun, lalu pindai.</p>
+      <div class="w-fit rounded-md3-lg bg-white p-3">{qr(@current_user, @secret)}</div>
+      <p class="text-body-sm text-on-surface-variant">Tidak bisa memindai? Ketik kunci ini:</p>
+      <p class="break-words font-mono text-body-lg">{readable(@secret)}</p>
+    </div>
+
+    <.form
+      for={%{}}
+      id="two-factor-enable"
+      action={address(@current_user, "/enable")}
+      class="space-y-3"
+      data-submit-once
+    >
+      <h2 class="text-title-md">2. Isi kode dari aplikasi</h2>
+      <.md_text_field
+        id="enable-code"
+        name="totp"
+        value=""
+        label="Kode 6 angka"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength="12"
+        required
+      />
+      <p class="text-body-sm text-on-surface-variant">
+        Setelah aktif, perangkat lain yang memakai akun ini perlu masuk lagi.
+      </p>
+      <.md_button type="submit">Nyalakan</.md_button>
+      <.md_button variant="text" href={profile_path(@current_user)}>Batal</.md_button>
+    </.form>
+  </div>
+</div>

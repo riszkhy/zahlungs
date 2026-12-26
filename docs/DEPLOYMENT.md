@@ -9,7 +9,7 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | Variable               | Wajib | Contoh / default                          | Keterangan                                              |
 | ---------------------- | :---: | ----------------------------------------- | ------------------------------------------------------- |
 | `DATABASE_URL`         |  ✅   | `ecto://user:pass@host:3306/zahlungs`     | Koneksi MySQL/MariaDB (adapter `myxql`)                 |
-| `SECRET_KEY_BASE`      |  ✅   | hasil `mix phx.gen.secret`                | Kunci tanda tangan cookie/sesi — **jangan** di-commit   |
+| `SECRET_KEY_BASE`      |  ✅   | hasil `mix phx.gen.secret`                | Kunci tanda tangan cookie/sesi — **jangan** di-commit, dan jangan diganti sembarangan (bagian 8 dan 10) |
 | `PHX_HOST`             |  ⚠️   | `pos.tokosaya.id` (default `localhost`)   | Host publik untuk URL yang digenerate (email, redirect) |
 | `PORT`                 |       | `4000`                                    | Port HTTP yang di-bind                                  |
 | `POOL_SIZE`            |       | `10`                                      | Ukuran pool koneksi DB                                  |
@@ -276,7 +276,8 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
   kredensial penyedia dienkripsi dengan kunci turunannya. Bila terpaksa
   diganti, super admin mengisi ulang kredensial tiap akun di
   `/platform/balances/:id/deposits` dan `/platform/services/account` (Tes
-  koneksi akan gagal sampai diisi ulang).
+  koneksi akan gagal sampai diisi ulang). Verifikasi dua langkah semua akun
+  juga harus dipulihkan (bagian 10).
 - **URL callback** (`https://<PHX_HOST>/api/ppob/callback/<token>`, tampil di
   form akun) harus bisa dijangkau server vendor dari internet. Di jaringan LAN
   saja callback tidak sampai; transaksi tetap selesai lewat pengecekan status
@@ -373,7 +374,36 @@ daftar WiFi tablet, lebih murah daripada satu jam tidak bisa berjualan. Coba
 sekali sebelum dibutuhkan: matikan WiFi utama dan pastikan kasir tersambung
 lagi.
 
-## 10. Catatan saat upgrade
+## 10. Verifikasi dua langkah (2FA)
+
+Admin dan super admin menyalakannya sendiri dari Profil. Login lalu meminta
+password dan kode dari aplikasi autentikator, atau satu kode cadangan.
+
+- **Jam server harus sinkron (NTP).** Selisih lebih dari sekitar 30 detik membuat
+  kode ditolak. Periksa dengan `timedatectl` ("System clock synchronized: yes").
+- **Pemasangan pertama:** cadangkan database, periksa jam, lalu perbarui. Pastikan
+  migrasinya **berhasil sebelum aplikasi di-restart** (bagian 11). Super admin menyalakannya lebih
+  dulu dan menyimpan kode cadangan di luar HP yang sama, mencoba perintah
+  pemulihan di bawah sekali, lalu menyalakannya lagi. Baru beri tahu pemilik toko.
+- **HP dan kode cadangan sama-sama hilang:** telepon dulu nomor yang **sudah
+  tercatat** untuk bisnis itu, bukan nomor yang diberikan peminta. Lalu, saat
+  aplikasi berjalan (dengan `rpc`, bukan `eval`):
+
+  ```bash
+  # Release langsung di server
+  _build/prod/rel/zahlungs/bin/zahlungs rpc 'Release.disable_mfa("pemilik@contoh.test")'
+  # Docker
+  docker exec zahlungs /app/bin/zahlungs rpc 'Release.disable_mfa("pemilik@contoh.test")'
+  ```
+
+  2FA akun itu mati, semua sesinya berakhir, dan halamannya yang terbuka ditutup.
+  Password tidak berubah. Minta pemiliknya menyalakannya lagi.
+- **`SECRET_KEY_BASE` diganti:** kunci 2FA dan kode cadangan yang tersimpan tidak
+  berlaku lagi, jadi pemakai 2FA tidak bisa masuk. Pulihkan tiap akun dengan
+  perintah di atas; mereka menyalakannya lagi.
+- **Kembali ke versi sebelum fitur ini** berarti 2FA tidak diperiksa.
+
+## 11. Catatan saat upgrade
 
 Hal yang berubah bagi pemilik toko setelah versi tertentu dipasang. Beri tahu
 mereka sebelum atau saat upgrade.
@@ -403,6 +433,11 @@ mereka sebelum atau saat upgrade.
   bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri. Muat
   ulang halaman di tablet barista setelah upgrade: halaman yang masih terbuka dari
   versi lama tidak berbunyi untuk pesanan yang masuk selama sambungan putus.
+- **Verifikasi dua langkah** (migrasi `20261227100000`): jalankan migrasinya
+  **sebelum** aplikasi di-restart. Versi baru membaca kolom baru di `users` dan
+  `users_tokens` pada setiap login dan halaman; tanpa kolom itu tidak ada yang
+  bisa login. Tidak ada yang berubah sampai admin atau super admin menyalakannya
+  sendiri dari Profil (bagian 10).
 - **Produk layanan ikut daftar pusat** (migrasi `20261227120000`): produk layanan
   semua usaha mengikuti daftar pengelola di Layanan pusat lewat kode SBI-nya.
   Admin usaha hanya mengatur untung. **Harga jual bisa berubah**, karena modalnya
@@ -439,7 +474,7 @@ mereka sebelum atau saat upgrade.
   `Release.rollback(Zahlungs.Repo, 20261227120000)`; tanpa itu versi lama tidak
   menampilkan produk yang sudah disambungkan.
 
-## 11. Rollback
+## 12. Rollback
 
 ```bash
 bin/zahlungs eval "Release.rollback(Zahlungs.Repo, 20260701170000)"
