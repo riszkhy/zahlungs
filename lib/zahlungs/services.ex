@@ -94,28 +94,24 @@ defmodule Zahlungs.Services do
   Options: `:category`, `:operator`, `:active` (`true`/`false`), and
   `:limit` / `:offset` for a page.
 
-  An organization on central services has the platform operator's products it
-  priced instead (`Zahlungs.Services.CentralCatalog`), its own out of sight.
+  They are the platform operator's products the organization priced
+  (`Zahlungs.Services.CentralCatalog`), and on its own deposit accounts also
+  those it once typed itself that the operator doesn't have.
   """
-  def list_products(opts \\ []),
-    do: if(central?(), do: CentralCatalog.list_products(opts), else: list_own_products(opts))
+  def list_products(opts \\ []) do
+    source = CentralServices.source(Repo.get_org_id())
+    linked = CentralCatalog.list_products(source, opts)
+    products = if source == "central", do: linked, else: with_typed(linked, opts)
+    if limit = opts[:limit], do: Enum.slice(products, opts[:offset] || 0, limit), else: products
+  end
 
-  defp central?, do: CentralServices.source(Repo.get_org_id()) == "central"
-
-  defp list_own_products(opts) do
-    opts
-    |> products_query()
-    |> order_by([p], [p.name, p.id])
-    |> page(opts[:limit], opts[:offset])
-    |> Repo.all()
+  defp with_typed(linked, opts) do
+    typed = opts |> products_query() |> Repo.all()
+    Enum.sort_by(linked ++ typed, &{String.downcase(&1.name), &1.id})
   end
 
   @doc "Counts the products `list_products/1` lists with the same filters."
-  def count_products(opts \\ []) do
-    if central?(),
-      do: CentralCatalog.count_products(opts),
-      else: opts |> products_query() |> Repo.aggregate(:count)
-  end
+  def count_products(opts \\ []), do: opts |> list_products() |> length()
 
   defp products_query(opts) do
     Product
@@ -294,9 +290,8 @@ defmodule Zahlungs.Services do
 
   def inquiry_price(%Inquiry{quoted: %{} = quoted}), do: quoted
 
-  def inquiry_price(%Inquiry{service_product: %Product{central_product_id: id} = product} = bill)
-      when id != nil,
-      do: CentralCatalog.bill_price(product, bill.provider_total || bill.bill_amount, bill.sheets)
+  def inquiry_price(%Inquiry{source: "central", service_product: %Product{} = product} = bill),
+    do: CentralCatalog.bill_price(product, bill.provider_total || bill.bill_amount, bill.sheets)
 
   def inquiry_price(%Inquiry{service_product: %Product{} = product} = inquiry) do
     total = inquiry.provider_total || inquiry.bill_amount
@@ -859,14 +854,27 @@ defmodule Zahlungs.Services do
 
   defp note_vendor_price(%Transaction{source: "central"}, _result), do: :ok
 
-  # The provider charges more than the product's cost: the admin should see it.
+  # The provider charges more than the product's cost, a linked one's being the
+  # operator's: the admin should see it.
   defp note_vendor_price(%Transaction{service_product_id: id}, %{actual_cost: %Decimal{} = cost}) do
-    Repo.update_all(
-      # A bill's actual cost is the whole bill, not comparable with its fee.
-      from(p in Product, where: p.id == ^id and p.category != "tagihan" and p.cost < ^cost),
-      [set: [provider_price: cost, provider_checked_at: now()]],
-      skip_org_id: true
-    )
+    {category, expected} =
+      Repo.one!(
+        from(p in Product,
+          left_join: c in assoc(p, :central_product),
+          where: p.id == ^id,
+          select: {coalesce(c.category, p.category), coalesce(c.cost, p.cost)}
+        ),
+        skip_org_id: true
+      )
+
+    # A bill's actual cost is the whole bill, not comparable with its fee.
+    if category != "tagihan" and Decimal.lt?(expected, cost) do
+      Repo.update_all(
+        from(p in Product, where: p.id == ^id),
+        [set: [provider_price: cost, provider_checked_at: now()]],
+        skip_org_id: true
+      )
+    end
   end
 
   defp note_vendor_price(_transaction, _result), do: :ok
@@ -1973,10 +1981,11 @@ defmodule Zahlungs.Services do
   defp now, do: NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
 
   # Active and not deleted: a screen left open may still offer one that isn't.
-  defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id)
+  defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id, "central")
 
-  defp find_sellable(id, _own) do
-    [active: true] |> products_query() |> where([p], p.id == ^id) |> Repo.one()
+  defp find_sellable(id, own) do
+    CentralCatalog.get_sellable(id, own) ||
+      [active: true] |> products_query() |> where([p], p.id == ^id) |> Repo.one()
   end
 
   defp sellable_product(id, source) do

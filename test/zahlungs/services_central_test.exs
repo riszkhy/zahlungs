@@ -158,16 +158,113 @@ defmodule Zahlungs.ServicesCentralTest do
       assert balance(ctx) == 50_000
     end
 
-    test "a product of the other source isn't sold", ctx do
+    test "a typed product is sold on an own account only, a linked one on both", ctx do
       top_up(ctx, 50_000)
       own = service_product_fixture()
       assert record(%{ctx | product: own}) == {:error, :product_unavailable}
 
       switch(ctx.operator, ctx.org, "own")
       assign_account(default_store(), deposit_account_fixture())
-      assert record(ctx) == {:error, :product_unavailable}
+
+      assert {:ok, %{source: "own", channel: "manual"} = linked} =
+               record(ctx, %{"expected_price" => "11750"})
+
+      assert same(linked.cost, 10_150)
+      assert row(linked).provider_cost == nil
       assert {:ok, %{source: "own", channel: "manual"}} = record(%{ctx | product: own})
       assert balance(ctx) == 50_000
+    end
+  end
+
+  describe "a linked product on an own api account" do
+    setup ctx do
+      switch(ctx.operator, ctx.org, "own")
+      assign_account(default_store(), api_account_fixture())
+      :ok
+    end
+
+    # Pending at the fake provider, so the test brings the answer.
+    defp settled(ctx, cost) do
+      {:ok, service} = record(ctx, %{"customer_ref" => "081234567899"})
+      answer = %{status: :success, token_sn: "SN1", actual_cost: Decimal.new(cost)}
+      {:ok, service} = Services.apply_result(service.id, answer)
+      service
+    end
+
+    defp marked, do: Services.list_products() |> hd() |> Map.fetch!(:provider_price)
+
+    # The database keeps whole seconds: the operator's change is a minute before
+    # (or after) what SBI last charged.
+    defp operator_changed(ctx, seconds, cost) do
+      at =
+        NaiveDateTime.utc_now() |> NaiveDateTime.add(seconds) |> NaiveDateTime.truncate(:second)
+
+      Repo.update_all(where("central_service_products", id: ^ctx.central.id),
+        set: [cost: Decimal.new(cost), updated_at: at]
+      )
+    end
+
+    test "a bill leaves the operator's fee out", ctx do
+      bill = central_bill_fixture(ctx.operator)
+      {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [bill.id], ctx.margins)
+      [product] = Services.list_products(category: "tagihan")
+
+      # 3 months of 245.000, then 1.500 × 3.
+      {:ok, inquiry} = Services.inquire(ctx.cashier, product.id, "530011223331")
+      assert %{price: price, cost: cost} = Services.inquiry_price(inquiry)
+      assert same(price, 739_500)
+      assert same(cost, 735_000)
+
+      assert {:ok, service} =
+               record(%{ctx | product: product}, %{
+                 "inquiry_id" => "#{inquiry.id}",
+                 "amount_paid" => "800000",
+                 "expected_price" => "739500"
+               })
+
+      service = row(service)
+      assert service.source == "own"
+      assert same(service.price, 739_500)
+      assert same(service.cost, 735_000)
+      assert service.provider_cost == nil
+    end
+
+    test "the operator's new cost while the screen is open is refused", ctx do
+      {:ok, _} = CentralServices.update_product(ctx.operator, ctx.central, %{"cost" => "10250"})
+      assert record(ctx, %{"expected_price" => "11750"}) == {:error, :price_changed}
+      assert {:ok, _} = record(ctx, %{"expected_price" => "11850"})
+    end
+
+    test "an actual cost above the operator's marks it, one at or under doesn't", ctx do
+      operator_changed(ctx, -60, "10150")
+      assert same(settled(ctx, "10150").cost, 10_150)
+      assert marked() == nil
+      assert same(settled(ctx, "10500").cost, 10_500)
+      assert same(marked(), 10_500)
+
+      switch(ctx.operator, ctx.org, "central")
+      assert marked() == nil
+    end
+
+    test "the mark ends with the operator's next change, also when SBI is cheaper later", ctx do
+      operator_changed(ctx, -60, "10150")
+      settled(ctx, "10500")
+      operator_changed(ctx, 60, "10500")
+      assert marked() == nil
+      operator_changed(ctx, 120, "10200")
+      assert marked() == nil
+    end
+
+    test "a bill's actual cost never marks it", ctx do
+      bill = central_bill_fixture(ctx.operator)
+      {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [bill.id], ctx.margins)
+      [product] = Services.list_products(category: "tagihan")
+      {:ok, inquiry} = Services.inquire(ctx.cashier, product.id, "530011223349")
+      pay = %{"inquiry_id" => "#{inquiry.id}", "amount_paid" => "300000"}
+      {:ok, service} = record(%{ctx | product: product}, pay)
+      answer = %{status: :success, token_sn: "SN1", actual_cost: Decimal.new("246000")}
+      {:ok, _} = Services.apply_result(service.id, answer)
+      assert Repo.get!(Services.Product, product.id).provider_price == nil
     end
   end
 

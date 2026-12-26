@@ -148,9 +148,6 @@ defmodule ZahlungsWeb.ServiceProductLive.Central do
   defp form_field(:api_extra_fee), do: :bill_fee
   defp form_field(field), do: field
 
-  defp error_message(:not_central),
-    do: "Usaha ini tidak lagi memakai layanan pusat. Muat ulang halaman."
-
   defp error_message(:not_admin), do: "Hanya admin yang bisa mengatur harga."
   defp error_message(_unavailable), do: "Produknya sudah berubah. Periksa daftarnya lagi."
 
@@ -205,7 +202,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Central do
   defp read_amount(value, false), do: AmountInput.strict(value)
 
   # The selling price of a single product as the form stands.
-  defp preview(%{offers: [%{business_price: %Decimal{} = cost} = offer]} = popup) do
+  defp preview(%{offers: [%{cost: %Decimal{} = cost} = offer]} = popup) do
     with {attrs, []} <- attrs(popup),
          %{valid?: true} = changeset <-
            Services.Product.margin_changeset(
@@ -397,7 +394,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Central do
       </p>
       <p class="text-body-sm text-on-surface-variant">
         <span :if={not bill?(@offer)} class="whitespace-nowrap">
-          Harga usaha {format_price(@offer.business_price)}
+          Harga usaha {format_price(@offer.cost)}
         </span>
         <span :if={bill?(@offer)}>Harga usaha mengikuti tagihan</span>
         <span :if={@offer.product && not bill?(@offer)} class="whitespace-nowrap">

@@ -47,8 +47,8 @@ defmodule Zahlungs.Services.Product do
     field :active, :boolean, default: true
     field :deleted_at, :naive_datetime
 
-    # Set on the row of an organization on central services: the platform
-    # operator's product it sells. Such a row holds only the margin
+    # The platform operator's product it sells; nil on one the organization
+    # typed itself before. A linked row holds only the margin
     # (`margin_value`; a bill's is `api_extra_fee`), the rounding and `active`; the
     # rest is filled in when it is read (`Zahlungs.Services.CentralCatalog`).
     belongs_to :central_product, Zahlungs.CentralServices.Product
@@ -117,7 +117,19 @@ defmodule Zahlungs.Services.Product do
     |> Pricing.validate_margin(:api_extra_fee, "amount")
     |> Pricing.require_typed(:margin_value, attrs)
     |> Pricing.require_typed(:api_extra_fee, attrs)
+    |> same_fee_by_hand()
     |> Zahlungs.Organizations.put_organization()
+  end
+
+  # A bill entered by hand takes its fee from the margin: the same fee.
+  defp same_fee_by_hand(changeset) do
+    if get_field(changeset, :category) == "tagihan",
+      do:
+        change(changeset,
+          margin_type: "amount",
+          margin_value: get_field(changeset, :api_extra_fee)
+        ),
+      else: changeset
   end
 
   # A fixed-value product always costs something; a bill's provider fee may be 0.
