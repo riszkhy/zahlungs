@@ -216,6 +216,13 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
     assert html(socket) =~ "Daftar harga SBI tidak bisa diambil."
   end
 
+  test "the form says a change is for every organization", %{operator: operator} do
+    page = Page |> mount_live(operator, action: :new) |> html()
+
+    assert page =~
+             "Berlaku langsung di semua usaha. Kalau tidak aktif, produk ini berhenti dijual."
+  end
+
   test "prices from SBI are seen before they are saved", %{operator: operator} do
     ask = &(&1 |> event("price_update") |> async(:price_update))
     socket = ask.(mount_live(Page, operator, connected: true))
@@ -240,6 +247,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
     assert page =~ "Harga usaha Rp 10.400 → Rp 10.550"
     assert page =~ "Kosong di SBI"
     assert page =~ "SBI tidak menjawab untuk 1 produk"
+    assert page =~ "Modal baru juga mengubah harga jual usaha yang memakai akunnya sendiri."
 
     refute shown |> event("cancel_price_update") |> html() =~ "Perubahan dari SBI"
     assert [cost | _] = operator |> products() |> Enum.map(& &1.cost)

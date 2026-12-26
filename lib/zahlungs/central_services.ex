@@ -19,7 +19,7 @@ defmodule Zahlungs.CentralServices do
   alias Zahlungs.CentralServices.{Account, Product, ProviderBalance}
   alias Zahlungs.Deposits.Credentials
   alias Zahlungs.Organizations.Organization
-  alias Zahlungs.Services.{Pricing, Provider}
+  alias Zahlungs.Services.{Pricing, ProductLinks, Provider}
 
   # What saving the account overwrites; the rest of its row stays.
   @replaced ~w(provider credentials balance balance_checked_at balance_failing_since
@@ -225,10 +225,25 @@ defmodule Zahlungs.CentralServices do
 
   def change_product(%Product{} = product, attrs \\ %{}), do: Product.changeset(product, attrs)
 
+  @doc """
+  Adds a product. The organizations' typed products of its code follow it from
+  now on (`Services.ProductLinks`), as after a change of its code or when it is
+  turned on.
+  """
   def create_product(%User{} = operator, attrs) do
-    with :ok <- check_operator(operator),
-         do: %Product{} |> Product.changeset(attrs) |> Repo.insert()
+    with :ok <- check_operator(operator) do
+      Repo.retry_transaction(fn ->
+        %Product{} |> Product.changeset(attrs) |> Repo.insert() |> linked_or_rollback()
+      end)
+    end
   end
+
+  defp linked_or_rollback({:ok, product}) do
+    ProductLinks.link(product)
+    product
+  end
+
+  defp linked_or_rollback({:error, changeset}), do: Repo.rollback(changeset)
 
   @doc """
   Changes a product. Once an organization has priced it, a bill stays one and
@@ -237,18 +252,27 @@ defmodule Zahlungs.CentralServices do
   """
   def update_product(%User{} = operator, %Product{} = product, attrs) do
     with :ok <- check_operator(operator) do
-      Repo.transaction(fn -> update_locked(product, attrs) end)
+      Repo.retry_transaction(fn -> update_locked(product, attrs) end)
     end
   end
 
-  defp update_locked(product, attrs) do
-    product
-    |> Product.changeset(attrs)
-    |> keep_bill_or_not(product)
-    |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
-    |> case do
-      {:ok, product} -> product
-      {:error, changeset} -> Repo.rollback(changeset)
+  # The row as it is now, not as the form was opened: what follows it depends on
+  # its code and on whether it is offered. An organization pricing it waits.
+  defp update_locked(%{id: id} = product, attrs) do
+    case Repo.one(from p in Product, where: p.id == ^id, lock: "FOR UPDATE") do
+      nil ->
+        product
+        |> Product.changeset(attrs)
+        |> Ecto.Changeset.add_error(:name, "produk ini sudah dihapus")
+        |> Map.put(:action, :update)
+        |> Repo.rollback()
+
+      current ->
+        current
+        |> Product.changeset(attrs)
+        |> keep_bill_or_not(current)
+        |> Repo.update()
+        |> linked_or_rollback()
     end
   end
 
@@ -267,10 +291,7 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  # With the product's row locked: an organization pricing it now waits.
   defp priced?(%Product{id: id}) do
-    Repo.one(from p in Product, where: p.id == ^id, select: p.id, lock: "FOR UPDATE")
-
     Repo.exists?(from(l in Services.Product, where: l.central_product_id == ^id),
       skip_org_id: true
     )
@@ -412,10 +433,15 @@ defmodule Zahlungs.CentralServices do
           skip_org_id: true
         )
 
-      here = Repo.all(from p in Product, select: p.provider_code) |> MapSet.new(&code_key/1)
-      {without_code, coded} = Enum.split_with(theirs, &(code_key(&1.provider_code) == ""))
-      {already, new} = Enum.split_with(coded, &(code_key(&1.provider_code) in here))
-      products = Enum.uniq_by(new, &code_key(&1.provider_code))
+      here =
+        Repo.all(from p in Product, select: p.provider_code)
+        |> MapSet.new(&ProductLinks.code_key/1)
+
+      {without_code, coded} =
+        Enum.split_with(theirs, &(ProductLinks.code_key(&1.provider_code) == ""))
+
+      {already, new} = Enum.split_with(coded, &(ProductLinks.code_key(&1.provider_code) in here))
+      products = Enum.uniq_by(new, &ProductLinks.code_key(&1.provider_code))
 
       {:ok,
        %{
@@ -428,21 +454,18 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  # As the unique index compares them: case aside.
-  defp code_key(code), do: (code || "") |> String.trim() |> String.downcase()
-
   @doc """
   Copies the chosen products of an organization (ids), all or none, with the
   operator's `margins`: `"margin_type"`, `"margin_value"`, `"price_rounding"` and, for
-  bills, `"bill_fee"` per month. The organization's own margins aren't copied
-  and its products don't change. `{:ok, count}` or `{:error, reason}`:
+  bills, `"bill_fee"` per month. The organization's own margins aren't copied;
+  its products follow the copies from now on. `{:ok, count}` or `{:error, reason}`:
   `:none_chosen`, `:changed` (one of them can't be copied any more), or the
   changeset of the product that was refused.
   """
   def copy(operator, organization_id, product_ids, margins)
 
   def copy(%User{} = operator, organization_id, product_ids, margins) do
-    Repo.transaction(fn ->
+    Repo.retry_transaction(fn ->
       with {:ok, %{products: products}} <- copyable(operator, organization_id),
            {:ok, chosen} <- choose(products, Enum.uniq(product_ids)),
            :ok <- insert_copies(chosen, margins) do
@@ -463,8 +486,12 @@ defmodule Zahlungs.CentralServices do
   defp insert_copies(products, margins) do
     Enum.reduce_while(products, :ok, fn product, :ok ->
       case %Product{} |> Product.changeset(copy_attrs(product, margins)) |> Repo.insert() do
-        {:ok, _copy} -> {:cont, :ok}
-        {:error, changeset} -> {:halt, {:error, copy_error(changeset)}}
+        {:ok, copy} ->
+          ProductLinks.link(copy)
+          {:cont, :ok}
+
+        {:error, changeset} ->
+          {:halt, {:error, copy_error(changeset)}}
       end
     end)
   end

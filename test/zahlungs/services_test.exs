@@ -207,7 +207,7 @@ defmodule Zahlungs.ServicesTest do
       assert {tx.product_name, tx.category} == {ctx.product.name, "pulsa"}
       assert tx.code =~ ~r/^#{ctx.store.code}-LYN\d{12}[0-9A-F]{4}$/
 
-      {:ok, _} = Services.update_product(ctx.product, %{margin_value: "5000"})
+      change_service_product(ctx.product, %{margin_value: "5000"})
       assert Decimal.equal?(Repo.get!(Services.Transaction, tx.id).price, d("12000"))
     end
 
@@ -344,7 +344,7 @@ defmodule Zahlungs.ServicesTest do
     test "refuses a product no longer for sale", ctx do
       inactive = service_product_fixture(%{active: false})
       deleted = service_product_fixture()
-      {:ok, _} = Services.delete_product(deleted)
+      delete_service_product(deleted)
 
       for id <- [inactive.id, deleted.id, "#{deleted.id}", -1, "not-an-id"] do
         assert Services.record(ctx.cashier, id, cash("12000")) == {:error, :product_unavailable}
@@ -353,7 +353,7 @@ defmodule Zahlungs.ServicesTest do
 
     test "refuses when the price is no longer the one the cashier quoted", ctx do
       quoted = Map.put(cash("20000"), "expected_price", "12000")
-      {:ok, _} = Services.update_product(ctx.product, %{margin_value: "2850"})
+      change_service_product(ctx.product, %{margin_value: "2850"})
 
       assert Services.record(ctx.cashier, ctx.product.id, quoted) == {:error, :price_changed}
       assert Services.list_shift_transactions(Zahlungs.Shifts.current_shift(ctx.cashier)) == []
@@ -544,170 +544,13 @@ defmodule Zahlungs.ServicesTest do
   end
 
   describe "products" do
-    test "list_products/1 filters by operator; other is pulsa and paket data without one" do
-      tsel = service_product_fixture(%{operator: "telkomsel"})
-      tri = service_product_fixture(%{operator: "tri"})
-      none = service_product_fixture()
-      data = service_product_fixture(%{category: "paket_data"})
-      token = service_product_fixture(%{category: "token_pln"})
-
-      ids = fn opts -> opts |> Services.list_products() |> Enum.map(& &1.id) end
-
-      assert tsel.id in ids.(operator: "telkomsel")
-      refute tri.id in ids.(operator: "telkomsel")
-      refute none.id in ids.(operator: "telkomsel")
-
-      other = ids.(operator: "other")
-      assert none.id in other and data.id in other
-      refute tsel.id in other
-      refute token.id in other
-
-      assert ids.(category: "paket_data", operator: "other") |> Enum.member?(data.id)
-      refute ids.(category: "pulsa", operator: "other") |> Enum.member?(data.id)
-      assert tsel.id in ids.(operator: "")
-    end
-
-    test "list_products/1 pages by name; count_products/1 counts with the same filters" do
-      for name <- ~w(Delta Alfa Echo Bravo Charlie), do: service_product_fixture(%{name: name})
-      service_product_fixture(%{name: "Token", category: "token_pln"})
-
-      names = fn opts -> opts |> Services.list_products() |> Enum.map(& &1.name) end
-
-      assert names.(category: "pulsa", limit: 2) == ~w(Alfa Bravo)
-      assert names.(category: "pulsa", limit: 2, offset: 2) == ~w(Charlie Delta)
-      assert names.(category: "pulsa", limit: 2, offset: 4) == ~w(Echo)
-
-      assert Services.count_products(category: "pulsa") == 5
-      assert Services.count_products(category: "token_pln") == 1
-      assert Services.count_products() == 6
-    end
-
-    test "validates the category, the margin and the cost" do
-      assert {:error, changeset} =
-               Services.create_product(%{name: "X", category: "game", cost: "1"})
-
-      assert errors_on(changeset)[:category]
-
-      assert {:error, changeset} =
-               Services.create_product(%{
-                 name: "X",
-                 category: "pulsa",
-                 cost: "10000",
-                 margin_value: "-1"
-               })
-
-      assert errors_on(changeset)[:margin_value]
-
-      assert {:error, changeset} =
-               Services.create_product(%{name: "X", category: "pulsa", cost: "0"})
-
-      assert errors_on(changeset)[:cost]
-
-      assert {:ok, bill} =
-               Services.create_product(%{name: "Tagihan PLN", category: "tagihan", cost: "0"})
-
-      assert Zahlungs.Services.Product.bill?(bill)
-    end
-
-    test "the old Tagihan PLN category is gone; a bill may ask for months" do
-      # Built in two pieces so a grep for the old category name in lib and test stays empty.
-      assert {:error, changeset} =
-               Services.create_product(%{name: "X", category: "tagihan" <> "_pln", cost: "0"})
-
-      assert errors_on(changeset)[:category]
-
-      assert {:ok, plain} =
-               Services.create_product(%{name: "BPJS", category: "tagihan", cost: "0"})
-
-      refute plain.ask_months
-
-      assert {:ok, asking} =
-               Services.create_product(%{
-                 name: "BPJS 2",
-                 category: "tagihan",
-                 cost: "0",
-                 ask_months: true
-               })
-
-      assert asking.ask_months
-      assert Services.get_product!(asking.id).ask_months
-    end
-
-    test "keeps the shop's extra fee on api bills, never negative" do
-      assert {:error, changeset} =
-               Services.create_product(%{
-                 name: "Tagihan PLN",
-                 category: "tagihan",
-                 cost: "0",
-                 api_extra_fee: "-1"
-               })
-
-      assert errors_on(changeset)[:api_extra_fee]
-
-      assert {:ok, bill} =
-               Services.create_product(%{
-                 name: "Tagihan PLN",
-                 category: "tagihan",
-                 cost: "0",
-                 api_extra_fee: "2500"
-               })
-
-      assert Decimal.equal?(bill.api_extra_fee, d("2500"))
-    end
-
-    test "a price rounds to none, 100, 500 or 1000" do
-      attrs = %{name: "X", category: "pulsa", cost: "1"}
-
-      assert {:ok, %{price_rounding: 0}} = Services.create_product(attrs)
-
-      assert {:ok, %{price_rounding: 500}} =
-               Services.create_product(Map.put(attrs, :price_rounding, "500"))
-
-      assert {:error, changeset} = Services.create_product(Map.put(attrs, :price_rounding, "250"))
-      assert errors_on(changeset)[:price_rounding]
-    end
-
-    test "an operator is one of the known brands" do
-      assert {:error, changeset} =
-               Services.create_product(%{
-                 name: "X",
-                 category: "pulsa",
-                 cost: "1",
-                 operator: "Nokia"
-               })
-
-      assert errors_on(changeset)[:operator]
-
-      assert {:ok, %{operator: "telkomsel"}} =
-               Services.create_product(%{
-                 name: "X",
-                 category: "pulsa",
-                 cost: "1",
-                 operator: "telkomsel"
-               })
-
-      assert {:ok, %{operator: nil}} =
-               Services.create_product(%{name: "X", category: "pulsa", cost: "1", operator: ""})
-    end
-
-    test "keeps the vendor's product code, up to 60 characters" do
-      product = service_product_fixture(%{provider_code: "PLNPASCA"})
-      assert product.provider_code == "PLNPASCA"
-
-      assert {:error, changeset} =
-               Services.update_product(product, %{provider_code: String.duplicate("X", 61)})
-
-      assert errors_on(changeset)[:provider_code]
-    end
-
-    test "a deleted product is no longer listed or found" do
+    test "a deleted product is no longer listed" do
       product = service_product_fixture()
       assert product.id in Enum.map(Services.list_products(), & &1.id)
 
-      {:ok, _} = Services.delete_product(product)
+      delete_service_product(product)
 
       refute product.id in Enum.map(Services.list_products(), & &1.id)
-      assert_raise Ecto.NoResultsError, fn -> Services.get_product!(product.id) end
     end
 
     test "lists by category and active flag" do
@@ -723,7 +566,6 @@ defmodule Zahlungs.ServicesTest do
       other = in_org(organization_fixture(), fn -> service_product_fixture() end)
 
       refute other.id in Enum.map(Services.list_products(), & &1.id)
-      assert_raise Ecto.NoResultsError, fn -> Services.get_product!(other.id) end
     end
   end
 end

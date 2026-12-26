@@ -887,7 +887,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
           </button>
         </div>
         <p :if={@products == []} class="mt-3 text-body-md text-on-surface-variant">
-          Belum ada produk {category_label(@category)}. Admin menambahkannya di menu Produk layanan.
+          Belum ada produk {category_label(@category)}. Admin mengatur untungnya di menu Produk layanan.
         </p>
         <p
           :if={@products != [] and shown_products(@products, @brand) == []}

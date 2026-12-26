@@ -7,7 +7,7 @@ defmodule Zahlungs.Services.CentralCatalogTest do
   import Zahlungs.ServicesFixtures
   import Zahlungs.StoresFixtures
 
-  alias Zahlungs.{Accounts, CentralServices, Services}
+  alias Zahlungs.{Accounts, CentralServices, Deposits, Services}
   alias Zahlungs.Services.CentralCatalog
 
   setup do
@@ -87,22 +87,158 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     assert same(price, "106500")
   end
 
-  test "each source shows only its own products, back as they were", ctx do
-    own = service_product_fixture(%{name: "Pulsa milik sendiri"})
+  defp switch(ctx, source) do
+    if source == "own" and Deposits.list_active_accounts() == [], do: deposit_account_fixture()
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, source)
+  end
+
+  defp names(opts \\ []), do: opts |> Services.list_products() |> Enum.map(& &1.name)
+
+  test "on its own account the cost is the operator's, without the operator's margin", ctx do
     central = central_product_fixture(ctx.operator)
     {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
 
-    assert [%{name: name}] = Services.list_products()
-    assert name == central.name
-    assert Services.count_products() == 1
+    for {source, cost, price} <- [
+          {"own", "10150", "11750.00"},
+          {"central", "10400", "12000.00"},
+          {"own", "10150", "11750.00"}
+        ] do
+      switch(ctx, source)
+      assert [product] = Services.list_products()
+      assert same(product.cost, cost)
+      assert price(product) == price
+    end
+  end
 
+  test "an own account sells linked and typed products together, central only the linked", ctx do
+    service_product_fixture(%{name: "Pulsa B"})
+    a = central_product_fixture(ctx.operator, %{"name" => "pulsa a"})
+    c = central_product_fixture(ctx.operator, %{"name" => "Pulsa C"})
+    data = central_product_fixture(ctx.operator, %{"name" => "Data", "category" => "paket_data"})
+    {:ok, 3} = CentralCatalog.set_margins(ctx.admin, [a.id, c.id, data.id], margins())
+    :ok = CentralCatalog.set_selling(ctx.admin, c.id, false)
+
+    assert names() == ["Data", "pulsa a", "Pulsa C"]
+
+    switch(ctx, "own")
+    assert names() == ["Data", "pulsa a", "Pulsa B", "Pulsa C"]
+    assert names(category: "pulsa") == ["pulsa a", "Pulsa B", "Pulsa C"]
+    assert names(category: "pulsa", active: true) == ["pulsa a", "Pulsa B"]
+  end
+
+  test "without an active deposit account the operator's products aren't shown", ctx do
+    central = central_product_fixture(ctx.operator)
+    {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
     {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
-    assert [%{id: id, name: "Pulsa milik sendiri"}] = Services.list_products()
-    assert id == own.id
-    assert Services.count_products() == 1
+    service_product_fixture(%{name: "Pulsa Lama"})
 
+    account = deposit_account_fixture(%{active: false})
+    assert CentralCatalog.offers(ctx.admin) == {:error, :no_deposit_account}
+    assert names() == ["Pulsa Lama"]
+
+    change_deposit_account(account, %{active: true})
+    assert {:ok, [_]} = CentralCatalog.offers(ctx.admin)
+    assert length(names()) == 2
+  end
+
+  test "the operator's edit reaches an own account", ctx do
+    switch(ctx, "own")
+    central = central_product_fixture(ctx.operator)
+    {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
+
+    {:ok, _} =
+      CentralServices.update_product(ctx.operator, central, %{
+        "name" => "Data Contoh",
+        "category" => "paket_data",
+        "provider_code" => "D1"
+      })
+
+    Repo.update_all("central_service_products", set: [provider_status: "gangguan"])
+
+    assert [%{name: "Data Contoh", category: "paket_data"} = product] = Services.list_products()
+    assert {product.provider_code, product.provider_status} == {"D1", "gangguan"}
+
+    {:ok, central} = CentralServices.get_product(ctx.operator, central.id)
+    {:ok, central} = CentralServices.update_product(ctx.operator, central, %{"active" => "false"})
+    assert Services.list_products() == []
+    {:ok, _} = CentralServices.update_product(ctx.operator, central, %{"active" => "true"})
+    assert [product] = Services.list_products()
+    assert price(product) == "11750.00"
+  end
+
+  test "the offers on an own account show the operator's cost, not harga usaha", ctx do
+    switch(ctx, "own")
+    central = central_product_fixture(ctx.operator, %{"name" => "Contoh A"})
+    central_bill_fixture(ctx.operator, %{"name" => "Contoh B"})
+    {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
+
+    assert {:ok, [pulsa, bill] = offers} = CentralCatalog.offers(ctx.admin)
+    assert same(pulsa.cost, "10150")
+    assert same(pulsa.product.cost, "10150")
+    assert bill.cost == nil
+    refute inspect(offers) =~ "10400"
+    refute inspect(offers) =~ ~s("250)
+  end
+
+  test "typed products are only taken off sale, put back or deleted", ctx do
+    switch(ctx, "own")
+    typed = service_product_fixture(%{name: "Lama 100%", provider_code: "OLD_1"})
+    service_product_fixture(%{name: "Lama lain", category: "paket_data"})
+    central = central_product_fixture(ctx.operator)
+    {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
     link = Repo.get_by!(Services.Product, central_product_id: central.id)
-    assert_raise Ecto.NoResultsError, fn -> Services.get_product!(link.id) end
+    theirs = in_org(organization_fixture(), fn -> service_product_fixture() end)
+
+    unlinked = fn opts ->
+      {:ok, products} = CentralCatalog.unlinked(ctx.admin, opts)
+      Enum.map(products, & &1.name)
+    end
+
+    assert unlinked.([]) == ["Lama 100%", "Lama lain"]
+    assert unlinked.(search: "0%") == ["Lama 100%"]
+    assert unlinked.(search: "d_1") == ["Lama 100%"]
+    assert unlinked.(search: "a%l") == []
+    assert unlinked.(category: "paket_data") == ["Lama lain"]
+
+    assert :ok = CentralCatalog.set_unlinked_selling(ctx.admin, typed.id, false)
+    refute "Lama 100%" in names(active: true)
+    assert price(Enum.find(Services.list_products(), &(&1.id == typed.id))) == "12000.00"
+    assert :ok = CentralCatalog.set_unlinked_selling(ctx.admin, typed.id, true)
+    assert "Lama 100%" in names(active: true)
+
+    for id <- [link.id, theirs.id, 0] do
+      assert CentralCatalog.set_unlinked_selling(ctx.admin, id, false) == {:error, :unavailable}
+      assert CentralCatalog.delete_unlinked(ctx.admin, id) == {:error, :unavailable}
+    end
+
+    cashier = user_fixture()
+
+    for user <- [cashier, %{cashier | role: "admin"}] do
+      assert CentralCatalog.unlinked(user) == {:error, :not_admin}
+      assert CentralCatalog.set_unlinked_selling(user, typed.id, false) == {:error, :not_admin}
+      assert CentralCatalog.delete_unlinked(user, typed.id) == {:error, :not_admin}
+    end
+
+    assert :ok = CentralCatalog.delete_unlinked(ctx.admin, typed.id)
+    assert CentralCatalog.delete_unlinked(ctx.admin, typed.id) == {:error, :unavailable}
+    refute "Lama 100%" in names()
+    assert Repo.get!(Services.Product, typed.id).deleted_at
+
+    switch(ctx, "central")
+    assert CentralCatalog.unlinked(ctx.admin) == {:ok, []}
+  end
+
+  test "a bill's fee also counts when the bill is entered by hand", ctx do
+    switch(ctx, "own")
+    bill = central_bill_fixture(ctx.operator)
+    fee = margins(%{"bill_fee" => "3000", "margin_type" => "percent", "margin_value" => "5"})
+    {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [bill.id], fee)
+
+    assert [product] = Services.list_products()
+    assert {:ok, %{price: price, cost: cost}} = Services.price_for(product, "100000")
+    assert same(price, "103000")
+    # The operator's note of SBI's admin fee: what the provider's app adds.
+    assert same(cost, "102500")
   end
 
   test "stopped by either side it isn't sold, and its margin stays", ctx do
@@ -141,8 +277,8 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     assert {first.central_id, second.central_id, third.central_id} == {a.id, b.id, bill.id}
     assert %{product: %Services.Product{active: true}} = first
     assert %{product: nil} = second
-    assert same(second.business_price, "10400")
-    assert third.business_price == nil
+    assert same(second.cost, "10400")
+    assert third.cost == nil
     refute inspect(offers) =~ "10150"
     refute inspect(offers) =~ ~s("250)
 
@@ -180,7 +316,7 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     assert CentralCatalog.set_margins(ctx.admin, [a.id, bill.id, a.id], margins()) == {:ok, 2}
   end
 
-  test "only an admin, by the role in the database, of an organization on central", ctx do
+  test "only an admin, by the role in the database", ctx do
     central = central_product_fixture(ctx.operator)
     cashier = user_fixture()
 
@@ -189,13 +325,6 @@ defmodule Zahlungs.Services.CentralCatalogTest do
       assert CentralCatalog.set_selling(user, central.id, true) == {:error, :not_admin}
       assert CentralCatalog.offers(user) == {:error, :not_admin}
     end
-
-    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
-
-    assert CentralCatalog.set_margins(ctx.admin, [central.id], margins()) ==
-             {:error, :not_central}
-
-    assert CentralCatalog.offers(ctx.admin) == {:error, :not_central}
   end
 
   test "each organization has its own margin", ctx do

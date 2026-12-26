@@ -91,37 +91,27 @@ defmodule Zahlungs.Services do
   @doc """
   Lists products that aren't deleted, by name.
 
-  Options: `:category`, `:operator`, `:active` (`true`/`false`), and
-  `:limit` / `:offset` for a page.
+  Options: `:category`, `:active` (`true`/`false`).
 
-  An organization on central services has the platform operator's products it
-  priced instead (`Zahlungs.Services.CentralCatalog`), its own out of sight.
+  They are the platform operator's products the organization priced
+  (`Zahlungs.Services.CentralCatalog`), and on its own deposit accounts also
+  those it once typed itself that the operator doesn't have.
   """
-  def list_products(opts \\ []),
-    do: if(central?(), do: CentralCatalog.list_products(opts), else: list_own_products(opts))
-
-  defp central?, do: CentralServices.source(Repo.get_org_id()) == "central"
-
-  defp list_own_products(opts) do
-    opts
-    |> products_query()
-    |> order_by([p], [p.name, p.id])
-    |> page(opts[:limit], opts[:offset])
-    |> Repo.all()
+  def list_products(opts \\ []) do
+    source = CentralServices.source(Repo.get_org_id())
+    linked = CentralCatalog.list_products(source, opts)
+    if source == "central", do: linked, else: with_typed(linked, opts)
   end
 
-  @doc "Counts the products `list_products/1` lists with the same filters."
-  def count_products(opts \\ []) do
-    if central?(),
-      do: CentralCatalog.count_products(opts),
-      else: opts |> products_query() |> Repo.aggregate(:count)
+  defp with_typed(linked, opts) do
+    typed = opts |> typed_query() |> Repo.all()
+    Enum.sort_by(linked ++ typed, &{String.downcase(&1.name), &1.id})
   end
 
-  defp products_query(opts) do
+  defp typed_query(opts) do
     Product
     |> where([p], is_nil(p.deleted_at) and is_nil(p.central_product_id))
     |> filter(:category, opts[:category])
-    |> filter(:operator, opts[:operator])
     |> filter(:active, opts[:active])
   end
 
@@ -132,43 +122,7 @@ defmodule Zahlungs.Services do
   defp filter(query, _field, ""), do: query
   defp filter(query, :category, category), do: where(query, [p], p.category == ^category)
 
-  # "other": pulsa and paket data without a brand (token PLN and bills have none).
-  defp filter(query, :operator, "other"),
-    do: where(query, [p], is_nil(p.operator) and p.category in ["pulsa", "paket_data"])
-
-  defp filter(query, :operator, operator), do: where(query, [p], p.operator == ^operator)
   defp filter(query, :active, active), do: where(query, [p], p.active == ^active)
-
-  @doc "Gets one of the organization's own products that isn't deleted (raises otherwise)."
-  def get_product!(id) do
-    Repo.one!(
-      from p in Product,
-        where: p.id == ^id and is_nil(p.deleted_at) and is_nil(p.central_product_id)
-    )
-  end
-
-  def create_product(attrs \\ %{}) do
-    %Product{}
-    |> Product.changeset(attrs)
-    |> Repo.insert()
-  end
-
-  def update_product(%Product{} = product, attrs) do
-    product
-    |> Product.changeset(attrs)
-    |> Repo.update()
-  end
-
-  @doc "Soft delete: hidden from lists, kept for the transactions that name it."
-  def delete_product(%Product{} = product) do
-    product
-    |> Ecto.Changeset.change(deleted_at: NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second))
-    |> Repo.update()
-  end
-
-  def change_product(%Product{} = product, attrs \\ %{}) do
-    Product.changeset(product, attrs)
-  end
 
   ## Price
 
@@ -294,9 +248,8 @@ defmodule Zahlungs.Services do
 
   def inquiry_price(%Inquiry{quoted: %{} = quoted}), do: quoted
 
-  def inquiry_price(%Inquiry{service_product: %Product{central_product_id: id} = product} = bill)
-      when id != nil,
-      do: CentralCatalog.bill_price(product, bill.provider_total || bill.bill_amount, bill.sheets)
+  def inquiry_price(%Inquiry{source: "central", service_product: %Product{} = product} = bill),
+    do: CentralCatalog.bill_price(product, bill.provider_total || bill.bill_amount, bill.sheets)
 
   def inquiry_price(%Inquiry{service_product: %Product{} = product} = inquiry) do
     total = inquiry.provider_total || inquiry.bill_amount
@@ -859,14 +812,27 @@ defmodule Zahlungs.Services do
 
   defp note_vendor_price(%Transaction{source: "central"}, _result), do: :ok
 
-  # The provider charges more than the product's cost: the admin should see it.
+  # The provider charges more than the product's cost, a linked one's being the
+  # operator's: the admin should see it.
   defp note_vendor_price(%Transaction{service_product_id: id}, %{actual_cost: %Decimal{} = cost}) do
-    Repo.update_all(
-      # A bill's actual cost is the whole bill, not comparable with its fee.
-      from(p in Product, where: p.id == ^id and p.category != "tagihan" and p.cost < ^cost),
-      [set: [provider_price: cost, provider_checked_at: now()]],
-      skip_org_id: true
-    )
+    {category, expected} =
+      Repo.one!(
+        from(p in Product,
+          left_join: c in assoc(p, :central_product),
+          where: p.id == ^id,
+          select: {coalesce(c.category, p.category), coalesce(c.cost, p.cost)}
+        ),
+        skip_org_id: true
+      )
+
+    # A bill's actual cost is the whole bill, not comparable with its fee.
+    if category != "tagihan" and Decimal.lt?(expected, cost) do
+      Repo.update_all(
+        from(p in Product, where: p.id == ^id),
+        [set: [provider_price: cost, provider_checked_at: now()]],
+        skip_org_id: true
+      )
+    end
   end
 
   defp note_vendor_price(_transaction, _result), do: :ok
@@ -1438,16 +1404,6 @@ defmodule Zahlungs.Services do
 
   @catalog_results 30
 
-  @doc """
-  The organization's first active api deposit account whose provider has a
-  catalog (`Provider` `catalog/1`), or `nil`.
-  """
-  def catalog_account do
-    Enum.find(Deposits.list_active_accounts(), &(Deposits.api?(&1) and catalog_adapter(&1)))
-  end
-
-  defp catalog_adapter(%Deposits.Account{provider: key}), do: catalog_adapter(key)
-
   defp catalog_adapter(key) do
     case Provider.adapter(key) do
       {:ok, adapter} ->
@@ -1460,14 +1416,10 @@ defmodule Zahlungs.Services do
   end
 
   @doc """
-  The provider's products whose name or code holds every word of `query`
-  (case aside), at most #{@catalog_results}. The catalog is kept in memory for a while
-  (`Zahlungs.Services.CatalogCache`), never stored.
+  The products of the provider `key` whose name or code holds every word of
+  `query` (case aside), at most #{@catalog_results}; it needs no account. The catalog is
+  kept in memory for a while (`Zahlungs.Services.CatalogCache`), never stored.
   """
-  def search_catalog(%Deposits.Account{provider: key}, query),
-    do: search_provider_catalog(key, query)
-
-  @doc "`search_catalog/2` by the provider's key: the catalog needs no account."
   def search_provider_catalog(key, query) do
     words = query |> to_string() |> String.downcase() |> String.split(~r/\s+/, trim: true)
 
@@ -1482,71 +1434,6 @@ defmodule Zahlungs.Services do
   defp catalog_match?(item, words) do
     text = String.downcase("#{item.name} #{item.code}")
     Enum.all?(words, &String.contains?(text, &1))
-  end
-
-  @doc """
-  What refreshing the products from the provider would change, saving
-  nothing: for each product with a vendor code the provider answered about,
-  `%{product, old_cost, new_cost, new_price, vendor_price, status}`. A bill's
-  cost isn't the vendor's price, so only its status changes.
-  """
-  def price_update(%Deposits.Account{} = account) do
-    products = Enum.reject(list_products(), &blank_code?/1)
-    codes = products |> Enum.map(& &1.provider_code) |> Enum.uniq()
-
-    with {:ok, adapter, credentials} <- Deposits.provider(account),
-         true <- Code.ensure_loaded?(adapter) and function_exported?(adapter, :prices, 2),
-         {:ok, prices} <- adapter.prices(credentials, codes) do
-      rows =
-        for product <- products,
-            info = prices[product.provider_code],
-            info != nil,
-            do: price_row(product, info)
-
-      {:ok, rows}
-    else
-      _ -> {:error, :unavailable}
-    end
-  end
-
-  defp price_row(product, info) do
-    new_cost =
-      if Product.bill?(product) or is_nil(info.price), do: product.cost, else: info.price
-
-    new_price =
-      case price_for(%{product | cost: new_cost}, nil) do
-        {:ok, %{price: price}} -> price
-        {:error, _bill} -> nil
-      end
-
-    %{
-      product: product,
-      old_cost: product.cost,
-      new_cost: new_cost,
-      new_price: new_price,
-      vendor_price: info.price,
-      status: info.status
-    }
-  end
-
-  @doc "Saves the rows of `price_update/1`, in one transaction. Returns `{:ok, count}`."
-  def apply_price_update(%Deposits.Account{}, rows) do
-    checked_at = now()
-
-    Repo.transaction(fn ->
-      Enum.each(rows, fn row ->
-        row.product
-        |> Ecto.Changeset.change(
-          cost: row.new_cost,
-          provider_price: row.vendor_price,
-          provider_status: row.status,
-          provider_checked_at: checked_at
-        )
-        |> Repo.update!()
-      end)
-
-      length(rows)
-    end)
   end
 
   ## Reviews
@@ -1973,10 +1860,11 @@ defmodule Zahlungs.Services do
   defp now, do: NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
 
   # Active and not deleted: a screen left open may still offer one that isn't.
-  defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id)
+  defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id, "central")
 
-  defp find_sellable(id, _own) do
-    [active: true] |> products_query() |> where([p], p.id == ^id) |> Repo.one()
+  defp find_sellable(id, own) do
+    CentralCatalog.get_sellable(id, own) ||
+      [active: true] |> typed_query() |> where([p], p.id == ^id) |> Repo.one()
   end
 
   defp sellable_product(id, source) do
