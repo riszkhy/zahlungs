@@ -351,11 +351,36 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
     ini, lalu bandingkan jam yang tampil dengan jam transaksi di aplikasi SBI
     (`created_at` dianggap WIB).
 
-## 9. Catatan saat upgrade
+## 9. Koneksi internet di toko
+
+Kasir bekerja lewat server pusat, jadi tiap toko butuh internet selama
+berjualan. Yang dilakukan aplikasi sendiri bila koneksi putus:
+
+- Layar menampilkan "Koneksi terputus — menyambung ulang…" dan tombol bayar
+  terkunci sampai tersambung lagi.
+- Keranjang yang sedang diisi disimpan di browser tablet dan kembali setelah
+  tersambung, halaman dimuat ulang, atau tablet dinyalakan ulang, selama shift
+  yang sama masih buka. Harga dan stoknya dibaca ulang dari server. Yang
+  disimpan hanya nomor barang, jumlah, catatan pesanan dan angka pembayaran,
+  tanpa nama barang atau pelanggan.
+- Satu keranjang tercatat paling banyak satu kali. Bila pembayaran sudah
+  tercatat tapi jawabannya tidak sampai ke tablet, kasir melihat "Penjualan …
+  sudah tercatat. Jangan terima pembayaran lagi."
+
+Berjualan **selama** koneksi putus belum bisa. Karena itu siapkan koneksi
+cadangan di tiap toko: modem 4G, atau hotspot ponsel yang sudah tersimpan di
+daftar WiFi tablet, lebih murah daripada satu jam tidak bisa berjualan. Coba
+sekali sebelum dibutuhkan: matikan WiFi utama dan pastikan kasir tersambung
+lagi.
+
+## 10. Catatan saat upgrade
 
 Hal yang berubah bagi pemilik toko setelah versi tertentu dipasang. Beri tahu
 mereka sebelum atau saat upgrade.
 
+- **Keranjang tahan putus** (migrasi `20261226200000`): menambah satu kolom dan
+  satu indeks unik pada `sales`; penjualan lama tidak berubah. Muat ulang layar
+  kasir di tiap tablet sekali setelah upgrade.
 - **Rekening tujuan transfer** (migrasi `20261215120000`): Transfer kini harus
   menyebut rekening tujuan. Organisasi yang sudah mencentang Transfer di
   `/admin/payment-methods` **tidak melihat Transfer di kasir, Layanan, maupun
@@ -414,7 +439,7 @@ mereka sebelum atau saat upgrade.
   `Release.rollback(Zahlungs.Repo, 20261227120000)`; tanpa itu versi lama tidak
   menampilkan produk yang sudah disambungkan.
 
-## 10. Rollback
+## 11. Rollback
 
 ```bash
 bin/zahlungs eval "Release.rollback(Zahlungs.Repo, 20260701170000)"

@@ -131,4 +131,19 @@ defmodule ZahlungsWeb.CashierLive.Cart do
       }
     )
   end
+
+  @doc """
+  Is `sale` of these very lines (as `for_sale/1` gives them): the same products,
+  quantities, options and notes?
+  """
+  def sold_as?(lines, sale) do
+    sold =
+      for item <- sale.items,
+          do: contents(item, Enum.map(item.options, & &1.option_id))
+
+    Enum.sort(sold) == lines |> Enum.map(&contents(&1, &1.option_ids)) |> Enum.sort()
+  end
+
+  defp contents(line, option_ids),
+    do: {line.product_id, line.quantity, Enum.sort(option_ids), line.note}
 end

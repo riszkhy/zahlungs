@@ -125,6 +125,40 @@ button[data-preparing]::after {
   transition: opacity 1s ease-out;
 }
 
+/* A lost connection: LiveView marks its main element, which holds the app
+   layout, with one of these classes until it is connected again. The banner is
+   above the dialogs. */
+.offline-banner,
+.offline-only {
+  display: none;
+}
+
+:is(.phx-client-error, .phx-server-error) .offline-banner {
+  display: block;
+  position: fixed;
+  z-index: 60;
+  top: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 1rem);
+  padding: 0.5rem 1rem;
+  border-radius: 9999px;
+  background-color: #7c2d12;
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: center;
+}
+
+:is(.phx-client-error, .phx-server-error) .offline-only {
+  display: block;
+}
+
+:is(.phx-client-error, .phx-server-error) .offline-lock {
+  pointer-events: none;
+  opacity: 0.4 !important;
+}
+
 .phx-disconnected{
   cursor: wait;
 }

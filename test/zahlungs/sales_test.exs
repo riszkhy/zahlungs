@@ -306,6 +306,73 @@ defmodule Zahlungs.SalesTest do
     end
   end
 
+  describe "client_ref" do
+    setup do
+      user = user_on_shift_fixture()
+      product = product_fixture(price: Decimal.new("1000"), stock: 10)
+      %{user: user, cart: [%{product_id: product.id, quantity: 2}], product: product}
+    end
+
+    defp keyed(key), do: %{amount_paid: "2000", client_ref: key}
+
+    test "the same key twice records one sale and takes the stock once", ctx do
+      key = Ecto.UUID.generate()
+
+      assert {:ok, sale} = Sales.create_sale(ctx.user, ctx.cart, keyed(key))
+      assert sale.client_ref == key
+
+      assert {:error, {:already_recorded, again}} =
+               Sales.create_sale(ctx.user, ctx.cart, keyed(key))
+
+      assert again.id == sale.id
+      assert [%{quantity: 2, product: %{}}] = again.items
+      assert stock_of(ctx.product) == 8
+    end
+
+    test "a cart that took the last units is recorded, not out of stock", ctx do
+      key = Ecto.UUID.generate()
+      cart = [%{product_id: ctx.product.id, quantity: 10}]
+      payment = %{amount_paid: "10000", client_ref: key}
+
+      {:ok, sale} = Sales.create_sale(ctx.user, cart, payment)
+
+      assert {:error, {:already_recorded, %{id: id}}} = Sales.create_sale(ctx.user, cart, payment)
+      assert id == sale.id
+    end
+
+    test "different keys, or no key, record separate sales", ctx do
+      {:ok, a} = Sales.create_sale(ctx.user, ctx.cart, keyed(Ecto.UUID.generate()))
+      {:ok, b} = Sales.create_sale(ctx.user, ctx.cart, keyed(Ecto.UUID.generate()))
+      {:ok, c} = Sales.create_sale(ctx.user, ctx.cart, %{amount_paid: "2000"})
+      {:ok, d} = Sales.create_sale(ctx.user, ctx.cart, %{amount_paid: "2000"})
+
+      assert length(Enum.uniq([a.id, b.id, c.id, d.id])) == 4
+      assert is_nil(c.client_ref)
+      assert stock_of(ctx.product) == 2
+    end
+
+    test "keys are per store", ctx do
+      key = Ecto.UUID.generate()
+      {:ok, here} = Sales.create_sale(ctx.user, ctx.cart, keyed(key))
+
+      # Products are shared; stock is per store.
+      other = store_fixture()
+      cashier = user_on_shift_fixture(%{store_id: other.id})
+      {:ok, _} = Zahlungs.Catalog.update_product(store_scope(other), ctx.product, %{stock: 5})
+
+      assert {:ok, there} = Sales.create_sale(cashier, ctx.cart, keyed(key))
+
+      assert there.id != here.id
+      assert Sales.get_sale_by_client_ref(store_scope(), key).id == here.id
+      assert Sales.get_sale_by_client_ref(store_scope(other), key).id == there.id
+    end
+
+    test "get_sale_by_client_ref/2 finds nothing for an unknown or missing key" do
+      assert Sales.get_sale_by_client_ref(store_scope(), Ecto.UUID.generate()) == nil
+      assert Sales.get_sale_by_client_ref(store_scope(), nil) == nil
+    end
+  end
+
   describe "payment methods the organization doesn't take" do
     setup do
       %{
