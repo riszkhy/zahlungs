@@ -30,18 +30,22 @@ defmodule ZahlungsWeb.TableOrderHTML do
   attr :entry, :map, required: true
   attr :label, :string, required: true
 
-  # Text, checked by the server: inside a closed part the browser would stop
-  # the form on a wrong number without being able to show it.
+  # In a closed part the browser would stop the form on a wrong number without
+  # being able to show it: there it is text, checked by the server.
+  attr :closed, :boolean, default: false
+
   defp quantity(assigns) do
     ~H"""
     <input
-      type="text"
+      type={if @closed, do: "text", else: "number"}
       name={"items[#{@key}][quantity]"}
       value={@entry.quantity}
+      min={if not @closed, do: "0"}
+      max={if not @closed, do: "20"}
+      maxlength={if @closed, do: "2"}
+      placeholder={if not @closed, do: "0"}
       inputmode="numeric"
-      maxlength="2"
       autocomplete="off"
-      placeholder="0"
       aria-label={@label}
       class="w-16 shrink-0 rounded-md3-sm border border-outline bg-surface p-2 text-center"
     />
@@ -67,6 +71,13 @@ defmodule ZahlungsWeb.TableOrderHTML do
     </label>
     """
   end
+
+  # What an option adds to the item's price on this page, which has the cheapest
+  # answer to every "Pilih satu" group in it.
+  defp adds(%{kind: "one"} = group, option),
+    do: Decimal.sub(option.price, MenuOptions.cheapest([group]))
+
+  defp adds(_group, option), do: option.price
 
   attr :group, :map, required: true
   attr :key, :string, required: true
@@ -95,7 +106,9 @@ defmodule ZahlungsWeb.TableOrderHTML do
           />
           <span>
             {option.name}
-            <span :if={Decimal.gt?(option.price, 0)}>+{AmountInput.show_whole(option.price)}</span>
+            <span :if={Decimal.gt?(adds(@group, option), 0)}>
+              +{AmountInput.show_whole(adds(@group, option))}
+            </span>
           </span>
         </label>
       </div>

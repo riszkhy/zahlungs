@@ -338,11 +338,15 @@ defmodule Zahlungs.MenuOptions do
   def clean_note(text) when is_binary(text) do
     case text |> String.replace(~r/\s+/u, " ") |> String.trim() do
       "" -> {:ok, nil}
-      note -> if String.length(note) > @max_note, do: {:error, :note_too_long}, else: {:ok, note}
+      note -> if too_long?(note), do: {:error, :note_too_long}, else: {:ok, note}
     end
   end
 
   def clean_note(_text), do: {:ok, nil}
+
+  # Characters as the database counts them: a letter may be made of several.
+  defp too_long?(note),
+    do: byte_size(note) > 4 * @max_note or length(String.codepoints(note)) > @max_note
 
   @doc "The longest note."
   def max_note, do: @max_note

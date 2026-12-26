@@ -83,6 +83,34 @@ defmodule ZahlungsWeb.TableOrderOptionsTest do
 
   defp orders(ctx), do: TableOrders.list_open(ctx.cashier)
 
+  # What a browser would send of the page as it is, with `typed` filled in.
+  defp filled(html, typed) do
+    sent =
+      for [tag] <- Regex.scan(~r/<input[^>]*>/, html),
+          %{"name" => name} = attrs = attributes(tag),
+          attrs["type"] not in ["radio", "checkbox"] or tag =~ " checked",
+          not String.starts_with?(name, "_"),
+          do: {name, attrs["value"] || ""}
+
+    sent
+    |> Enum.map_join("&", fn {name, value} ->
+      URI.encode_www_form(name) <> "=" <> URI.encode_www_form(Map.get(typed, name, value))
+    end)
+    |> Plug.Conn.Query.decode()
+    |> Map.fetch!("items")
+  end
+
+  defp attributes(tag),
+    do: Map.new(Regex.scan(~r/([a-z]+)="([^"]*)"/, tag), fn [_, name, value] -> {name, value} end)
+
+  defp default_sugar(ctx, name) do
+    options =
+      for o <- ctx.sugar.options,
+          do: %{id: o.id, name: o.name, price: o.price, cost: o.cost, preselected: o.name == name}
+
+    {:ok, _} = MenuOptions.save_group(ctx.admin, ctx.sugar, %{options: options})
+  end
+
   test "a menu item with options is closed, with its choices inside", ctx do
     :ok = MenuOptions.set_available(ctx.admin, option_id(ctx.extra, "Oat milk"), false)
     html = ctx.conn |> get(ctx.path) |> html_response(200)
@@ -119,10 +147,71 @@ defmodule ZahlungsWeb.TableOrderOptionsTest do
     refute teh =~ "pilihan lain"
   end
 
-  test "Enter in a field sends the order, not Tambah dengan pilihan lain", ctx do
+  test "a wrong number is stopped by the browser only where its field is in sight", ctx do
+    html = ctx.conn |> get(ctx.path) |> html_response(200)
+    teh = html |> part(ctx.teh) |> input("items[#{ctx.teh.id}][quantity]", "")
+    assert teh =~ ~s(type="number") and teh =~ ~s(max="20")
+
+    # "atau 0 bila tidak jadi" must not meet a field that looks like 0.
+    kopi = html |> part(ctx.kopi) |> input("items[#{ctx.kopi.id}][quantity]", "")
+    assert kopi =~ ~s(type="text")
+    refute kopi =~ "placeholder"
+  end
+
+  # Enter, or Go on a phone's keyboard, presses a form's first button; when
+  # that one is disabled, nothing is sent.
+  test "Enter in a field doesn't send a half-filled order", ctx do
     html = ctx.conn |> get(ctx.path) |> html_response(200)
     [first | _] = Regex.run(~r/<button[^>]*>/, html)
-    refute first =~ "more"
+    assert first =~ ~s(type="submit") and first =~ " disabled"
+  end
+
+  test "a default changed after the page opened isn't taken for a choice", ctx do
+    html = ctx.conn |> get(ctx.path) |> html_response(200)
+    only_tea = filled(html, %{"items[#{ctx.teh.id}][quantity]" => "1"})
+
+    assert only_tea["#{ctx.kopi.id}"]["pick"] == %{
+             "#{ctx.sugar.id}" => "#{option_id(ctx.sugar, "Normal")}"
+           }
+
+    for now <- ["Tanpa", nil] do
+      default_sugar(ctx, now)
+      assert ctx |> send_form(only_tea) |> redirected_to() == ctx.path
+    end
+
+    :ok = MenuOptions.set_available(ctx.admin, option_id(ctx.sugar, "Normal"), false)
+    assert ctx |> send_form(only_tea) |> redirected_to() == ctx.path
+    assert Enum.map(orders(ctx), &length(&1.items)) == [1, 1, 1]
+
+    # A refusal for something else leaves the untouched item closed.
+    bad = put_in(only_tea["#{ctx.teh.id}"]["quantity"], "21")
+    refute ctx |> send_form(bad) |> html_response(200) |> part(ctx.kopi) =~ ~r/<details[^>]* open/
+  end
+
+  test "an option shows what it adds to the price above it", ctx do
+    html = fn -> ctx.conn |> get(ctx.path) |> html_response(200) |> part(ctx.kopi) end
+    assert html.() =~ "mulai Rp 18.000"
+    assert html.() =~ "+5.000"
+
+    # Besar is now the cheapest size, and in the price already.
+    :ok = MenuOptions.set_available(ctx.admin, option_id(ctx.size, "Reguler"), false)
+    assert html.() =~ "mulai Rp 23.000"
+    refute html.() =~ "+5.000"
+    assert html.() =~ "+6.000"
+
+    affogato = menu_fixture(%{name: "Affogato", price: Decimal.new(18_000)})
+
+    option_group_fixture(
+      name: "Rasa",
+      options: [{"Vanila", 3000, 0}, {"Kopi", 4000, 0}],
+      products: [affogato]
+    )
+
+    part = ctx.conn |> get(ctx.path) |> html_response(200) |> part(affogato)
+    assert part =~ "mulai Rp 21.000"
+    assert part =~ "+1.000"
+    refute part =~ "+3.000"
+    refute part =~ "+4.000"
   end
 
   test "sending keeps the choices and the notes", ctx do
@@ -225,6 +314,9 @@ defmodule ZahlungsWeb.TableOrderOptionsTest do
           {"x", %{}},
           {%{"#{ctx.kopi.id}" => ["1"]}, %{}},
           {%{"#{ctx.kopi.id}" => %{"quantity" => %{"a" => "1"}, "pick" => "x"}}, %{}},
+          {%Plug.Upload{path: "x", filename: "x"}, %{}},
+          {%{"#{ctx.kopi.id}" => %Plug.Upload{path: "x", filename: "x"}}, %{}},
+          {Map.new(1..5000, &{"#{&1}-1", %{"quantity" => "", "note" => "x"}}), %{}},
           {%{}, %{"more" => "x"}},
           {%{}, %{"more" => %{"a" => "b"}}},
           {%{}, %{"name" => %{"a" => "b"}}}

@@ -126,7 +126,7 @@ defmodule Zahlungs.TableOrderOptionsTest do
 
       for blank <- ["", " ", nil] do
         assert place(ctx, [fine, line(ctx, ["Besar", "Normal"], %{quantity: blank})]) == asked
-        assert place(ctx, [fine, line(ctx, ["Normal"], %{quantity: blank, note: "es"})]) == asked
+        assert place(ctx, [fine, line(ctx, [], %{quantity: blank, note: "es"})]) == asked
       end
     end
 
@@ -136,16 +136,14 @@ defmodule Zahlungs.TableOrderOptionsTest do
       only_tea = [{1, [], nil}]
       place = fn line -> with {:ok, order} <- place(ctx, [line, fine]), do: shape(order) end
 
-      assert place.(line(ctx, ["Normal"], %{quantity: ""})) == only_tea
+      assert place.(line(ctx, [], %{quantity: ""})) == only_tea
       # A radio can't be unticked: 0 takes it out.
       assert place.(line(ctx, ["Besar"], %{quantity: "0", note: "es sedikit"})) == only_tea
-      # The default was sold out, or the menu item left, after the page opened.
-      :ok = MenuOptions.set_available(ctx.admin, option_id(ctx.sugar, "Normal"), false)
-      assert place.(line(ctx, ["Normal"], %{quantity: ""})) == only_tea
+      # The menu item left after the page opened.
       {:ok, _} = Zahlungs.Catalog.set_product_active(ctx.kopi, false)
       assert place.(line(ctx, ["Normal"], %{quantity: ""})) == only_tea
 
-      assert place(ctx, [line(ctx, ["Normal"], %{quantity: ""})]) == {:error, :empty}
+      assert place(ctx, [line(ctx, [], %{quantity: ""})]) == {:error, :empty}
     end
 
     test "at most 20 lines, also of one menu item; odd input is refused", ctx do
@@ -157,6 +155,15 @@ defmodule Zahlungs.TableOrderOptionsTest do
       assert place(ctx, [line(ctx, ["Besar"], %{quantity: "21"})]) == {:error, :invalid_quantity}
       assert place(ctx, [line(ctx, ["Besar"], %{product_id: "x"})]) == {:error, :not_on_menu}
       assert place(ctx, "x") == {:error, :empty}
+
+      long = String.duplicate("9", 400_000)
+      assert place(ctx, [line(ctx, ["Besar"], %{quantity: long})]) == {:error, :invalid_quantity}
+      assert place(ctx, [line(ctx, ["Besar"], %{product_id: long})]) == {:error, :not_on_menu}
+
+      # One letter on the screen, 41 characters in the database.
+      accents = "a" <> String.duplicate("\u0301", 40)
+      fine = [line(ctx, ["Besar", "Normal"])]
+      assert TableOrders.place(ctx.token, accents, fine) == {:error, :name_required}
     end
   end
 

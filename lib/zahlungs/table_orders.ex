@@ -70,8 +70,8 @@ defmodule Zahlungs.TableOrders do
   `%{product_id, quantity, option_ids, note}` (text or integers, the last two
   optional) or a map of product ids to quantities.
 
-  A line of 0 is left out, and so is a blank one nobody touched; a blank one
-  with a note or an option that isn't the default is `{:quantity_needed, name}`.
+  A line of 0 is left out, and so is a blank one; but a blank one with a note or
+  an option is `{:quantity_needed, name}` (leave out the defaults nobody chose).
   The options follow `Zahlungs.MenuOptions.fit/2`: `{:options_changed, name}`,
   `{:options_missing, name, groups}`.
   """
@@ -141,9 +141,11 @@ defmodule Zahlungs.TableOrders do
   defp check_name(name) when is_binary(name) do
     name = String.trim(name)
 
-    if name != "" and String.length(name) <= @max_name,
-      do: {:ok, name},
-      else: {:error, :name_required}
+    # Characters as the database counts them: a letter may be made of several.
+    if name != "" and byte_size(name) <= 4 * @max_name and
+         length(String.codepoints(name)) <= @max_name,
+       do: {:ok, name},
+       else: {:error, :name_required}
   end
 
   defp check_name(_name), do: {:error, :name_required}
@@ -181,14 +183,8 @@ defmodule Zahlungs.TableOrders do
 
   defp quantity(text) when is_binary(text) do
     case String.trim(text) do
-      "" ->
-        nil
-
-      trimmed ->
-        case Integer.parse(trimmed) do
-          {q, ""} -> quantity(q)
-          _ -> :invalid
-        end
+      "" -> nil
+      trimmed -> quantity(whole(trimmed) || :invalid)
     end
   end
 
@@ -196,14 +192,18 @@ defmodule Zahlungs.TableOrders do
 
   defp whole_id(id) when is_integer(id) and id > 0 and id <= @max_id, do: id
 
-  defp whole_id(text) when is_binary(text) do
+  defp whole_id(text) when is_binary(text), do: whole_id(whole(text))
+  defp whole_id(_id), do: nil
+
+  # More than 19 digits is no number we take, and slow to read.
+  defp whole(text) when byte_size(text) <= 19 do
     case Integer.parse(text) do
-      {id, ""} -> whole_id(id)
+      {number, ""} -> number
       _ -> nil
     end
   end
 
-  defp whole_id(_id), do: nil
+  defp whole(_text), do: nil
 
   # The lines with a quantity, as `%{product, quantity, options, note}`; or the
   # first thing that is wrong.
@@ -226,12 +226,9 @@ defmodule Zahlungs.TableOrders do
   defp check_line(%{quantity: nil}, nil, _groups), do: nil
   defp check_line(_line, nil, _groups), do: {:error, :not_on_menu}
 
-  defp check_line(%{quantity: nil} = line, product, groups) do
-    chosen = Enum.map(MenuOptions.fit(groups, line.option_ids).options, & &1.id)
-
-    if chosen -- MenuOptions.defaults(groups) != [] or
-         MenuOptions.clean_note(line.note) != {:ok, nil},
-       do: {:error, {:quantity_needed, product.name}}
+  defp check_line(%{quantity: nil} = line, product, _groups) do
+    if line.option_ids != [] or MenuOptions.clean_note(line.note) != {:ok, nil},
+      do: {:error, {:quantity_needed, product.name}}
   end
 
   defp check_line(line, product, groups) do
