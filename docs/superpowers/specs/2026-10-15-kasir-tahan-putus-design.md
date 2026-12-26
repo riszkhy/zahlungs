@@ -201,12 +201,19 @@ Urutan:
 **`CashierLive`**:
 
 - `reset_cart/1` membuat kunci baru (`Ecto.UUID.generate/0`). Kunci hanya
-  berganti setelah penjualan tercatat, "Transaksi baru", atau pemulihan yang
-  menolak kunci dari tablet.
+  berganti setelah penjualan tercatat, "Transaksi baru", keranjang yang
+  dikosongkan dengan tangan, atau pemulihan yang menolak kunci dari tablet.
 - `checkout` mengirim kunci sebagai `client_ref`. Hasil
   `{:error, {:already_recorded, sale}}` diperlakukan seperti selesai: struk
   ditampilkan, keranjang dikosongkan, dengan pesan *"sudah tercatat
   sebelumnya. Jangan terima pembayaran lagi."*
+- Kunci sudah tercatat tetapi **isinya berbeda** (barang, jumlah, pilihan atau
+  catatan; misalnya dua tab memegang keranjang yang sama, atau barang ditambah
+  saat klik pertama masih di jalan): keranjang di layar belum terjual, jadi
+  tetap ada dengan kunci baru, dengan pesan *"Penjualan INV… sudah tercatat
+  dari keranjang ini dengan isi berbeda. Periksa struknya sebelum menerima
+  pembayaran."* Berlaku saat membayar maupun saat pemulihan. Pesanan meja yang
+  sudah dibayar dilepas dari keranjang itu.
 
 ## Penanganan kesalahan dan batas yang disengaja
 

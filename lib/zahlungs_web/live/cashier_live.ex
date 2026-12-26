@@ -177,7 +177,10 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp release_table_order(socket), do: socket
 
-  defp release_if_empty(%{assigns: %{cart: []}} = socket), do: release_table_order(socket)
+  # What is rung up next is another cart, also for the recorded sales' keys.
+  defp release_if_empty(%{assigns: %{cart: []}} = socket),
+    do: socket |> assign(:cart_key, Ecto.UUID.generate()) |> release_table_order()
+
   defp release_if_empty(socket), do: socket
 
   # What the sale is told about the money, the account and the table order.
@@ -910,13 +913,16 @@ defmodule ZahlungsWeb.CashierLive do
 
       # The first click was recorded, its answer never reached the tablet.
       {:error, {:already_recorded, sale}} ->
-        {:noreply,
-         socket
-         |> show_sale(sale)
-         |> put_flash(
-           :info,
-           "Penjualan #{sale.code} sudah tercatat sebelumnya. Jangan terima pembayaran lagi."
-         )}
+        if Cart.sold_as?(cart, sale),
+          do:
+            {:noreply,
+             socket
+             |> show_sale(sale)
+             |> put_flash(
+               :info,
+               "Penjualan #{sale.code} sudah tercatat sebelumnya. Jangan terima pembayaran lagi."
+             )},
+          else: {:noreply, keep_other_cart(socket, sale)}
 
       # The shift was closed elsewhere (e.g. another tab): show the real state.
       {:error, :no_open_shift} ->
@@ -1084,9 +1090,10 @@ defmodule ZahlungsWeb.CashierLive do
 
       {:ok, %{user_id: ^user_id} = copy} ->
         key = cart_key(copy.key)
+        sale = Sales.get_sale_by_client_ref(socket.assigns.sale_scope, key)
 
         cond do
-          sale = Sales.get_sale_by_client_ref(socket.assigns.sale_scope, key) ->
+          sale && Cart.sold_as?(copy.items, sale) ->
             socket
             |> show_sale(sale)
             |> put_flash(
@@ -1096,6 +1103,14 @@ defmodule ZahlungsWeb.CashierLive do
 
           copy.shift_id != shift.id ->
             save_cart(socket)
+
+          sale ->
+            socket = load_table_orders(socket)
+            order = still_taken(socket, copy.table_order_id)
+
+            socket
+            |> refill_cart(%{copy | table_order_id: order && order.id})
+            |> keep_other_cart(sale)
 
           true ->
             refill_cart(socket, %{copy | key: key})
@@ -1115,6 +1130,27 @@ defmodule ZahlungsWeb.CashierLive do
     end
   end
 
+  # The key was sold with other contents: two screens held one cart, or it was
+  # changed while the first click was still on its way. What is on this screen
+  # wasn't sold, so it stays, as a cart of its own; only the cashier knows
+  # whether the customer still has to pay for it.
+  defp keep_other_cart(socket, sale) do
+    socket = load_table_orders(socket)
+    order = socket.assigns.table_order
+
+    socket
+    |> assign(
+      cart_key: Ecto.UUID.generate(),
+      table_order: still_taken(socket, order && order.id)
+    )
+    |> assign_totals()
+    |> put_flash(
+      :error,
+      "Penjualan #{sale.code} sudah tercatat dari keranjang ini dengan isi berbeda. " <>
+        "Periksa struknya sebelum menerima pembayaran."
+    )
+  end
+
   # The copy's cart at today's prices, with what changed told to the cashier.
   defp refill_cart(socket, copy) do
     products =
@@ -1129,10 +1165,10 @@ defmodule ZahlungsWeb.CashierLive do
       )
 
     socket = load_table_orders(socket)
-    order = Enum.find(socket.assigns.table_orders, &(&1.id == copy.table_order_id))
+    order = still_taken(socket, copy.table_order_id)
 
     cond do
-      copy.table_order_id && is_nil(taken_order(order, socket.assigns.shift)) ->
+      copy.table_order_id && is_nil(order) ->
         socket
         |> save_cart()
         |> put_flash(:error, "Pesanan meja ini sudah diproses di kasir lain.")
@@ -1160,9 +1196,10 @@ defmodule ZahlungsWeb.CashierLive do
     end
   end
 
-  # The order while this shift still has it.
-  defp taken_order(%{status: "taken", taken_shift_id: id} = order, %{id: id}), do: order
-  defp taken_order(_order, _shift), do: nil
+  # The order with this id while this shift still has it, among those loaded.
+  defp still_taken(%{assigns: %{table_orders: orders, shift: shift}}, id),
+    do:
+      Enum.find(orders, &(&1.id == id and &1.status == "taken" and &1.taken_shift_id == shift.id))
 
   # A method, an account or a customer that is gone is chosen again.
   defp restore_method(socket, copy) do

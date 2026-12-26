@@ -148,5 +148,49 @@ defmodule ZahlungsWeb.CashierCartCopyTest do
       assert stock_of(ctx.product) == 9
       assert html(socket) =~ first.code
     end
+
+    # Two screens held one cart, or an item was added while the first click was
+    # still on its way: what is on the screen was not sold.
+    test "keeps a cart with other contents and says so", ctx do
+      socket =
+        ctx.socket
+        |> event("scan", %{"q" => ctx.product.sku})
+        |> event("inc", %{"id" => ctx.product.id})
+        |> event("set_amount_paid", %{"value" => "2000"})
+
+      key = socket.assigns.cart_key
+
+      {:ok, first} =
+        Sales.create_sale(ctx.user, [%{product_id: ctx.product.id, quantity: 1}], %{
+          amount_paid: "1000",
+          client_ref: key
+        })
+
+      socket = pay(socket)
+
+      assert flash(socket, :error) ==
+               "Penjualan #{first.code} sudah tercatat dari keranjang ini dengan isi berbeda. " <>
+                 "Periksa struknya sebelum menerima pembayaran."
+
+      assert [%{quantity: 2}] = socket.assigns.cart
+      assert socket.assigns.last_sale == nil
+      assert socket.assigns.cart_key != key
+      assert stock_of(ctx.product) == 9
+
+      # The cashier looked, and this one is another sale.
+      assert pay(socket).assigns.last_sale.id != first.id
+      assert stock_of(ctx.product) == 7
+    end
+
+    test "a cart emptied by hand is another cart", ctx do
+      for take_out <- ["remove", "dec"] do
+        socket = ctx.socket |> hello() |> event("scan", %{"q" => ctx.product.sku})
+        key = socket.assigns.cart_key
+
+        socket = event(socket, take_out, %{"id" => ctx.product.id})
+        assert socket.assigns.cart == []
+        assert socket.assigns.cart_key != key, take_out
+      end
+    end
   end
 end

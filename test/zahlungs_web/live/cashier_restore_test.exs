@@ -194,6 +194,22 @@ defmodule ZahlungsWeb.CashierRestoreTest do
     assert stock_of(ctx.a) == 0
   end
 
+  test "a key recorded with other contents: the cart comes back as another one", ctx do
+    before = ctx.user |> screen() |> scan(ctx.a) |> paid("1000")
+    restored = before |> copy_of() |> then(&restore(ctx.user, &1)) |> scan(ctx.b)
+    sale = pay(before).assigns.last_sale
+
+    socket = restore(ctx.user, copy_of(restored))
+
+    assert lines(socket) == [{ctx.a.id, 1}, {ctx.b.id, 1}]
+    assert socket.assigns.last_sale == nil
+    assert socket.assigns.cart_key != restored.assigns.cart_key
+
+    assert flash(socket, :error) ==
+             "Penjualan #{sale.code} sudah tercatat dari keranjang ini dengan isi berbeda. " <>
+               "Periksa struknya sebelum menerima pembayaran."
+  end
+
   test "a restored cart that was recorded meanwhile is still sold once", ctx do
     before = ctx.user |> screen() |> scan(ctx.a) |> paid("1000")
     restored = restore(ctx.user, copy_of(before))
@@ -289,6 +305,14 @@ defmodule ZahlungsWeb.CashierRestoreTest do
       assert flash(socket, :info) == "Keranjang dipulihkan."
     end
 
+    test "a recorded cart with options and a note is known as the same one", ctx do
+      before = ctx |> with_options() |> paid("32000")
+      copy = copy_of(before)
+      sale = pay(before).assigns.last_sale
+
+      assert restore(ctx.cashier, copy).assigns.last_sale.id == sale.id
+    end
+
     test "an option sold out meanwhile is named", ctx do
       copy = copy_of(with_options(ctx))
       [_shot, oat] = ctx.extra.options
@@ -328,6 +352,32 @@ defmodule ZahlungsWeb.CashierRestoreTest do
         client_ref: copy["key"],
         table_order_id: copy["table_order_id"]
       })
+    end
+
+    test "a table's order paid without an item added later lets go of that order", ctx do
+      {:ok, _} = Tables.set_count(ctx.admin, ctx.store, 1)
+      [table] = Tables.list(ctx.store)
+
+      {:ok, order} = TableOrders.place(table.token, "Budi", %{"#{ctx.kopi.id}" => 1})
+
+      before =
+        ctx.cashier
+        |> screen()
+        |> event("take_table_order", %{"id" => order.id})
+        |> paid("50000")
+
+      restored = restore(ctx.cashier, copy_of(before))
+      line = hd(restored.assigns.cart)
+      added = restored |> event("inc", %{"id" => line.id})
+      sale = pay(before).assigns.last_sale
+
+      socket = pay(added)
+
+      assert flash(socket, :error) =~ "Penjualan #{sale.code} sudah tercatat dari keranjang ini"
+      assert [%{quantity: 2}] = socket.assigns.cart
+      assert socket.assigns.table_order == nil
+
+      assert [%{quantity: 2}] = restore(ctx.cashier, copy_of(added)).assigns.cart
     end
 
     test "a table's order another cashier has now empties the cart", ctx do
