@@ -20,7 +20,7 @@ As planned, with these differences:
 
 - Migration `20261226200000_add_client_ref_to_sales.exs`.
 - The key is looked up right after the shift is locked, before the table order (a paid order would answer `:table_order_unavailable` first).
-- `Shifts.lock_current_shift/1` reads before it locks, so a second click that waited for the lock has an old snapshot and doesn't see the first sale. The transaction therefore runs in `Repo.retry_transaction/1`, and the unique index answers what the lookup missed.
+- `Shifts.lock_current_shift/1` reads before it locks, so a second click that waited for the lock has an old snapshot and doesn't see the first sale. The unique index answers what the lookup missed: that error is turned into `:already_recorded` too.
 - Extra test, really concurrent, on committed rows of its own: `test/zahlungs/sales_concurrency_test.exs`.
 
 ## Task 2: the cart's key and copy
