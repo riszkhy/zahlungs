@@ -6,8 +6,8 @@ defmodule ZahlungsWeb.ProviderBalanceBar do
 
   `on_mount` of the platform's `live_session` puts what to warn of in
   `:provider_warning` and keeps it current; the app layout shows it with
-  `bar/1`. Akun SBI does without: it shows all of it itself, and handles
-  `:provider_balance_changed` on its own.
+  `bar/1`. Akun SBI and Profil do without: they show it themselves, and handle
+  `:provider_balance_changed` on their own.
   """
   use ZahlungsWeb, :html
 
@@ -15,8 +15,10 @@ defmodule ZahlungsWeb.ProviderBalanceBar do
   alias Zahlungs.CentralServices.ProviderBalance
   alias Zahlungs.LocalTime
 
+  @own_card [ZahlungsWeb.PlatformLive.CentralAccount, ZahlungsWeb.PlatformLive.Profile]
+
   def on_mount(:default, _params, _session, socket) do
-    if socket.view == ZahlungsWeb.PlatformLive.CentralAccount do
+    if socket.view in @own_card do
       {:cont, socket}
     else
       if LiveView.connected?(socket), do: ProviderBalance.subscribe()

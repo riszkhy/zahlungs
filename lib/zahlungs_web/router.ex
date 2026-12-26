@@ -101,6 +101,7 @@ defmodule ZahlungsWeb.Router do
     pipe_through [:browser, :require_platform_admin]
 
     get "/balance-requests/:id/proof", TopupProofController, :show
+    put "/profile/password", PlatformPasswordController, :update
 
     live_session :require_platform_admin,
       on_mount: [
@@ -124,6 +125,7 @@ defmodule ZahlungsWeb.Router do
       live "/services/:id/edit", PlatformLive.CentralServices, :edit
       live "/monitoring", PlatformLive.Monitoring, :index
       live "/brands", PlatformLive.Brands, :index
+      live "/profile", PlatformLive.Profile, :index
     end
   end
 

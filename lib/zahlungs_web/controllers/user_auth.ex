@@ -38,9 +38,22 @@ defmodule ZahlungsWeb.UserAuth do
     conn
     |> renew_session()
     |> put_session(:user_token, token)
-    |> put_session(:live_socket_id, "users_sessions:#{Base.url_encode64(token)}")
+    |> put_session(:live_socket_id, live_socket_id(token))
     |> maybe_write_remember_me_cookie(token, params)
     |> redirect(to: user_return_to || signed_in_path(user))
+  end
+
+  defp live_socket_id(token), do: "users_sessions:#{Base.url_encode64(token)}"
+
+  @doc """
+  Closes the pages open in these sessions: a LiveView checks who is signed in
+  only when it connects, so it would go on after its session has ended.
+  """
+  def disconnect_sessions(tokens) do
+    for token <- tokens,
+        do: ZahlungsWeb.Endpoint.broadcast(live_socket_id(token), "disconnect", %{})
+
+    :ok
   end
 
   defp maybe_write_remember_me_cookie(conn, token, %{"remember_me" => "true"}) do
@@ -106,16 +119,24 @@ defmodule ZahlungsWeb.UserAuth do
 
   defp ensure_user_token(conn) do
     if user_token = get_session(conn, :user_token) do
-      {user_token, conn}
+      {user_token, name_live_socket(conn, user_token)}
     else
       conn = fetch_cookies(conn, signed: [@remember_me_cookie])
 
       if user_token = conn.cookies[@remember_me_cookie] do
-        {user_token, put_session(conn, :user_token, user_token)}
+        {user_token, conn |> put_session(:user_token, user_token) |> name_live_socket(user_token)}
       else
         {nil, conn}
       end
     end
+  end
+
+  # Without it a page can't be disconnected (`disconnect_sessions/1`, logging
+  # out): a session made from the remember me cookie starts without one.
+  defp name_live_socket(conn, token) do
+    if get_session(conn, :live_socket_id),
+      do: conn,
+      else: put_session(conn, :live_socket_id, live_socket_id(token))
   end
 
   @doc """

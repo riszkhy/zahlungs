@@ -118,7 +118,7 @@ Urutan link disesuaikan peran:
 | Laporan layanan | – |   –    |   ✓   | `/reports/services`    |
 | Komisi kasir | –   |    –    |   ✓   | `/reports/commissions` |
 | Komisi saya |   –   |    ✓    |   –   | `/commissions`         |
-| Profil      |   –   |    ✓    |   ✓   | `/users/settings`      |
+| Profil      |   –   |    ✓    |   ✓   | `/users/settings` (superadmin: `/platform/profile`) |
 | Masuk       |   ✓   |    –    |   –   | `/users/log_in`        |
 | Keluar      |   –   |    ✓    |   ✓   | DELETE `/users/log_out`|
 
@@ -384,7 +384,7 @@ Kelola user (admin):
   `/platform/services/account`: akun SBI pengelola, saldo terakhirnya di SBI,
   Cek sekarang, dan batas pengingatnya. Bila saldo itu menipis, habis, atau
   tidak bisa dicek satu jam, bilah peringatan tampil di atas semua halaman
-  pengelola yang lain.
+  pengelola yang lain, kecuali Profil yang menampilkan saldonya sendiri.
   `/platform/services/copy`: menyalin produk dari satu usaha. Usaha
   hanya melihat harga usahanya, tidak pernah modal atau untung pengelola.
 - **/platform/services/transactions** (hanya `superadmin`): "Transaksi" layanan
@@ -407,6 +407,10 @@ Kelola user (admin):
   pertama nomor HP untuk tiap brand pulsa/paket data, berlaku untuk semua
   organisasi. Disimpan sekaligus; awalan harus 08xx dan hanya milik satu
   brand. "Kembalikan bawaan" memakai daftar awal lagi.
+- **/platform/profile** (hanya `superadmin`): "Profil", dibuka dari menu Akun.
+  Data akun, kartu Saldo SBI dengan Cek sekarang (membuka halaman tidak
+  menghubungi SBI), ganti nama, dan ganti password. Setelah password diganti,
+  perangkat lain harus masuk lagi. Email belum bisa diganti di sini.
 - `superadmin` tidak punya menu kasir maupun admin toko; membuka halaman itu
   mengembalikannya ke `/platform/organizations`.
 - Semua halaman lain hanya menampilkan data organisasi user yang login.
