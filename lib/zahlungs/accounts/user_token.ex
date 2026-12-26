@@ -60,6 +60,10 @@ defmodule Zahlungs.Accounts.UserToken do
   """
   def build_pending_login_token(user), do: build_hashed_token(user, "mfa_pending", nil)
 
+  @doc "Every pending login begun before `time`."
+  def pending_logins_before_query(time),
+    do: from(t in __MODULE__, where: t.context == "mfa_pending" and t.inserted_at < ^time)
+
   @doc "The pending login of `token`, begun at `since` or later."
   def pending_login_query(token, since) do
     with {:ok, decoded} <- Base.url_decode64(token, padding: false) do

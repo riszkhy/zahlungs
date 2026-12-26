@@ -322,6 +322,20 @@ defmodule Zahlungs.Accounts.Mfa do
     :ok
   end
 
+  @doc "Deletes the pending logins that are over. Returns how many."
+  def prune_logins do
+    over = UserToken.pending_logins_before_query(naive(now() - @login_seconds))
+
+    # By id: a delete by context would also lock the place where new tokens go.
+    from(t in over, select: t.id)
+    |> Repo.all()
+    |> Enum.chunk_every(500)
+    |> Enum.reduce(0, fn ids, count ->
+      {deleted, _} = Repo.delete_all(from t in UserToken, where: t.id in ^ids)
+      count + deleted
+    end)
+  end
+
   defp pending_query(token, now) when is_binary(token),
     do: UserToken.pending_login_query(token, naive(now - @login_seconds))
 
