@@ -5,7 +5,7 @@ defmodule ZahlungsWeb.UserSessionController do
 
   alias Zahlungs.Accounts
   alias Zahlungs.Scope
-  alias ZahlungsWeb.{LoginThrottle, UserAuth}
+  alias ZahlungsWeb.{ClientIp, LoginThrottle, UserAuth}
 
   plug :put_page_title
 
@@ -17,25 +17,26 @@ defmodule ZahlungsWeb.UserSessionController do
 
   def create(conn, %{"user" => user_params}) do
     %{"email" => email, "password" => password} = user_params
-    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+    ip = ClientIp.of(conn)
+    # The database takes some spellings for the same email (é for e): count them
+    # under the account's own.
+    account = with %{email: email} <- Accounts.get_user_by_email(email), do: email
+    counted = account || email
 
-    with :ok <- LoginThrottle.check(email, ip),
+    with :ok <- LoginThrottle.attempt_login(counted, ip),
          %{} = user <- Accounts.get_user_by_email_and_password(email, password),
+         LoginThrottle.login_succeeded(counted, ip),
          :ok <- allowed(Scope.for_user(user)) do
-      LoginThrottle.reset(email, ip)
       record_login(conn, user, user_params, ip)
       UserAuth.log_in_user(conn, user, user_params)
     else
       {:error, seconds} ->
-        minutes = max(1, ceil(seconds / 60))
-
         render(conn, :new,
-          error_message: "Terlalu banyak percobaan login. Coba lagi dalam #{minutes} menit."
+          error_message:
+            "Terlalu banyak percobaan login. Coba lagi dalam #{LoginThrottle.minutes(seconds)} menit."
         )
 
       nil ->
-        LoginThrottle.record_failure(email, ip)
-
         # In order to prevent user enumeration attacks, don't disclose whether the email is registered.
         render(conn, :new, error_message: "Email atau password salah")
 

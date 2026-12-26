@@ -2,8 +2,10 @@ defmodule ZahlungsWeb.UserResetPasswordController do
   use ZahlungsWeb, :controller
 
   alias Zahlungs.Accounts
+  alias ZahlungsWeb.{ClientIp, LoginThrottle, UserAuth}
 
   plug :put_page_title
+  plug :limit_requests when action == :create
   plug :get_user_by_reset_password_token when action in [:edit, :update]
 
   defp put_page_title(conn, _opts) do
@@ -41,7 +43,9 @@ defmodule ZahlungsWeb.UserResetPasswordController do
   # Do not log in the user after reset password to avoid a
   # leaked token giving the user access to the account.
   def update(conn, %{"user" => user_params}) do
-    case Accounts.reset_user_password(conn.assigns.user, user_params) do
+    user = conn.assigns.user
+
+    case UserAuth.closing_pages(user, fn -> Accounts.reset_user_password(user, user_params) end) do
       {:ok, _} ->
         conn
         |> put_flash(:info, "Password reset successfully.")
@@ -49,6 +53,14 @@ defmodule ZahlungsWeb.UserResetPasswordController do
 
       {:error, changeset} ->
         render(conn, :edit, changeset: changeset)
+    end
+  end
+
+  # Each one writes a token and a mail, and anybody may ask.
+  defp limit_requests(conn, _opts) do
+    case LoginThrottle.attempt({:reset_password, ClientIp.of(conn)}) do
+      :ok -> conn
+      {:error, seconds} -> UserAuth.too_many_requests(conn, seconds, ~p"/users/log_in")
     end
   end
 
