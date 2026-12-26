@@ -76,6 +76,7 @@ defmodule ZahlungsWeb.Router do
       live "/home", HomeLive, :index
       live "/catalog", CatalogLive, :index
       live "/cashier", CashierLive, :index
+      live "/barista", BaristaLive, :index
       live "/services", ServiceLive.Index, :index
       live "/services/history", ServiceLive.History, :index
       live "/commissions", CommissionLive, :index

@@ -185,6 +185,35 @@ Hooks.Beeper = {
   }
 }
 
+// A screen that must be heard without being touched (the barista's): beeps like
+// Beeper, and shows its button while the browser still holds the sound back.
+// Safari starts sound only inside a tap, so any tap on the page tries it.
+Hooks.SoundButton = {
+  ...Hooks.Beeper,
+  mounted() {
+    this.handleEvent("beep", (payload) => this.beep(payload && payload.type))
+    try {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)()
+    } catch (e) {
+      return // no sound on this device: no button either
+    }
+    this.show = () => this.el.classList.toggle("hidden", this.ctx.state === "running")
+    this.ctx.addEventListener("statechange", this.show)
+    // A context that may play is "running" only a moment after it was made.
+    this.timer = setTimeout(this.show, 500)
+    this.tap = (e) => {
+      if (this.el.contains(e.target)) this.beep("ok")
+      else if (this.ctx.state !== "running") this.ctx.resume().catch(() => {})
+    }
+    document.addEventListener("click", this.tap)
+  },
+  destroyed() {
+    clearTimeout(this.timer)
+    document.removeEventListener("click", this.tap)
+    if (this.ctx) this.ctx.close().catch(() => {})
+  }
+}
+
 // Formats a money input as the user types (e.g. 12500 -> "12.500") while pushing
 // the clean integer to the server via "set_amount_paid".
 Hooks.CurrencyInput = {
