@@ -9,7 +9,7 @@ defmodule Zahlungs.Sales do
 
   import Ecto.Query, warn: false
   alias Ecto.Multi
-  alias Zahlungs.{LocalTime, Organizations, TransferAccounts}
+  alias Zahlungs.{Barista, LocalTime, Organizations, TransferAccounts}
   alias Zahlungs.Repo
 
   alias Zahlungs.Accounts.User
@@ -22,7 +22,7 @@ defmodule Zahlungs.Sales do
   alias Zahlungs.TableOrders
 
   # What a receipt shows of a sale.
-  @shown_with [:user, :store, :customer, items: [:product, :options]]
+  @shown_with [:user, :store, :customer, :barista_order, items: [:product, :options]]
 
   @doc """
   Records a sale from a cart.
@@ -243,10 +243,15 @@ defmodule Zahlungs.Sales do
     |> Multi.run(:table_order_paid, fn _repo, %{table_order: order, sale: sale} ->
       TableOrders.mark_paid(order, sale)
     end)
-    |> Repo.transaction()
+    |> Multi.run(:barista_order, fn _repo, %{sale: sale, store: store} ->
+      join_barista_queue(sale, store, items)
+    end)
+    # Cashiers paying at once meet at a product's stock or at the store's queue
+    # number: the later one runs again (the products, read before, are not).
+    |> Repo.retry_transaction()
     |> case do
-      {:ok, %{sale: sale, table_order: order}} ->
-        if order, do: TableOrders.changed(order.store_id)
+      {:ok, %{sale: sale} = changes} ->
+        tell_other_screens(changes)
         {:ok, Repo.preload(sale, @shown_with)}
 
       # The same cart sent twice at once: the later one waited for the shift with
@@ -257,6 +262,11 @@ defmodule Zahlungs.Sales do
       {:error, _step, reason, _changes} ->
         {:error, reason}
     end
+  end
+
+  defp tell_other_screens(%{sale: sale, table_order: order, barista_order: barista_order}) do
+    if order, do: TableOrders.changed(order.store_id)
+    if barista_order, do: Barista.changed(sale.store_id)
   end
 
   defp client_ref(payment), do: payment[:client_ref] || payment["client_ref"]
@@ -569,7 +579,7 @@ defmodule Zahlungs.Sales do
     |> restore_stock(sale)
     |> Repo.transaction()
     |> case do
-      {:ok, %{sale: returned}} -> {:ok, returned}
+      {:ok, %{sale: returned}} -> {:ok, tell_barista(returned)}
       {:error, _step, reason, _changes} -> {:error, reason}
     end
   end
@@ -596,9 +606,22 @@ defmodule Zahlungs.Sales do
     |> restore_stock(sale)
     |> Repo.transaction()
     |> case do
-      {:ok, %{sale: voided}} -> {:ok, voided}
+      {:ok, %{sale: voided}} -> {:ok, tell_barista(voided)}
       {:error, _step, err, _changes} -> {:error, err}
     end
+  end
+
+  # Only menu items are made.
+  defp join_barista_queue(sale, store, items) do
+    if Enum.any?(items, &(&1.kind == "menu")),
+      do: Barista.enqueue(sale, store),
+      else: {:ok, nil}
+  end
+
+  # Its order may still be waiting to be made.
+  defp tell_barista(sale) do
+    Barista.changed(sale.store_id)
+    sale
   end
 
   # Locks the sale row and confirms it is still `completed` in the database. The

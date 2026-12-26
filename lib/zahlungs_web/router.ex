@@ -76,6 +76,7 @@ defmodule ZahlungsWeb.Router do
       live "/home", HomeLive, :index
       live "/catalog", CatalogLive, :index
       live "/cashier", CashierLive, :index
+      live "/barista", BaristaLive, :index
       live "/services", ServiceLive.Index, :index
       live "/services/history", ServiceLive.History, :index
       live "/commissions", CommissionLive, :index
@@ -162,6 +163,7 @@ defmodule ZahlungsWeb.Router do
       live "/admin/stores/register", StoreLive.Register, :new
       live "/admin/stores/:id/edit", StoreLive.Index, :edit
       live "/admin/stores/:id/tables", TableLive.Index, :index
+      live "/admin/stores/:id/screen", StoreLive.Screen, :index
       live "/admin/logins", LoginLive.Index, :index
 
       live "/admin/suppliers", SupplierLive.Index, :index
@@ -205,6 +207,16 @@ defmodule ZahlungsWeb.Router do
 
     get "/:token", TableOrderController, :show
     post "/:token", TableOrderController, :create
+  end
+
+  # A coffee store's queue numbers for its customers: no login, a layout of its
+  # own without the app's bar, and no on_mount, since who is signed in plays no part.
+  scope "/q", ZahlungsWeb do
+    pipe_through [:browser]
+
+    live_session :queue_screen, layout: false, root_layout: {ZahlungsWeb.Layouts, :screen} do
+      live "/:token", QueueScreenLive, :index
+    end
   end
 
   scope "/", ZahlungsWeb do

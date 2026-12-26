@@ -21,6 +21,9 @@ defmodule Zahlungs.Stores.Store do
     # Set only by Zahlungs.Tables.skip_setup/2, never cast: the admin said
     # this coffee store takes no table orders, so Home stops suggesting it.
     field :table_setup_skipped, :boolean, default: false
+    # The link of its customers' queue screen, nil without one. Set only by
+    # Zahlungs.QueueScreen.new_link/2, never cast.
+    field :screen_token, :string
 
     belongs_to :organization, Zahlungs.Organizations.Organization
     # The deposit account the store sells PPOB services from (see Zahlungs.Deposits).

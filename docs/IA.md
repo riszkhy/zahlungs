@@ -8,7 +8,7 @@ navigasi, hierarki halaman, dan alur utama. Sumber kebenaran: `router.ex`,
 
 | Peran       | Deskripsi                                                        |
 | ----------- | ---------------------------------------------------------------- |
-| **Guest**   | Belum login. Hanya bisa login / reset password (akun dibuat admin).|
+| **Guest**   | Belum login. Login / reset password (akun dibuat admin), daftar bisnis (`/signup`), dan halaman pelanggan kedai: pesan dari meja (`/m/:token`), layar panggilan (`/q/:token`). |
 | **Cashier** | Operasional harian: transaksi, shift, riwayat.                    |
 | **Admin**   | Semua akses Cashier + master data, user, supplier, dan laporan.   |
 
@@ -22,6 +22,10 @@ Aturan akses berlapis (router):
 
 ```
 /                               → redirect ke /home (landing)
+│
+├── Pelanggan kedai kopi (tanpa login, lewat link atau QR)
+│   ├── /m/:token               Pesan dari meja
+│   └── /q/:token               Layar panggilan: nomor antrean yang siap dan yang dibuat
 │
 ├── Auth (guest only)
 │   ├── /users/log_in           Login
@@ -37,6 +41,7 @@ Aturan akses berlapis (router):
 │   │     ├─ Keranjang → metode bayar (Tunai / Piutang; lainnya disabled) → Complete Sale → popup konfirmasi
 │   │     ├─ Piutang: cari pelanggan → sisa utang & nota → terima pelunasan
 │   │     └─ Modal struk: Print receipt · Koreksi/batalkan · New Transaction
+│   ├── /barista                Layar barista (kedai kopi): pesanan yang sudah dibayar, satu kartu per pesanan
 │   ├── /services               Layanan PPOB: catat pulsa/paket/token/tagihan (PLN, BPJS, PDAM…),
 │   │     │                     lalu tandai berhasil (token/SN) atau gagal
 │   │     ├── /services/history       Riwayat layanan: semua transaksi cabang (filter tanggal, status,
@@ -62,6 +67,7 @@ Aturan akses berlapis (router):
     ├── /admin/stores           Manajemen toko/cabang (ubah, aktif/nonaktif)
     ├── /admin/stores/register  Daftar cabang: wizard 2 langkah (data toko, kasir pertama opsional)
     ├── /admin/stores/:id/tables Meja kedai kopi: jumlah meja, QR per meja, Ganti QR, Cetak (/print)
+    ├── /admin/stores/:id/screen Layar panggilan kedai kopi: buat link, QR, Ganti link
     ├── /admin/logins           Riwayat login + lokasi (filter toko & user)
     ├── /admin/suppliers        Manajemen supplier/consignor (+ /new, /:id/edit)
     ├── /admin/customers        Pelanggan piutang: utang, limit (+ /new, /:id/edit)
@@ -101,6 +107,7 @@ Urutan link disesuaikan peran:
 | Beranda     |   –   |    ✓    |   ✓   | `/home`                |
 | Kasir       |   –   |    ✓    |   ✓   | `/cashier`             |
 | Layanan     |   –   |    ✓    |   ✓   | `/services`            |
+| Layar barista (kedai) | – | ✓  |   ✓   | `/barista`             |
 | Riwayat layanan | – |    ✓    |   ✓   | `/services/history`    |
 | Katalog     |   –   |    ✓    |   ✓   | `/catalog`             |
 | Penjualan   |   –   |    ✓    |   ✓   | `/sales`               |
@@ -146,7 +153,8 @@ Urutan link disesuaikan peran:
 5. Kartu kecil Produk aktif dan Kategori, daftar 5 stok terendah, pintasan
 
 **Kasir:** kartu shift, pintasan besar sesuai tokonya — Kasir; Pesanan meja (N)
-di kedai (`/cashier?pesanan=1` membuka panelnya, N ikut berubah); Layanan,
+di kedai (`/cashier?pesanan=1` membuka panelnya, N ikut berubah) dan Layar
+barista (`/barista`); Layanan,
 Riwayat layanan, Komisi saya bila toko punya akun deposit aktif, selain itu
 Penjualan — dan satu baris "Penjualan toko hari ini". Tanpa angka katalog atau
 organisasi.
@@ -340,6 +348,22 @@ Kelola user (admin):
   **/cashier** (kedai kopi): chip **Pesanan meja (N)** dengan pilihan dan
   catatannya, Ambil / Tolak, keranjang berlabel "Meja N · Nama", Kembalikan ke
   antrean. Pilihan yang sudah tidak ada disebut saat Ambil.
+- **/barista** (kedai kopi; admin atau kasir cabang itu, di menu "Layar
+  barista"): pesanan yang sudah dibayar dan berisi menu, paling lama di depan.
+  Tiap kartu: nomor antrean (mulai 1 tiap hari per cabang), "Meja N · Nama",
+  lama menunggu, menu dengan jumlah, pilihan, dan catatan. **Selesai** sekali
+  ketuk; **Kembalikan** di "Baru selesai" (10 terakhir). Penjualan yang dibatalkan
+  atau diretur menjadi kartu merah "Dibatalkan" sampai ditekan **Tutup**.
+  Berbunyi saat ada pesanan baru ("Nyalakan suara" bila peramban menahannya);
+  kartu hilang sendiri 12 jam setelah dibayar. "Antrean N" juga ada di struk,
+  setelah bayar di /cashier, dan di detail penjualan.
+- **/q/:token** (publik, tanpa login): layar panggilan kedai kopi untuk TV atau HP
+  pelanggan. **Siap diambil** (10 menit sejak Selesai, yang terbaru paling besar)
+  dan **Sedang dibuat**, hanya nomor antrean dan nomor meja. Berbunyi saat ada
+  nomor baru yang siap; di layar lebar ada QR "Pantau dari HP". Link yang salah,
+  sudah diganti, atau cabangnya nonaktif: "Link layar ini tidak berlaku." Linknya
+  dibuat dan diganti admin di **/admin/stores/:id/screen** (dari Toko, "Layar
+  panggilan").
 - **/signup** (tamu): daftar bisnis baru -> organisasi berstatus menunggu,
   "Toko Utama", dan akun pemilik. **/signup/pending**: konfirmasi.
 - **/platform/organizations** (hanya `superadmin`): daftar organisasi + pemilik,
