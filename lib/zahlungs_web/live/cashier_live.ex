@@ -913,16 +913,7 @@ defmodule ZahlungsWeb.CashierLive do
 
       # The first click was recorded, its answer never reached the tablet.
       {:error, {:already_recorded, sale}} ->
-        if Cart.sold_as?(cart, sale),
-          do:
-            {:noreply,
-             socket
-             |> show_sale(sale)
-             |> put_flash(
-               :info,
-               "Penjualan #{sale.code} sudah tercatat sebelumnya. Jangan terima pembayaran lagi."
-             )},
-          else: {:noreply, keep_other_cart(socket, sale)}
+        {:noreply, already_recorded(socket, cart, sale)}
 
       # The shift was closed elsewhere (e.g. another tab): show the real state.
       {:error, :no_open_shift} ->
@@ -1091,30 +1082,7 @@ defmodule ZahlungsWeb.CashierLive do
       {:ok, %{user_id: ^user_id} = copy} ->
         key = cart_key(copy.key)
         sale = Sales.get_sale_by_client_ref(socket.assigns.sale_scope, key)
-
-        cond do
-          sale && Cart.sold_as?(copy.items, sale) ->
-            socket
-            |> show_sale(sale)
-            |> put_flash(
-              :info,
-              "Penjualan #{sale.code} sudah tercatat. Jangan terima pembayaran lagi."
-            )
-
-          copy.shift_id != shift.id ->
-            save_cart(socket)
-
-          sale ->
-            socket = load_table_orders(socket)
-            order = still_taken(socket, copy.table_order_id)
-
-            socket
-            |> refill_cart(%{copy | table_order_id: order && order.id})
-            |> keep_other_cart(sale)
-
-          true ->
-            refill_cart(socket, %{copy | key: key})
-        end
+        restore_copy(socket, %{copy | key: key}, sale, copy.shift_id == shift.id)
 
       {:ok, _another_cashiers} ->
         socket
@@ -1122,6 +1090,41 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   defp restore_cart(socket, _copy), do: socket
+
+  # A copy of this cashier's, with the sale its key has (nil: not sold), and
+  # whether it is of the open shift.
+  defp restore_copy(socket, copy, sale, this_shift?) do
+    cond do
+      sale && Cart.sold_as?(copy.items, sale) ->
+        show_recorded(socket, sale, "sudah tercatat")
+
+      not this_shift? ->
+        save_cart(socket)
+
+      sale ->
+        socket = load_table_orders(socket)
+        order = still_taken(socket, copy.table_order_id)
+
+        socket
+        |> refill_cart(%{copy | table_order_id: order && order.id})
+        |> keep_other_cart(sale)
+
+      true ->
+        refill_cart(socket, copy)
+    end
+  end
+
+  defp already_recorded(socket, lines, sale) do
+    if Cart.sold_as?(lines, sale),
+      do: show_recorded(socket, sale, "sudah tercatat sebelumnya"),
+      else: keep_other_cart(socket, sale)
+  end
+
+  defp show_recorded(socket, sale, words) do
+    socket
+    |> show_sale(sale)
+    |> put_flash(:info, "Penjualan #{sale.code} #{words}. Jangan terima pembayaran lagi.")
+  end
 
   defp cart_key(key) do
     case Ecto.UUID.cast(key) do
