@@ -1,6 +1,6 @@
 # Layar barista (kedai kopi, tahap 3) — desain
 
-Tanggal: 2026-12-26 · Status: menunggu persetujuan · Branch `feat/layar-barista`
+Tanggal: 2026-12-26 · Status: disetujui 2026-12-26 · Branch `feat/layar-barista`
 
 ## Latar belakang
 
