@@ -199,10 +199,8 @@ defmodule ZahlungsWeb.Router do
       live "/admin/promotions/:id/edit", PromotionLive.Index, :edit
 
       live "/admin/services", ServiceProductLive.Index, :index
-      live "/admin/services/central", ServiceProductLive.Central, :index
+      live "/admin/services/central", ServiceProductLive.Index, :moved
       live "/admin/services/commission", ServiceCommissionLive, :index
-      live "/admin/services/new", ServiceProductLive.Index, :new
-      live "/admin/services/:id/edit", ServiceProductLive.Index, :edit
       live "/admin/deposits", DepositLive.Index, :index
       live "/admin/deposits/:id", DepositLive.Index, :show
       live "/admin/deposits/:id/reconcile", DepositLive.Reconcile, :index

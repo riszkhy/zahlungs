@@ -6,6 +6,7 @@ defmodule Zahlungs.ServicesFixtures do
 
   alias Zahlungs.Deposits.Account
   alias Zahlungs.Repo
+  alias Zahlungs.Services.Product
   alias Zahlungs.Stores.Store
 
   @doc "A deposit account in the current organization (active unless told otherwise)."
@@ -27,22 +28,38 @@ defmodule Zahlungs.ServicesFixtures do
     account
   end
 
-  @doc "A service product: pulsa, cost 10.150, margin Rp 1.850 (price 12.000) unless told otherwise."
+  @typed ~w(name category operator provider_code provider_check_code owner_check ask_months cost
+            margin_type margin_value api_extra_fee price_rounding active)a
+
+  @doc """
+  A service product the organization typed itself, as before products came from
+  the platform operator's list: pulsa, cost 10.150, margin Rp 1.850 (price
+  12.000) unless told otherwise.
+  """
   def service_product_fixture(attrs \\ %{}) do
     Zahlungs.StoresFixtures.default_org()
 
-    {:ok, product} =
-      attrs
-      |> Enum.into(%{
+    attrs =
+      Enum.into(attrs, %{
         name: "Pulsa #{System.unique_integer([:positive])}",
         category: "pulsa",
         cost: "10150",
         margin_type: "amount",
         margin_value: "1850"
       })
-      |> Zahlungs.Services.create_product()
 
-    product
+    %Product{}
+    |> Ecto.Changeset.cast(attrs, @typed)
+    |> Zahlungs.Organizations.put_organization()
+    |> Repo.insert!()
+  end
+
+  def change_service_product(product, attrs),
+    do: product |> Ecto.Changeset.cast(attrs, @typed) |> Repo.update!()
+
+  def delete_service_product(product) do
+    now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+    product |> Ecto.Changeset.change(deleted_at: now) |> Repo.update!()
   end
 
   @doc """

@@ -20,17 +20,13 @@ defmodule ZahlungsWeb.ServiceProductExportController do
   ]
 
   @doc """
-  The service products as an Excel file, filtered like the page
-  (`category`, `operator`). Admin only (router).
+  The service products as an Excel file, filtered by `category` like the page.
+  Admin only (router).
   """
   def show(conn, params) do
     category = params["category"] || ""
-    operator = params["operator"] || ""
 
-    rows =
-      [category: category, operator: operator]
-      |> Services.list_products()
-      |> Enum.map(&row/1)
+    rows = [category: category] |> Services.list_products() |> Enum.map(&row/1)
 
     today = LocalTime.today(conn.assigns.current_scope.store)
     filename = "produk-layanan-#{if category == "", do: "semua", else: category}-#{today}.xlsx"
@@ -55,7 +51,7 @@ defmodule ZahlungsWeb.ServiceProductExportController do
       if(product.category in ~w(pulsa paket_data), do: Brand.label(product.operator)),
       product.provider_code,
       product.cost,
-      if(product.margin_type == "percent", do: "Persen", else: "Rupiah"),
+      margin_type(product),
       margin(product),
       price(product),
       product.price_rounding,
@@ -64,10 +60,14 @@ defmodule ZahlungsWeb.ServiceProductExportController do
     ]
   end
 
-  defp margin(%Product{central_product_id: id, category: "tagihan"} = product) when id != nil,
-    do: product.api_extra_fee
+  # On a linked bill the margin is the fee per month.
+  defp margin(product),
+    do: if(fee?(product), do: product.api_extra_fee, else: product.margin_value)
 
-  defp margin(product), do: product.margin_value
+  defp margin_type(product),
+    do: if(product.margin_type == "percent" and not fee?(product), do: "Persen", else: "Rupiah")
+
+  defp fee?(product), do: product.central_product_id != nil and Product.bill?(product)
 
   # A bill's price depends on the bill, so it is left empty.
   defp price(product) do

@@ -102,13 +102,14 @@ SBI dan daftar produk milik pengelola untuk semua usaha. Tabelnya tanpa
 
 Super admin memindahkan usaha satu per satu ke layanan pusat di
 `/platform/balances/:id` (`organizations.service_source`), dan bisa
-mengembalikannya; produk dan akun deposit milik usaha tetap tersimpan. Setelah
-pindah, admin usaha mengatur untungnya sendiri di `/admin/services/central`, dan
-tiap layanan memotong Saldo usaha sebesar harga usaha, dikembalikan sekali bila
+mengembalikannya; untung dan akun deposit milik usaha tetap tersimpan. Produknya
+sama di keduanya: daftar pengelola, dengan untung yang diatur admin usaha di
+`/admin/services`; yang berbeda modalnya (harga SBI atau harga usaha). Setelah
+pindah, tiap layanan memotong Saldo usaha sebesar harga usaha, dikembalikan sekali bila
 gagal. Layanan yang masih diproses selesai lewat akun yang mengirimnya.
 
-Yang tidak pernah terlihat oleh usaha: modal dan biaya sebenarnya dari SBI,
-untung pengelola, dan pesan asli SBI (bisa memuat saldo akun pusat).
+Yang tidak pernah terlihat oleh usaha di layanan pusat: modal dan biaya
+sebenarnya dari SBI, untung pengelola, dan pesan asli SBI (bisa memuat saldo akun pusat).
 
 Koreksi, tinjauan, penandaan manual, dan rekonsiliasi layanan pusat dilakukan
 super admin di `/platform/services/transactions` dan

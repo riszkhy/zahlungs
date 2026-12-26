@@ -361,7 +361,7 @@ defmodule ZahlungsWeb.ServiceLiveTest do
           "service" => %{"customer_ref" => "081234567890", "amount_paid" => "20.000"}
         })
 
-      {:ok, _} = Services.update_product(ctx.product, %{margin_value: "2850"})
+      change_service_product(ctx.product, %{margin_value: "2850"})
       socket = event(socket, "confirm_record")
 
       assert flash(socket, :error) =~ "berubah"
@@ -660,7 +660,7 @@ defmodule ZahlungsWeb.ServiceLiveTest do
 
     test "a price changed since the screen opened is not charged silently", ctx do
       socket = event(ctx.socket, "select", %{"id" => ctx.product.id})
-      {:ok, _} = Services.update_product(ctx.product, %{margin_value: "2850"})
+      change_service_product(ctx.product, %{margin_value: "2850"})
 
       socket =
         record(socket, %{
@@ -887,7 +887,7 @@ defmodule ZahlungsWeb.ServiceLiveTest do
     end
 
     test "a brand with nothing at all to show says so, with a way back", ctx do
-      Services.delete_product(ctx.other)
+      delete_service_product(ctx.other)
 
       rendered =
         ServiceLive.Index

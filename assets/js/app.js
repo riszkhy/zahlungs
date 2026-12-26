@@ -185,6 +185,38 @@ Hooks.Beeper = {
   }
 }
 
+// Keeps a copy of the cashier's cart on this tablet, one slot per cashier. The
+// server sends it after every change ("cart_saved", no items = nothing to keep);
+// a new screen, after a reload or a lost connection, is given it back and works
+// out what still holds. Without storage (private mode, full) nothing is kept.
+Hooks.CartKeeper = {
+  mounted() {
+    this.slot = `zahlungs:cart:${this.el.dataset.userId}`
+    this.handleEvent("cart_saved", copy => this.keep(copy))
+    this.giveBack()
+  },
+  reconnected() {
+    this.giveBack()
+  },
+  keep(copy) {
+    try {
+      if (copy.items.length === 0) window.localStorage.removeItem(this.slot)
+      else window.localStorage.setItem(this.slot, JSON.stringify(copy))
+    } catch (e) {
+      // no storage: the screen works as before, without a copy
+    }
+  },
+  giveBack() {
+    let cart = null
+    try {
+      cart = JSON.parse(window.localStorage.getItem(this.slot))
+    } catch (e) {
+      // no storage, or not one of our copies
+    }
+    this.pushEvent("restore_cart", { cart })
+  }
+}
+
 // A screen that must be heard without being touched (the barista's, the
 // customers'): beeps like Beeper, and shows its button while the browser still
 // holds the sound back. Safari starts sound only inside a tap, so any tap on the
@@ -236,10 +268,10 @@ Hooks.SoundButton = {
 }
 
 // Formats a money input as the user types (e.g. 12500 -> "12.500") while pushing
-// the clean integer to the server via "set_amount_paid".
+// the clean integer to the server via "set_amount_paid". It is drawn with the
+// server's value, so nothing is pushed until somebody types.
 Hooks.CurrencyInput = {
   mounted() {
-    this.reformat()
     this.el.addEventListener("input", () => this.reformat())
     this.handleEvent("reset_amount_paid", () => {
       this.el.value = ""

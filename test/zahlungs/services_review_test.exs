@@ -86,17 +86,17 @@ defmodule Zahlungs.ServicesReviewTest do
       Repo.update_all(from(t in Transaction, where: t.id == ^tx.id), set: [status: "processing"])
       Services.apply_result(tx.id, success(%{actual_cost: d("246000")}))
 
-      assert is_nil(Services.get_product!(bill.id).provider_price)
+      assert is_nil(Repo.get!(Services.Product, bill.id).provider_price)
     end
 
     test "an actual cost above the product's cost marks the product", ctx do
       Services.apply_result(ctx.tx.id, success(%{actual_cost: d("10500")}))
-      assert Decimal.equal?(Services.get_product!(ctx.pulsa.id).provider_price, d("10500"))
+      assert Decimal.equal?(Repo.get!(Services.Product, ctx.pulsa.id).provider_price, d("10500"))
     end
 
     test "a cost at or under the product's leaves it", ctx do
       Services.apply_result(ctx.tx.id, success(%{actual_cost: d("10150")}))
-      assert is_nil(Services.get_product!(ctx.pulsa.id).provider_price)
+      assert is_nil(Repo.get!(Services.Product, ctx.pulsa.id).provider_price)
     end
 
     test "a long raw answer is cut to 4000 characters", ctx do

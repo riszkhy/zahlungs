@@ -77,8 +77,8 @@ Aturan akses berlapis (router):
     ├── /admin/promotions       Promo potongan produk/kategori: %, Rp per barang, tanggal, cabang
     │                           (+ /new, /:id/edit); batas diskon manual kasir (%)
     │     └── /admin/customers/:id   Kartu piutang: batalkan pelunasan, kembalikan kelebihan
-    ├── /admin/services         Produk layanan PPOB: modal, margin Rp/% (+ /new, /:id/edit)
-    │     ├── /admin/services/export.xlsx   Export Excel, mengikuti filter kategori/operator
+    ├── /admin/services         Produk layanan PPOB dari daftar pusat: atur untung, berhenti jual
+    │     ├── /admin/services/export.xlsx   Export Excel, mengikuti filter kategori
     │     └── /admin/services/commission    Komisi kasir per kategori: persen dari margin atau rupiah per transaksi
     ├── /admin/deposits         Akun deposit sendiri (usaha yang masih punya): perkiraan saldo, isi ulang,
     │                           pencocokan (+ /:id); akunnya diatur pengelola
@@ -392,12 +392,17 @@ Kelola user (admin):
   tidak pernah ditampilkan lagi), URL callback untuk didaftarkan ke penyedia, dan
   Aktif. Akun baru tidak bisa dibuat; usaha tanpa akun menjual lewat layanan
   pusat.
-- **Layanan pusat bagi usaha**: untuk usaha yang dipindahkan, `/admin/services`
-  membuka `/admin/services/central`: produk pengelola dengan harga usaha, dan
-  untung usaha yang diatur admin (tanpa untung, produk belum dijual). Kasir
-  menjual di `/services` seperti biasa dan Saldo usaha terpotong; bila kurang:
-  "Saldo tidak cukup, hubungi admin." Koreksi dan tinjauan layanan ini urusan
-  pengelola, bukan admin usaha.
+- **Produk layanan bagi usaha** (`/admin/services`): satu halaman untuk semua
+  usaha, berisi produk pengelola. Admin mengatur untungnya, satu per satu atau
+  beberapa sekaligus, dan bisa berhenti menjualnya; tanpa untung, produk belum
+  dijual. Modalnya harga SBI di daftar pusat untuk usaha yang memakai akun
+  depositnya sendiri, dan harga usaha untuk usaha di layanan pusat. Produk lama
+  usaha yang kodenya tidak ada di pusat tampil di bagian "Belum ada di daftar
+  pusat": tetap dijual dengan harga terakhirnya, hanya bisa dihentikan atau
+  dihapus, dan tersambung sendiri begitu pengelola menambahkan kodenya.
+- **Layanan pusat bagi usaha**: kasir menjual di `/services` seperti biasa dan
+  Saldo usaha terpotong; bila kurang: "Saldo tidak cukup, hubungi admin."
+  Koreksi dan tinjauan layanan ini urusan pengelola, bukan admin usaha.
 - **Pengajuan isi saldo**: di `/admin/service-balance`, admin usaha mentransfer ke
   rekening pengelola lalu mengirim jumlah dan foto buktinya; statusnya Menunggu,
   Disetujui, Ditolak (dengan alasan), atau Dibatalkan, paling banyak 3 yang
@@ -474,8 +479,7 @@ Kelola user (admin):
   lebih kecil, dan tagihan beberapa bulan tetap satu kali. Kasir melihat miliknya di `/commissions` dan "Komisi shift ini"
   di /services; admin melihat semua kasir di `/reports/commissions`.
   Akun deposit yang dipakai toko dipilih pengelola, bukan di form toko.
-- Daftar produk layanan bisa disaring per kategori dan per operator (untuk
-  pulsa/paket data; "Lainnya" = pulsa/paket data tanpa operator). Kolom
+- Daftar produk layanan bisa dicari (nama atau kode) dan disaring per kategori.
   Kategori menampilkan operatornya, mis. "Pulsa · Telkomsel".
 - Produk layanan punya "Pembulatan harga" (tidak / ke atas 100 / 500 /
   1.000): harga ke pelanggan, termasuk total tagihan, dibulatkan ke atas;
@@ -513,7 +517,7 @@ Berlaku bila akun deposit toko bermode **API** (diatur pengelola di
   stand meter, ref tagihan dan ref penyedia; lalu tagihan, biaya admin (total −
   tagihan) dan total.
 - **/admin/deposits** (akun API): **Tes koneksi**, **Ambil saldo dari
-  penyedia** (mengisi form pencocokan). **/admin/services**: kolom "Kode produk vendor".
+  penyedia** (mengisi form pencocokan).
 - **`POST /api/ppob/callback/:token`**: dipanggil penyedia, bukan orang;
   tanpa login, diverifikasi dengan token akun dan tanda tangan penyedia.
 
@@ -557,14 +561,11 @@ Berlaku bila akun deposit toko bermode **API** (diatur pengelola di
   Alasan wajib (maks. 200 karakter); kartu riwayat menampilkan "Dikoreksi
   {admin}, {waktu}: {alasan}". SBI tidak ditanya; jawaban SBI yang bertentangan
   sesudahnya masuk Perlu ditinjau.
-- **/admin/services**: **Cari di daftar SBI** di form produk (mengisi kode,
-  nama, modal, kategori; semua item grup "PPOB" SBI disarankan sebagai
-  kategori Tagihan, dengan admin dan komisi SBI); kolom **Biaya tambahan toko
-  (akun API)** (per bulan) dan centang **Tanyakan jumlah bulan saat cek
-  tagihan** untuk tagihan; **Kode cek pelanggan (akun
-  API)** untuk token PLN (kosong = bawaan penyedia, SBI: `CPLNPRA`); tombol **Perbarui dari
-  SBI** (ringkasan perubahan modal dan status, disimpan setelah disetujui);
-  tanda **Gangguan / Kosong / Tidak ditemukan** (tidak bisa dijual lewat akun
-  API) dan **Modal SBI naik**.
+- **/admin/services**: kode, nama, modal dan kategori dari pengelola
+  (`/platform/services`, yang punya **Cari di daftar SBI** dan **Perbarui
+  harga**). Untuk tagihan, admin usaha mengisi **Biaya per bulan** di atas total
+  SBI. Tanda **Gangguan / Kosong / Tidak tersedia** (tidak bisa dijual lewat
+  akun API) dan **Modal SBI naik** (SBI memotong lebih dari modal di daftar;
+  hilang setelah pengelola memperbarui harga).
 - **`POST /api/ppob/callback`** (tanpa token): callback SBI, dikenali dari
   `ref_1`, dipercaya hanya dengan header `rqid` (password akun) dari IP SBI.

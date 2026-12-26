@@ -47,8 +47,8 @@ defmodule Zahlungs.Services.Product do
     field :active, :boolean, default: true
     field :deleted_at, :naive_datetime
 
-    # Set on the row of an organization on central services: the platform
-    # operator's product it sells. Such a row holds only the margin
+    # The platform operator's product it sells; nil on one the organization
+    # typed itself before. A linked row holds only the margin
     # (`margin_value`; a bill's is `api_extra_fee`), the rounding and `active`; the
     # rest is filled in when it is read (`Zahlungs.Services.CentralCatalog`).
     belongs_to :central_product, Zahlungs.CentralServices.Product
@@ -69,38 +69,6 @@ defmodule Zahlungs.Services.Product do
   def bill?(%__MODULE__{category: "tagihan"}), do: true
   def bill?(%__MODULE__{}), do: false
 
-  @doc false
-  def changeset(product, attrs) do
-    product
-    |> cast(attrs, [
-      :name,
-      :category,
-      :operator,
-      :provider_code,
-      :provider_check_code,
-      :owner_check,
-      :ask_months,
-      :cost,
-      :margin_type,
-      :margin_value,
-      :api_extra_fee,
-      :price_rounding,
-      :active
-    ])
-    |> validate_required([:name, :category, :cost, :margin_type, :margin_value])
-    |> validate_length(:name, max: 160)
-    |> validate_inclusion(:operator, Zahlungs.Services.Brand.keys())
-    |> validate_length(:provider_code, max: 60)
-    |> validate_length(:provider_check_code, max: 60)
-    |> validate_inclusion(:category, @categories)
-    |> validate_inclusion(:margin_type, @margin_types)
-    |> validate_inclusion(:price_rounding, @price_roundings)
-    |> validate_number(:margin_value, greater_than_or_equal_to: 0)
-    |> validate_number(:api_extra_fee, greater_than_or_equal_to: 0)
-    |> validate_cost()
-    |> Zahlungs.Organizations.put_organization()
-  end
-
   @doc "The organization's margin on a central product (`Zahlungs.Services.CentralCatalog`)."
   def margin_changeset(%__MODULE__{central_product_id: id} = product, attrs) when id != nil do
     fields = [:margin_type, :margin_value, :api_extra_fee, :price_rounding]
@@ -117,21 +85,18 @@ defmodule Zahlungs.Services.Product do
     |> Pricing.validate_margin(:api_extra_fee, "amount")
     |> Pricing.require_typed(:margin_value, attrs)
     |> Pricing.require_typed(:api_extra_fee, attrs)
+    |> same_fee_by_hand()
     |> Zahlungs.Organizations.put_organization()
   end
 
-  # A fixed-value product always costs something; a bill's provider fee may be 0.
-  # Checked on the field, not the change: a cost of 0 equals the default and
-  # is no change at all.
-  defp validate_cost(changeset) do
-    cost = get_field(changeset, :cost)
-    bill? = get_field(changeset, :category) == "tagihan"
-
-    cond do
-      is_nil(cost) -> changeset
-      Decimal.negative?(cost) -> add_error(changeset, :cost, "tidak boleh negatif")
-      not bill? and not Decimal.gt?(cost, 0) -> add_error(changeset, :cost, "harus lebih dari 0")
-      true -> changeset
-    end
+  # A bill entered by hand takes its fee from the margin: the same fee.
+  defp same_fee_by_hand(changeset) do
+    if get_field(changeset, :category) == "tagihan",
+      do:
+        change(changeset,
+          margin_type: "amount",
+          margin_value: get_field(changeset, :api_extra_fee)
+        ),
+      else: changeset
   end
 end

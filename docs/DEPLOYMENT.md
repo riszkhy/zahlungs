@@ -9,7 +9,7 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | Variable               | Wajib | Contoh / default                          | Keterangan                                              |
 | ---------------------- | :---: | ----------------------------------------- | ------------------------------------------------------- |
 | `DATABASE_URL`         |  ✅   | `ecto://user:pass@host:3306/zahlungs`     | Koneksi MySQL/MariaDB (adapter `myxql`)                 |
-| `SECRET_KEY_BASE`      |  ✅   | hasil `mix phx.gen.secret`                | Kunci tanda tangan cookie/sesi — **jangan** di-commit, dan jangan diganti sembarangan (bagian 8 dan 9) |
+| `SECRET_KEY_BASE`      |  ✅   | hasil `mix phx.gen.secret`                | Kunci tanda tangan cookie/sesi — **jangan** di-commit, dan jangan diganti sembarangan (bagian 8 dan 10) |
 | `PHX_HOST`             |  ⚠️   | `pos.tokosaya.id` (default `localhost`)   | Host publik untuk URL yang digenerate (email, redirect) |
 | `PORT`                 |       | `4000`                                    | Port HTTP yang di-bind                                  |
 | `POOL_SIZE`            |       | `10`                                      | Ukuran pool koneksi DB                                  |
@@ -277,7 +277,7 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
   diganti, super admin mengisi ulang kredensial tiap akun di
   `/platform/balances/:id/deposits` dan `/platform/services/account` (Tes
   koneksi akan gagal sampai diisi ulang). Verifikasi dua langkah semua akun
-  juga harus dipulihkan (bagian 9).
+  juga harus dipulihkan (bagian 10).
 - **URL callback** (`https://<PHX_HOST>/api/ppob/callback/<token>`, tampil di
   form akun) harus bisa dijangkau server vendor dari internet. Di jaringan LAN
   saja callback tidak sampai; transaksi tetap selesai lewat pengecekan status
@@ -327,7 +327,7 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
    **Tes koneksi** → **Ambil saldo** (tidak memotong saldo). Usaha tanpa akun
    deposit diuji lewat layanan pusat (di atas), dan langkah 9 dan 10 lewat
    `/platform/services/reconcile`.
-3. Super admin memilih akun itu untuk tokonya di halaman yang sama. Admin menambah produk lewat **Cari di daftar SBI**:
+3. Super admin memilih akun itu untuk tokonya di halaman yang sama. Produknya dari daftar di **Layanan pusat**; admin hanya mengatur untung di Produk layanan:
    pulsa nominal terkecil, token PLN 20.000, tagihan PLN (kode `PLN`).
 4. **Cek tagihan** dan **Cek pelanggan** token (tidak memotong saldo).
 5. Satu pulsa kecil → cocokkan SN, potongan saldo, dan callback di log server.
@@ -352,7 +352,29 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
     ini, lalu bandingkan jam yang tampil dengan jam transaksi di aplikasi SBI
     (`created_at` dianggap WIB).
 
-## 9. Verifikasi dua langkah (2FA)
+## 9. Koneksi internet di toko
+
+Kasir bekerja lewat server pusat, jadi tiap toko butuh internet selama
+berjualan. Yang dilakukan aplikasi sendiri bila koneksi putus:
+
+- Layar menampilkan "Koneksi terputus — menyambung ulang…" dan tombol bayar
+  terkunci sampai tersambung lagi.
+- Keranjang yang sedang diisi disimpan di browser tablet dan kembali setelah
+  tersambung, halaman dimuat ulang, atau tablet dinyalakan ulang, selama shift
+  yang sama masih buka. Harga dan stoknya dibaca ulang dari server. Yang
+  disimpan hanya nomor barang, jumlah, catatan pesanan dan angka pembayaran,
+  tanpa nama barang atau pelanggan.
+- Satu keranjang tercatat paling banyak satu kali. Bila pembayaran sudah
+  tercatat tapi jawabannya tidak sampai ke tablet, kasir melihat "Penjualan …
+  sudah tercatat. Jangan terima pembayaran lagi."
+
+Berjualan **selama** koneksi putus belum bisa. Karena itu siapkan koneksi
+cadangan di tiap toko: modem 4G, atau hotspot ponsel yang sudah tersimpan di
+daftar WiFi tablet, lebih murah daripada satu jam tidak bisa berjualan. Coba
+sekali sebelum dibutuhkan: matikan WiFi utama dan pastikan kasir tersambung
+lagi.
+
+## 10. Verifikasi dua langkah (2FA)
 
 Admin dan super admin menyalakannya sendiri dari Profil. Login lalu meminta
 password dan kode dari aplikasi autentikator, atau satu kode cadangan.
@@ -360,7 +382,7 @@ password dan kode dari aplikasi autentikator, atau satu kode cadangan.
 - **Jam server harus sinkron (NTP).** Selisih lebih dari sekitar 30 detik membuat
   kode ditolak. Periksa dengan `timedatectl` ("System clock synchronized: yes").
 - **Pemasangan pertama:** cadangkan database, periksa jam, lalu perbarui. Pastikan
-  migrasinya **berhasil sebelum aplikasi di-restart** (bagian 10). Super admin menyalakannya lebih
+  migrasinya **berhasil sebelum aplikasi di-restart** (bagian 11). Super admin menyalakannya lebih
   dulu dan menyimpan kode cadangan di luar HP yang sama, mencoba perintah
   pemulihan di bawah sekali, lalu menyalakannya lagi. Baru beri tahu pemilik toko.
 - **HP dan kode cadangan sama-sama hilang:** telepon dulu nomor yang **sudah
@@ -381,11 +403,14 @@ password dan kode dari aplikasi autentikator, atau satu kode cadangan.
   perintah di atas; mereka menyalakannya lagi.
 - **Kembali ke versi sebelum fitur ini** berarti 2FA tidak diperiksa.
 
-## 10. Catatan saat upgrade
+## 11. Catatan saat upgrade
 
 Hal yang berubah bagi pemilik toko setelah versi tertentu dipasang. Beri tahu
 mereka sebelum atau saat upgrade.
 
+- **Keranjang tahan putus** (migrasi `20261226200000`): menambah satu kolom dan
+  satu indeks unik pada `sales`; penjualan lama tidak berubah. Muat ulang layar
+  kasir di tiap tablet sekali setelah upgrade.
 - **Rekening tujuan transfer** (migrasi `20261215120000`): Transfer kini harus
   menyebut rekening tujuan. Organisasi yang sudah mencentang Transfer di
   `/admin/payment-methods` **tidak melihat Transfer di kasir, Layanan, maupun
@@ -412,9 +437,44 @@ mereka sebelum atau saat upgrade.
   **sebelum** aplikasi di-restart. Versi baru membaca kolom baru di `users` dan
   `users_tokens` pada setiap login dan halaman; tanpa kolom itu tidak ada yang
   bisa login. Tidak ada yang berubah sampai admin atau super admin menyalakannya
-  sendiri dari Profil (bagian 9).
+  sendiri dari Profil (bagian 10).
+- **Produk layanan ikut daftar pusat** (migrasi `20261227120000`): produk layanan
+  semua usaha mengikuti daftar pengelola di Layanan pusat lewat kode SBI-nya.
+  Admin usaha hanya mengatur untung. **Harga jual bisa berubah**, karena modalnya
+  kini harga SBI di daftar pusat. Urutannya:
+  1. **Masih di versi lama**, pengelola mengisi daftar di Layanan pusat (Salin
+     dari usaha), lalu menekan **Perbarui harga**. Kalau versi di server belum
+     punya halaman Layanan pusat, upgrade dulu ke versi sebelum migrasi ini.
+     Jangan menunda pengisian sampai sesudah upgrade: di versi baru, produk yang
+     ditambah atau disalin langsung diikuti semua usaha yang punya kode itu, tanpa
+     bisa dilihat dulu. Untuk salinan sesudahnya, tekan Perbarui harga segera.
+     Produk yang kodenya tidak ada di daftar tetap dijual dengan harga terakhirnya,
+     tetapi untungnya tidak bisa diubah.
+  2. Di server: `git pull`, lalu dengan `MIX_ENV=prod` dan variabel lingkungan
+     yang biasa: `mix deps.get --only prod` dan `mix compile`.
+  3. **Sebelum** `./build.sh` (skrip itu langsung menjalankan migrasi), lihat
+     dulu apa yang akan berubah. Perintah ini tidak mengubah apa pun:
 
-## 11. Rollback
+     ```bash
+     MIX_ENV=prod mix run --no-start -e "Release.preview_service_products()"
+     ```
+
+     Dengan Docker, container baru langsung menjalankan migrasi saat dinyalakan.
+     Jalankan dulu image barunya hanya untuk perintah ini, dengan variabel
+     lingkungan yang sama: `bin/zahlungs eval "Release.preview_service_products()"`.
+
+  4. Kalau daftarnya sudah sesuai: build, migrasi, dan restart **berurutan tanpa
+     jeda**, di luar jam ramai. Di antara migrasi dan restart, versi lama tidak
+     menampilkan produk yang sudah disambungkan di layar Layanan.
+
+  Beri tahu admin usaha bahwa menu Produk layanan tidak lagi punya Produk baru,
+  Ubah, dan Perbarui dari SBI. Rollback migrasi ini mengembalikan produk seperti
+  semula: nama, kode, dan modal lamanya masih tersimpan. Kalau perlu kembali ke
+  versi lama, jalankan dulu dengan versi baru
+  `Release.rollback(Zahlungs.Repo, 20261227120000)`; tanpa itu versi lama tidak
+  menampilkan produk yang sudah disambungkan.
+
+## 12. Rollback
 
 ```bash
 bin/zahlungs eval "Release.rollback(Zahlungs.Repo, 20260701170000)"

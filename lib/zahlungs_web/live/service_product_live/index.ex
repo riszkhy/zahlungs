@@ -1,525 +1,655 @@
 defmodule ZahlungsWeb.ServiceProductLive.Index do
   @moduledoc """
-  Admin page for PPOB service products: the list with each product's price,
-  and the create/edit form with a live price preview. The form lives in this
-  view (not a live component) so its preview can be driven in tests.
+  "Produk layanan": the platform operator's products with what they cost the
+  organization, and the margin its admin puts on them
+  (`Zahlungs.Services.CentralCatalog`), one by one or on several ticked ones.
+  The cost is the provider's price on the organization's own deposit accounts
+  and harga usaha on central services; `words/1` says it either way.
+
+  Below them, on own accounts, are the products the organization once typed
+  itself and the operator doesn't have: only taken off sale, put back or
+  deleted.
+
+  The popup is one assign, `popup`: nil, or a map of the `offers` it prices,
+  the `values` as typed and their `errors`.
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{CentralServices, Services}
-  alias Zahlungs.Services.Brand
-  alias Zahlungs.Services.Product
+  alias Zahlungs.{CentralServices, Deposits, Services}
+  alias Zahlungs.Services.{Brand, CentralCatalog}
   alias ZahlungsWeb.AmountInput
 
-  # The bill the preview of a tagihan product is shown for.
-  @sample_bill Decimal.new(100_000)
+  @blank %{
+    "margin_type" => "amount",
+    "margin_value" => "",
+    "bill_fee" => "",
+    "price_rounding" => "0"
+  }
 
-  @per_page 25
-
+  # The page's address while it was only for central services.
   @impl true
-  def mount(_params, _session, socket) do
-    # Its own products are out of sight while it sells the platform operator's.
-    if CentralServices.source(socket.assigns.current_user.organization_id) == "central",
-      do: {:ok, push_navigate(socket, to: ~p"/admin/services/central")},
-      else: mount_own(socket)
-  end
+  def mount(_params, _session, %{assigns: %{live_action: :moved}} = socket),
+    do: {:ok, push_navigate(socket, to: ~p"/admin/services")}
 
-  defp mount_own(socket) do
+  def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(page_title: "Produk layanan", category: "", operator: "")
-     |> assign(page: 1, per_page: @per_page)
-     |> assign(catalog_account: Services.catalog_account(), catalog: [], price_rows: nil)
-     |> load_products()}
+     |> assign(
+       page_title: "Produk layanan",
+       category: "",
+       search: "",
+       offers: [],
+       ticked: MapSet.new(),
+       popup: nil
+     )
+     |> load()}
   end
 
   @impl true
-  def handle_params(params, _url, socket) do
-    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
-  end
-
-  defp apply_action(socket, :index, _params),
-    do: assign(socket, product: nil, form: nil, preview: nil)
-
-  defp apply_action(socket, :new, _params) do
-    socket |> assign(:product, %Product{category: "pulsa"}) |> change(%{})
-  end
-
-  defp apply_action(socket, :edit, %{"id" => id}) do
-    socket |> assign(:product, Services.get_product!(id)) |> change(%{})
-  end
-
-  @impl true
-  # Token PLN and bills have no operator: choosing one of them drops the
-  # operator filter.
-  def handle_event("filter", %{"category" => category} = params, socket) do
-    operator = if operator_filter?(category), do: params["operator"] || "", else: ""
-
-    {:noreply,
-     socket |> assign(category: category, operator: operator, page: 1) |> load_products()}
-  end
-
-  def handle_event("page", %{"to" => to}, socket) do
-    {:noreply, socket |> assign(:page, max(1, to_int(to))) |> load_products()}
-  end
-
-  def handle_event("validate", %{"product" => params}, socket) do
-    {params, unclear} = typed(params)
-    {:noreply, change(socket, params, :validate, unclear)}
-  end
-
-  def handle_event("save", %{"product" => params}, socket) do
-    case typed(params) do
-      {params, unclear} when unclear == %{} -> save(socket, params)
-      {params, unclear} -> {:noreply, change(socket, params, :validate, unclear)}
-    end
-  end
-
-  # The vendor's price list, searched while the form is open.
-  def handle_event("search_catalog", %{"q" => query}, socket) do
-    case Services.search_catalog(socket.assigns.catalog_account, query) do
-      {:ok, items} ->
-        {:noreply, assign(socket, :catalog, items)}
-
-      {:error, :unavailable} ->
-        {:noreply,
-         socket
-         |> assign(:catalog, [])
-         |> put_flash(:error, "Daftar harga SBI tidak bisa diambil.")}
-    end
-  end
-
-  # Fills the form from a catalog item; the admin can still change anything.
-  def handle_event("pick_catalog", %{"code" => code}, socket) do
-    case Enum.find(socket.assigns.catalog, &(&1.code == code)) do
-      nil ->
-        {:noreply, socket}
-
-      item ->
-        params =
-          socket.assigns.form.params
-          |> Map.merge(%{"name" => item.name, "provider_code" => item.code})
-          |> put_if("category", item.category_hint)
-          |> put_if("operator", item.brand)
-          |> put_if(
-            "cost",
-            item.category_hint != "tagihan" && item.price && Decimal.to_string(item.price)
-          )
-
-        {:noreply, socket |> assign(:catalog, []) |> change(params, :validate)}
-    end
-  end
-
-  def handle_event("price_update", _params, socket) do
-    case Services.price_update(socket.assigns.catalog_account) do
-      {:ok, rows} ->
-        {:noreply, assign(socket, :price_rows, rows)}
-
-      {:error, :unavailable} ->
-        {:noreply, put_flash(socket, :error, "Harga SBI tidak bisa diambil. Coba lagi.")}
-    end
-  end
-
-  def handle_event("apply_price_update", _params, socket) do
-    {:ok, count} =
-      Services.apply_price_update(socket.assigns.catalog_account, socket.assigns.price_rows || [])
-
+  def handle_event("filter", params, socket) do
     {:noreply,
      socket
-     |> assign(:price_rows, nil)
-     |> put_flash(:info, "#{count} produk diperbarui.")
-     |> load_products()}
+     |> assign(category: params["category"] || "", search: params["search"] || "")
+     |> load()}
   end
 
-  def handle_event("cancel_price_update", _params, socket),
-    do: {:noreply, assign(socket, :price_rows, nil)}
-
-  def handle_event("delete", %{"id" => id}, socket) do
-    {:ok, product} = id |> Services.get_product!() |> Services.delete_product()
-
-    {:noreply,
-     socket |> put_flash(:info, "Produk layanan #{product.name} dihapus.") |> load_products()}
+  # An unticked box sends nothing, so what is sent is what is ticked.
+  def handle_event("tick", params, socket) do
+    sent = params["ids"] || []
+    ticked = for %{central_id: id} <- socket.assigns.offers, to_string(id) in sent, do: id
+    {:noreply, assign(socket, :ticked, MapSet.new(ticked))}
   end
 
-  defp save(socket, params) do
-    result =
-      case socket.assigns.product do
-        %Product{id: nil} -> Services.create_product(params)
-        product -> Services.update_product(product, params)
-      end
+  def handle_event("tick_all", %{"on" => on}, socket) do
+    ids = if on == "true", do: Enum.map(socket.assigns.offers, & &1.central_id), else: []
+    {:noreply, assign(socket, :ticked, MapSet.new(ids))}
+  end
 
-    case result do
-      {:ok, product} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Produk layanan #{product.name} disimpan.")
-         |> load_products()
-         |> push_patch(to: ~p"/admin/services")}
-
-      {:error, changeset} ->
-        {:noreply,
-         socket
-         |> assign(form: to_form(changeset), unclear: %{})
-         |> assign_preview(changeset)}
+  def handle_event("open", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.offers, &(to_string(&1.central_id) == to_string(id))) do
+      nil -> {:noreply, socket}
+      offer -> {:noreply, open_one(socket, offer)}
     end
   end
 
-  # The amounts as typed ("10.150") → plain numbers, the margin by its kind; and
-  # the fields that aren't clearly an amount, with their text and what is wrong.
-  defp typed(params) do
-    percent? = params["margin_type"] == "percent"
+  def handle_event("open_ticked", _params, socket) do
+    case Enum.filter(socket.assigns.offers, &(&1.central_id in socket.assigns.ticked)) do
+      [] -> {:noreply, put_flash(socket, :error, "Centang produk yang mau diatur dulu.")}
+      [offer] -> {:noreply, open_one(socket, offer)}
+      offers -> {:noreply, assign(socket, :popup, popup(offers, @blank))}
+    end
+  end
 
-    Enum.reduce(~w(cost margin_value api_extra_fee)a, {params, %{}}, fn field,
-                                                                        {params, unclear} ->
+  def handle_event("cancel", _params, socket), do: {:noreply, assign(socket, :popup, nil)}
+
+  # An event of a popup that has just closed.
+  def handle_event(event, _params, %{assigns: %{popup: nil}} = socket)
+      when event in ["change", "save"],
+      do: {:noreply, socket}
+
+  # A margin typed as rupiah means something else as a percent.
+  def handle_event("change", %{"margin" => params}, socket) do
+    before = socket.assigns.popup.values
+    values = typed(before, params)
+
+    values =
+      if values["margin_type"] == before["margin_type"],
+        do: values,
+        else: Map.put(values, "margin_value", "")
+
+    {:noreply, assign(socket, :popup, popup(socket.assigns.popup.offers, values))}
+  end
+
+  def handle_event("save", %{"margin" => params}, socket) do
+    popup = popup(socket.assigns.popup.offers, typed(socket.assigns.popup.values, params))
+    socket = assign(socket, :popup, popup)
+
+    case attrs(popup) do
+      {attrs, []} -> {:noreply, save(socket, attrs)}
+      {_attrs, errors} -> {:noreply, refuse(socket, errors)}
+    end
+  end
+
+  def handle_event("sell", %{"id" => id, "on" => on}, socket) do
+    offer = Enum.find(socket.assigns.offers, &(to_string(&1.central_id) == to_string(id)))
+
+    result =
+      if offer,
+        do:
+          CentralCatalog.set_selling(
+            socket.assigns.current_user,
+            offer.central_id,
+            on == "true"
+          ),
+        else: {:error, :unavailable}
+
+    {:noreply, reload(socket, result)}
+  end
+
+  def handle_event("sell_unlinked", %{"id" => id, "on" => on}, socket) do
+    admin = socket.assigns.current_user
+    {:noreply, reload(socket, CentralCatalog.set_unlinked_selling(admin, id, on == "true"))}
+  end
+
+  def handle_event("delete_unlinked", %{"id" => id}, socket) do
+    {:noreply, reload(socket, CentralCatalog.delete_unlinked(socket.assigns.current_user, id))}
+  end
+
+  defp reload(socket, :ok), do: load(socket)
+
+  defp reload(socket, {:error, reason}),
+    do: socket |> put_flash(:error, error_message(reason)) |> load()
+
+  defp typed(values, params), do: Map.merge(values, Map.take(params, Map.keys(@blank)))
+
+  defp save(socket, attrs) do
+    %{current_user: admin, popup: %{offers: offers}} = socket.assigns
+
+    case CentralCatalog.set_margins(admin, Enum.map(offers, & &1.central_id), attrs) do
+      {:ok, _count} ->
+        socket
+        |> put_flash(:info, "Untung #{subject(offers)} disimpan.")
+        |> assign(popup: nil, ticked: MapSet.new())
+        |> load()
+
+      {:error, %Ecto.Changeset{errors: errors}} ->
+        refuse(socket, for({field, error} <- errors, do: {form_field(field), error}))
+
+      {:error, reason} ->
+        socket |> assign(:popup, nil) |> put_flash(:error, error_message(reason)) |> load()
+    end
+  end
+
+  defp refuse(socket, errors), do: update(socket, :popup, &%{&1 | errors: errors})
+
+  defp form_field(:api_extra_fee), do: :bill_fee
+  defp form_field(field), do: field
+
+  defp error_message(:not_admin), do: "Hanya admin yang bisa mengatur harga."
+  defp error_message(_unavailable), do: "Produknya sudah berubah. Periksa daftarnya lagi."
+
+  defp load(socket) do
+    %{current_user: admin, category: category, search: search} = socket.assigns
+    filters = [category: category, search: search]
+    source = CentralServices.source(admin.organization_id)
+
+    case CentralCatalog.unlinked(admin, filters) do
+      {:ok, unlinked} ->
+        socket
+        |> assign(
+          unlinked: unlinked,
+          words: words(source),
+          by_hand?: source != "central" and by_hand?()
+        )
+        |> put_offers(CentralCatalog.offers(admin, filters))
+
+      {:error, :not_admin} ->
+        push_navigate(socket, to: ~p"/")
+    end
+  end
+
+  defp put_offers(socket, {:ok, offers}) do
+    ids = MapSet.new(offers, & &1.central_id)
+
+    socket
+    |> assign(offers: offers, account?: true)
+    |> update(:ticked, &MapSet.intersection(&1, ids))
+  end
+
+  defp put_offers(socket, {:error, :no_deposit_account}),
+    do: assign(socket, offers: [], account?: false, ticked: MapSet.new())
+
+  # Is a bill's fee ever taken from the margin, as on a bill entered by hand?
+  defp by_hand?, do: Enum.any?(Deposits.list_active_accounts(), &(not Deposits.api?(&1)))
+
+  # On central services the organization pays harga usaha from its balance; on
+  # its own accounts the provider's price.
+  defp words("central") do
+    %{
+      intro: "Harga usaha dipotong dari saldo setiap kali layanan dijual.",
+      cost: "Harga usaha",
+      bill: "Harga usaha"
+    }
+  end
+
+  defp words(_own) do
+    %{
+      intro:
+        "Daftarnya dari pengelola Zahlungs. Modal adalah harga SBI, dipotong dari deposit Anda.",
+      cost: "Modal",
+      bill: "Total SBI"
+    }
+  end
+
+  ## The popup
+
+  defp popup(offers, values), do: %{offers: offers, values: values, errors: []}
+
+  defp open_one(socket, offer),
+    do: assign(socket, :popup, popup([offer], values(offer, socket.assigns.by_hand?)))
+
+  defp values(%{product: nil}, _by_hand?), do: @blank
+
+  # Of two different fees neither is filled in: saving keeps only one.
+  defp values(%{product: product} = offer, by_hand?) do
+    fee = unless other_fee(offer, by_hand?), do: product.api_extra_fee
+
+    %{
+      "margin_type" => product.margin_type,
+      "margin_value" => AmountInput.show(product.margin_value, product.margin_type),
+      "bill_fee" => if(fee, do: AmountInput.show(fee), else: ""),
+      "price_rounding" => to_string(product.price_rounding)
+    }
+  end
+
+  # The amounts as plain numbers, only those the products of the popup use.
+  defp attrs(%{offers: offers, values: values}) do
+    percent? = values["margin_type"] == "percent"
+
+    [
+      {:margin_value, percent?, not Enum.all?(offers, &bill?/1)},
+      {:bill_fee, false, Enum.any?(offers, &bill?/1)}
+    ]
+    |> Enum.filter(fn {_field, _percent?, used?} -> used? end)
+    |> Enum.reduce({values, []}, fn {field, percent?, _used?}, {attrs, errors} ->
       key = to_string(field)
 
-      case read_amount(params[key], percent? and field == :margin_value) do
-        :none ->
-          {params, unclear}
-
-        {:ok, plain} ->
-          {Map.put(params, key, plain), unclear}
-
-        {:error, message} ->
-          {Map.put(params, key, ""), Map.put(unclear, field, {params[key], message})}
+      case read_amount(values[key], percent?) do
+        {:ok, amount} -> {Map.put(attrs, key, amount), errors}
+        {:error, message} -> {attrs, [{field, {message, []}} | errors]}
       end
     end)
   end
 
-  defp read_amount(nil, _percent?), do: :none
   defp read_amount(value, true), do: {:ok, AmountInput.typed(value, "percent")}
   defp read_amount(value, false), do: AmountInput.strict(value)
 
-  defp change(socket, params, action \\ nil, unclear \\ %{}) do
-    changeset = Services.change_product(socket.assigns.product, params)
-    changeset = if action, do: Map.put(changeset, :action, action), else: changeset
-
-    changeset =
-      Enum.reduce(unclear, changeset, fn {field, {_typed, message}}, changeset ->
-        Ecto.Changeset.add_error(
-          %{changeset | errors: Keyword.delete(changeset.errors, field)},
-          field,
-          message
-        )
-      end)
-
-    socket |> assign(form: to_form(changeset), unclear: unclear) |> assign_preview(changeset)
-  end
-
-  # What the field shows: text that isn't clearly an amount stays as typed.
-  defp shown(form, unclear, field, kind \\ "amount") do
-    case unclear do
-      %{^field => {typed, _message}} -> typed
-      _ -> AmountInput.show(form[field].value, kind)
+  # The selling price of a single product as the form stands.
+  defp preview(%{offers: [%{cost: %Decimal{} = cost} = offer]} = popup) do
+    with {attrs, []} <- attrs(popup),
+         %{valid?: true} = changeset <-
+           Services.Product.margin_changeset(
+             %Services.Product{central_product_id: offer.central_id, category: offer.category},
+             Map.drop(attrs, ["bill_fee"])
+           ),
+         product = %{Ecto.Changeset.apply_changes(changeset) | cost: cost},
+         {:ok, %{price: price}} <- Services.price_for(product, nil) do
+      price
+    else
+      _ -> nil
     end
   end
 
-  # The price as the form stands, when the numbers make one.
-  defp assign_preview(socket, changeset) do
-    product = Ecto.Changeset.apply_changes(changeset)
+  defp preview(_popup), do: nil
 
-    preview =
-      with true <- valid_numbers?(product),
-           {:ok, %{price: price, cost: cost}} <-
-             Services.price_for(product, if(Product.bill?(product), do: @sample_bill)) do
-        %{bill?: Product.bill?(product), price: price, cost: cost}
-      else
-        _ -> nil
-      end
+  defp subject([offer]), do: offer.name
+  defp subject(offers), do: "#{length(offers)} produk"
 
-    assign(socket, :preview, preview)
+  ## Labels
+
+  defp bill?(offer), do: offer.category == "tagihan"
+
+  defp price(%{product: product}) do
+    case Services.price_for(product, nil) do
+      {:ok, %{price: price}} -> price
+      _ -> nil
+    end
   end
 
-  defp valid_numbers?(%Product{cost: %Decimal{}, margin_value: %Decimal{}}), do: true
-  defp valid_numbers?(_product), do: false
+  defp category_label(%{category: category, operator: operator}) do
+    label =
+      Enum.find_value(Services.categories(), category, fn {value, label} ->
+        if value == category, do: label
+      end)
 
-  # A page past the end (the last product of the last page was just deleted)
-  # falls back to the last one that exists.
-  defp load_products(socket) do
-    filters = [category: socket.assigns.category, operator: socket.assigns.operator]
-
-    total = Services.count_products(filters)
-    page = min(socket.assigns.page, max(1, ceil(total / @per_page)))
-
-    products =
-      Services.list_products(filters ++ [limit: @per_page, offset: (page - 1) * @per_page])
-
-    assign(socket, products: products, total: total, page: page)
+    if operator, do: "#{label} · #{Brand.label(operator)}", else: label
   end
 
-  # The page buttons use JS.push, which sends the page as a JSON number.
-  defp to_int(n) when is_integer(n), do: n
-  defp to_int(n) when is_binary(n), do: String.to_integer(n)
+  defp margin_label(%{margin_type: "percent", margin_value: value}),
+    do: AmountInput.show(value, "percent") <> "%"
 
-  defp bill_form?(form), do: Ecto.Changeset.get_field(form.source, :category) == "tagihan"
-  defp token_form?(form), do: Ecto.Changeset.get_field(form.source, :category) == "token_pln"
+  defp margin_label(%{margin_value: value}), do: format_price(value)
 
-  defp brand_form?(form),
-    do: Ecto.Changeset.get_field(form.source, :category) in ~w(pulsa paket_data)
+  # The fee of a bill entered by hand, where that happens and it isn't the api
+  # fee (a product from before both were set here); else nil.
+  defp other_fee(%{product: %{} = product} = offer, true),
+    do: if(bill?(offer), do: fee_by_hand(product))
 
-  defp operator_filter?(category), do: category in ["", "pulsa", "paket_data"]
+  defp other_fee(_offer, _by_hand?), do: nil
 
-  defp category_label(%Product{category: category, operator: operator})
-       when is_binary(operator),
-       do: "#{category_label(category)} · #{Brand.label(operator)}"
+  defp fee_by_hand(%{margin_type: "percent"} = product),
+    do: "#{margin_label(product)} dari tagihan"
 
-  defp category_label(%Product{category: category}), do: category_label(category)
-
-  defp category_label(category) do
-    Enum.find_value(Services.categories(), category, fn {value, label} ->
-      if value == category, do: label
-    end)
+  defp fee_by_hand(%{margin_value: fee, api_extra_fee: fee_on_api}) do
+    unless Decimal.equal?(fee, fee_on_api), do: "#{format_price(fee)} per bulan"
   end
 
-  defp put_if(params, _key, value) when value in [nil, false], do: params
-  defp put_if(params, key, value), do: Map.put(params, key, value)
+  defp two_fees([offer], by_hand?) do
+    if by_hand = other_fee(offer, by_hand?) do
+      "Sekarang #{format_price(offer.product.api_extra_fee)} per bulan lewat API dan " <>
+        "#{by_hand} yang dicatat manual. Yang Anda isi berlaku untuk keduanya."
+    end
+  end
+
+  defp two_fees(_offers, _by_hand?), do: nil
+
+  # What SBI last charged, above the cost shown.
+  defp dearer?(%{provider_price: nil}), do: false
+  defp dearer?(%{provider_price: price, cost: cost}), do: Decimal.gt?(price, cost)
 
   defp vendor_status("gangguan"), do: "Gangguan"
   defp vendor_status("kosong"), do: "Kosong"
-  defp vendor_status("tidak_ditemukan"), do: "Tidak ditemukan"
+  defp vendor_status("tidak_ditemukan"), do: "Tidak tersedia"
   defp vendor_status(_normal), do: nil
-
-  defp vendor_price_up?(%Product{provider_price: %Decimal{} = price, cost: cost}),
-    do: Decimal.gt?(price, cost)
-
-  defp vendor_price_up?(_product), do: false
-
-  defp margin_label(%Product{margin_type: "percent", margin_value: value}), do: "#{value}%"
-  defp margin_label(%Product{margin_value: value}), do: format_money(value)
-
-  defp price_label(product) do
-    case Services.price_for(product, nil) do
-      {:ok, %{price: price}} -> format_money(price)
-      {:error, :bill_required} -> "Tagihan + #{margin_label(product)}"
-    end
-  end
 
   @impl true
   def render(assigns) do
     ~H"""
-    <.header>
-      Produk layanan
-      <:subtitle>Pulsa, paket data, token PLN dan tagihan (khusus admin)</:subtitle>
-      <:actions>
-        <button :if={@catalog_account} type="button" phx-click="price_update" phx-disable-with="Mengambil harga..." class="chip">
-          Perbarui dari SBI
-        </button>
-        <.link navigate={~p"/admin/services/commission"} class="chip">Komisi kasir</.link>
-        <.link patch={~p"/admin/services/new"}><.button>Produk baru</.button></.link>
-      </:actions>
-    </.header>
-
-    <section :if={@price_rows} id="price-update" class="mt-6 rounded-lg border border-gray-200 p-4">
-      <h3 class="font-semibold">Perubahan dari SBI ({length(@price_rows)} produk)</h3>
-      <p :if={@price_rows == []} class="mt-2 text-sm text-gray-500">SBI tidak menjawab untuk produk mana pun.</p>
-      <div :for={row <- @price_rows} class="mt-2 flex flex-wrap justify-between gap-2 text-sm">
-        <span class="font-medium">{row.product.name} <span class="text-gray-500">({row.product.provider_code})</span></span>
-        <span>
-          Modal {format_money(row.old_cost)} → {format_money(row.new_cost)}
-          <span :if={row.new_price}>· harga {format_money(row.new_price)}</span>
-          <span :if={vendor_status(row.status)} class="ml-1 rounded-full bg-amber-100 px-2 text-xs text-amber-800">
-            {vendor_status(row.status)}
-          </span>
-        </span>
-      </div>
-      <div class="mt-4 flex gap-2">
-        <.button phx-click="apply_price_update">Simpan perubahan</.button>
-        <button type="button" phx-click="cancel_price_update" class="chip">Batal</button>
-      </div>
-    </section>
-
-    <form phx-change="filter" class="mt-6 flex flex-wrap gap-2">
-      <select name="category" class="form-control max-w-xs" aria-label="Kategori">
-        <option value="" selected={@category == ""}>Semua kategori</option>
-        <option :for={{value, label} <- Services.categories()} value={value} selected={@category == value}>
-          {label}
-        </option>
-      </select>
-      <select :if={operator_filter?(@category)} name="operator" class="form-control max-w-xs" aria-label="Operator">
-        <option value="" selected={@operator == ""}>Semua operator</option>
-        <option :for={{label, key} <- Brand.options()} value={key} selected={@operator == key}>
-          {label}
-        </option>
-        <option value="other" selected={@operator == "other"}>Lainnya (tanpa operator)</option>
-      </select>
-      <%!-- A plain download (not a LiveView event): the file holds what the filters show. --%>
-      <a
-        href={~p"/admin/services/export.xlsx?#{[category: @category, operator: @operator]}"}
-        class="btn btn-sm self-center"
-        download
-      >
-        Export Excel
-      </a>
-    </form>
-
-    <%!-- Below landscape-tablet width a row doesn't fit: one card per product, its actions in reach. --%>
-    <div class="mt-4 space-y-2 lg:hidden">
-      <div :for={product <- @products} id={"service-product-card-#{product.id}"} class="list-card flex-wrap">
-        <span class="min-w-0 flex-1">
-          <span class="block font-medium">{product.name}</span>
-          <span class="block text-xs text-gray-500">
-            {category_label(product)}
-            · <span class="whitespace-nowrap">Modal {format_money(product.cost)}</span>
-            · <span class="whitespace-nowrap">Margin {margin_label(product)}</span>
-          </span>
-        </span>
-        <span class="text-right font-semibold">{price_label(product)}</span>
-        <span class="w-full"><.product_status product={product} /></span>
-        <span class="flex w-full flex-wrap gap-2">
-          <.link patch={~p"/admin/services/#{product}/edit"} class="chip">Edit</.link>
-          <.link
-            phx-click={JS.push("delete", value: %{id: product.id})}
-            data-confirm="Hapus produk layanan ini? Transaksi lamanya tetap tersimpan."
-            class="chip"
+    <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 class="text-title-lg">Produk layanan</h1>
+          <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
+            {@words.intro} Atur untung Anda di atasnya; produk yang belum diatur tidak muncul di kasir.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <.md_button variant="outlined" navigate={~p"/admin/service-balance"}>Saldo layanan</.md_button>
+          <.md_button variant="outlined" navigate={~p"/admin/services/commission"}>
+            Komisi kasir
+          </.md_button>
+          <.md_button
+            variant="outlined"
+            href={~p"/admin/services/export.xlsx?#{[category: @category]}"}
           >
-            Hapus
-          </.link>
-        </span>
+            Export Excel
+          </.md_button>
+        </div>
       </div>
-      <p :if={@products == []} class="text-sm text-gray-500">Tidak ada produk.</p>
-    </div>
 
-    <div class="hidden lg:block">
-    <.table id="service-products" rows={@products}>
-      <:col :let={product} label="Nama">{product.name}</:col>
-      <:col :let={product} label="Kategori">{category_label(product)}</:col>
-      <:col :let={product} label="Modal">{format_money(product.cost)}</:col>
-      <:col :let={product} label="Margin">{margin_label(product)}</:col>
-      <:col :let={product} label="Harga">{price_label(product)}</:col>
-      <:col :let={product} label="Status"><.product_status product={product} /></:col>
-      <:action :let={product}>
-        <.link patch={~p"/admin/services/#{product}/edit"}>Edit</.link>
-      </:action>
-      <:action :let={product}>
-        <.link
-          phx-click={JS.push("delete", value: %{id: product.id})}
-          data-confirm="Hapus produk layanan ini? Transaksi lamanya tetap tersimpan."
-        >
-          Hapus
-        </.link>
-      </:action>
-    </.table>
-    </div>
-    <.pagination page={@page} per_page={@per_page} total={@total} noun="produk" />
-
-    <.modal :if={@form} id="service-product-modal" show on_cancel={JS.patch(~p"/admin/services")}>
-      <h3 class="text-lg font-semibold">{if @product.id, do: "Ubah produk layanan", else: "Produk layanan baru"}</h3>
-
-      <form :if={@catalog_account} phx-change="search_catalog" phx-submit="search_catalog" class="mt-4">
-        <label class="block text-sm">
-          Cari di daftar SBI
-          <input type="search" name="q" phx-debounce="400" placeholder="mis. telkomsel 10, pln 20" class="form-control" autocomplete="off" />
-        </label>
+      <form
+        id="service-products-filter"
+        phx-change="filter"
+        phx-submit="filter"
+        class="mt-4 flex max-w-2xl flex-wrap items-end gap-3"
+      >
+        <.md_search
+          id="offers-search"
+          name="search"
+          value={@search}
+          placeholder="Cari nama atau kode..."
+          aria-label="Cari nama atau kode"
+          autocomplete="off"
+          phx-debounce="300"
+          class="min-w-[14rem] flex-1"
+        />
+        <.md_text_field
+          id="offers-category"
+          type="select"
+          name="category"
+          label="Kategori"
+          prompt="Semua kategori"
+          options={Enum.map(Services.categories(), fn {value, label} -> {label, value} end)}
+          value={@category}
+        />
       </form>
-      <div :if={@catalog != []} id="catalog-results" class="mt-2 max-h-60 overflow-y-auto rounded border border-gray-200">
-        <button
-          :for={item <- @catalog}
-          type="button"
-          phx-click={JS.push("pick_catalog", value: %{code: item.code})}
-          class="flex w-full justify-between gap-2 border-b border-gray-100 px-3 py-2 text-left text-sm hover:bg-gray-50"
-        >
-          <span><span class="font-medium">{item.code}</span> · {item.name}</span>
-          <span class="text-right text-gray-600">
-            <span :if={item.price}>{format_money(item.price)}</span>
-            <span :if={item.admin}>Admin {format_money(item.admin)} · Komisi {format_money(item.commission || Decimal.new(0))}</span>
-            <span :if={vendor_status(item.status)} class="ml-1 text-amber-700">{vendor_status(item.status)}</span>
-          </span>
-        </button>
-      </div>
 
-      <.form for={@form} id="service-product-form" phx-change="validate" phx-submit="save" class="mt-4 space-y-1">
-        <.input field={@form[:name]} type="text" label="Nama (mis. Pulsa Telkomsel 10.000)" required />
-        <.input field={@form[:category]} type="select" label="Kategori" options={Enum.map(Services.categories(), fn {v, l} -> {l, v} end)} />
-        <.input
-          :if={brand_form?(@form)}
-          field={@form[:operator]}
-          type="select"
-          label="Operator"
-          prompt="Lainnya"
-          options={Brand.options()}
-        />
-        <.input field={@form[:provider_code]} type="text" label="Kode produk vendor (untuk akun API)" maxlength="60" />
-        <div :if={token_form?(@form)}>
-          <.input field={@form[:owner_check]} type="checkbox" label="Cek pelanggan dulu (akun API)" />
-          <p class="-mt-1 text-xs text-gray-500">
-            Bila tidak dicentang, token dibeli langsung seperti pulsa, tanpa cek nama pemilik meter.
-          </p>
-          <.input
-            field={@form[:provider_check_code]}
-            type="text"
-            label="Kode cek pelanggan (akun API)"
-            placeholder="CPLNPRA"
-            maxlength="60"
-          />
-          <p class="-mt-1 text-xs text-gray-500">
-            Dipakai untuk Cek pelanggan sebelum token dibeli. Kosongkan untuk memakai kode bawaan penyedia (SBI: CPLNPRA).
-          </p>
+      <p :if={not @account?} class="mt-6 text-body-md text-on-surface-variant">
+        Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs.
+      </p>
+
+      <p :if={@account? and @offers == []} class="mt-6 text-body-md text-on-surface-variant">
+        {if @search == "" and @category == "",
+          do: "Pengelola belum menyediakan produk layanan.",
+          else: "Tidak ada produk yang cocok."}
+      </p>
+
+      <form :if={@offers != []} id="service-products" phx-change="tick" class="mt-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <.md_button type="button" phx-click="open_ticked" disabled={MapSet.size(@ticked) == 0}>
+            Atur untung ({MapSet.size(@ticked)})
+          </.md_button>
+          <.md_button variant="text" type="button" phx-click="tick_all" phx-value-on="true">
+            Pilih semua
+          </.md_button>
+          <.md_button
+            :if={MapSet.size(@ticked) > 0}
+            variant="text"
+            type="button"
+            phx-click="tick_all"
+            phx-value-on="false"
+          >
+            Kosongkan
+          </.md_button>
         </div>
-        <.input
-          field={@form[:cost]}
-          type="text"
-          inputmode="decimal"
-          value={shown(@form, @unclear, :cost)}
-          label={if bill_form?(@form), do: "Biaya penyedia (Rp, di atas tagihan)", else: "Modal (Rp, yang dipotong penyedia)"}
-        />
-        <.input field={@form[:margin_type]} type="select" label="Jenis margin" options={[{"Rupiah", "amount"}, {"Persen", "percent"}]} />
-        <.input
-          field={@form[:margin_value]}
-          type="text"
-          inputmode="decimal"
-          value={shown(@form, @unclear, :margin_value, to_string(@form[:margin_type].value))}
-          label={if bill_form?(@form), do: "Biaya admin ke pelanggan", else: "Margin"}
-        />
-        <.input
-          :if={bill_form?(@form)}
-          field={@form[:api_extra_fee]}
-          type="text"
-          inputmode="decimal"
-          value={shown(@form, @unclear, :api_extra_fee)}
-          label="Biaya tambahan toko (akun API), per bulan di atas total penyedia"
-        />
-        <div :if={bill_form?(@form)}>
-          <.input field={@form[:ask_months]} type="checkbox" label="Tanyakan jumlah bulan saat cek tagihan" />
-          <p class="-mt-1 text-xs text-gray-500">
-            Untuk tagihan yang bisa dibayar beberapa bulan sekaligus (mis. BPJS). Hanya berlaku di akun API.
-          </p>
-        </div>
-        <.input
-          field={@form[:price_rounding]}
-          type="select"
-          label="Pembulatan harga"
-          options={[{"Tidak dibulatkan", 0}, {"Ke atas 100", 100}, {"Ke atas 500", 500}, {"Ke atas 1.000", 1000}]}
-        />
-        <p class="-mt-1 text-xs text-gray-500">
-          Harga ke pelanggan dibulatkan ke atas (mis. 11.659 → 11.700 dengan 100). Modal tidak berubah; selisihnya masuk margin.
-        </p>
-        <.input field={@form[:active]} type="checkbox" label="Aktif (bisa dijual)" />
+        <ul class="mt-2 divide-y divide-outline-variant rounded-md3-lg bg-surface-container-lowest">
+          <li :for={offer <- @offers} id={"offer-#{offer.central_id}"} class="px-4 py-3">
+            <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <label class="flex min-h-[44px] min-w-0 flex-1 basis-56 items-start gap-3">
+                <input
+                  type="checkbox"
+                  id={"tick-#{offer.central_id}"}
+                  name="ids[]"
+                  value={offer.central_id}
+                  checked={offer.central_id in @ticked}
+                  class="form-checkbox mt-1"
+                />
+                <span class="min-w-0">
+                  <span class="block break-words text-title-sm">{offer.name}</span>
+                  <span class="block break-words text-body-sm text-on-surface-variant">
+                    {category_label(offer)} · {offer.provider_code}
+                  </span>
+                </span>
+              </label>
+              <.prices offer={offer} words={@words} by_hand?={@by_hand?} />
+            </div>
+            <div class="mt-1 flex flex-wrap items-center gap-2">
+              <.offer_status product={offer.product} />
+              <div class="ml-auto flex">
+                <.md_button
+                  :if={offer.product}
+                  variant="text"
+                  type="button"
+                  phx-click="sell"
+                  phx-value-id={offer.central_id}
+                  phx-value-on={to_string(not offer.product.active)}
+                >
+                  {if offer.product.active, do: "Berhenti jual", else: "Jual lagi"}
+                </.md_button>
+                <.md_button
+                  variant="text"
+                  type="button"
+                  phx-click="open"
+                  phx-value-id={offer.central_id}
+                >
+                  {if offer.product, do: "Ubah untung", else: "Atur untung"}
+                </.md_button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </form>
 
-        <p :if={@preview && not @preview.bill?} class="mt-3 rounded bg-gray-50 p-3 text-sm">
-          Harga jual: <strong>{format_money(@preview.price)}</strong>
+      <section :if={@unlinked != []} id="unlinked-products" class="mt-6">
+        <h2 class="text-title-md">Belum ada di daftar pusat</h2>
+        <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
+          Tetap dijual dengan harga terakhirnya. Minta pengelola Zahlungs menambahkan kodenya supaya
+          untungnya bisa diatur lagi.
         </p>
-        <p :if={@preview && @preview.bill?} class="mt-3 rounded bg-gray-50 p-3 text-sm">
-          Contoh tagihan Rp 100.000: harga <strong>{format_money(@preview.price)}</strong>,
-          modal {format_money(@preview.cost)}
-        </p>
+        <ul class="mt-2 divide-y divide-outline-variant rounded-md3-lg bg-surface-container-lowest">
+          <li :for={product <- @unlinked} id={"unlinked-#{product.id}"} class="px-4 py-3">
+            <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <span class="min-w-0 flex-1 basis-56">
+                <span class="block break-words text-title-sm">{product.name}</span>
+                <span class="block break-words text-body-sm text-on-surface-variant">
+                  {category_label(product)} · {product.provider_code || "tanpa kode"}
+                </span>
+              </span>
+              <.prices
+                offer={%{category: product.category, cost: product.cost, product: product}}
+                words={@words}
+                by_hand?={@by_hand?}
+              />
+            </div>
+            <div class="mt-1 flex flex-wrap items-center gap-2">
+              <.offer_status product={product} />
+              <div class="ml-auto flex">
+                <.md_button
+                  variant="text"
+                  type="button"
+                  phx-click="sell_unlinked"
+                  phx-value-id={product.id}
+                  phx-value-on={to_string(not product.active)}
+                >
+                  {if product.active, do: "Berhenti jual", else: "Jual lagi"}
+                </.md_button>
+                <.md_button
+                  variant="text"
+                  type="button"
+                  phx-click="delete_unlinked"
+                  phx-value-id={product.id}
+                  data-confirm="Hapus produk layanan ini? Transaksi lamanya tetap tersimpan."
+                >
+                  Hapus
+                </.md_button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
 
-        <div class="mt-6"><.button class="w-full">Simpan</.button></div>
-      </.form>
-    </.modal>
+      <.margin_dialog :if={@popup} popup={@popup} words={@words} by_hand?={@by_hand?} />
+    </div>
     """
   end
 
-  defp product_status(assigns) do
+  attr :offer, :map, required: true
+  attr :words, :map, required: true
+  attr :by_hand?, :boolean, required: true
+
+  defp prices(assigns) do
     ~H"""
-    <span class={if @product.active, do: "text-green-600", else: "text-gray-400"}>
-      {if @product.active, do: "Aktif", else: "Nonaktif"}
-    </span>
-    <span :if={vendor_status(@product.provider_status)} class="ml-1 rounded-full bg-amber-100 px-2 text-xs text-amber-800">
+    <div class="tabular-nums sm:text-right">
+      <p :if={@offer.product && not bill?(@offer)} class="text-title-sm">
+        Harga jual {format_price(price(@offer))}
+      </p>
+      <p :if={@offer.product && bill?(@offer)} class="text-title-sm">
+        {@words.bill} + {format_price(@offer.product.api_extra_fee)} per bulan
+      </p>
+      <p :if={other_fee(@offer, @by_hand?)} class="text-body-sm text-on-surface-variant">
+        Dicatat manual: + {other_fee(@offer, @by_hand?)}
+      </p>
+      <p class="text-body-sm text-on-surface-variant">
+        <span :if={not bill?(@offer)} class="whitespace-nowrap">
+          {@words.cost} {format_price(@offer.cost)}
+        </span>
+        <span :if={bill?(@offer)}>{@words.cost} mengikuti tagihan</span>
+        <span :if={@offer.product && not bill?(@offer)} class="whitespace-nowrap">
+          · Untung {margin_label(@offer.product)}
+        </span>
+      </p>
+    </div>
+    """
+  end
+
+  attr :product, :any, required: true
+
+  defp offer_status(assigns) do
+    ~H"""
+    <.md_badge :if={is_nil(@product)}>Belum diatur</.md_badge>
+    <.md_badge :if={@product && @product.active} tone="success">Dijual</.md_badge>
+    <.md_badge :if={@product && not @product.active}>Tidak dijual</.md_badge>
+    <.md_badge :if={@product && vendor_status(@product.provider_status)} tone="warning">
       {vendor_status(@product.provider_status)}
-    </span>
-    <span :if={vendor_price_up?(@product)} class="ml-1 rounded-full bg-red-100 px-2 text-xs text-red-700">
-      Modal SBI naik
-    </span>
+    </.md_badge>
+    <.md_badge :if={@product && dearer?(@product)} tone="warning">Modal SBI naik</.md_badge>
+    """
+  end
+
+  attr :popup, :map, required: true
+  attr :words, :map, required: true
+  attr :by_hand?, :boolean, required: true
+
+  defp margin_dialog(assigns) do
+    offers = assigns.popup.offers
+
+    assigns =
+      assign(assigns,
+        values: assigns.popup.values,
+        errors: assigns.popup.errors,
+        fixed?: not Enum.all?(offers, &bill?/1),
+        bills?: Enum.any?(offers, &bill?/1),
+        preview: preview(assigns.popup),
+        two_fees: two_fees(offers, assigns.by_hand?)
+      )
+
+    ~H"""
+    <.md_dialog id="margin-dialog" show on_cancel={JS.push("cancel")}>
+      <:title>Atur untung {subject(@popup.offers)}</:title>
+      <form id="margin-form" phx-change="change" phx-submit="save" class="mt-4 space-y-3">
+        <.md_text_field
+          :if={@fixed?}
+          id="margin-type"
+          type="select"
+          name="margin[margin_type]"
+          value={@values["margin_type"]}
+          label="Jenis untung"
+          options={[{"Rupiah", "amount"}, {"Persen dari #{String.downcase(@words.cost)}", "percent"}]}
+        />
+        <%!-- Two fields, so the rupiah one's hook never touches a percent. --%>
+        <.md_text_field
+          :if={@fixed? and @values["margin_type"] != "percent"}
+          id="margin-amount"
+          name="margin[margin_value]"
+          value={@values["margin_value"]}
+          label="Untung per layanan (Rp)"
+          inputmode="decimal"
+          autocomplete="off"
+          phx-hook="MoneyInput"
+          data-strict
+          errors={translate_errors(@errors, :margin_value)}
+        />
+        <.md_text_field
+          :if={@fixed? and @values["margin_type"] == "percent"}
+          id="margin-percent"
+          name="margin[margin_value]"
+          value={@values["margin_value"]}
+          label="Untung per layanan (%)"
+          inputmode="decimal"
+          autocomplete="off"
+          errors={translate_errors(@errors, :margin_value)}
+        />
+        <.md_text_field
+          :if={@bills?}
+          id="margin-bill-fee"
+          name="margin[bill_fee]"
+          value={@values["bill_fee"]}
+          label={"Biaya #{if @fixed?, do: "tagihan ", else: ""}per bulan (Rp)"}
+          inputmode="decimal"
+          autocomplete="off"
+          phx-hook="MoneyInput"
+          data-strict
+          errors={translate_errors(@errors, :bill_fee)}
+        />
+        <p :if={@two_fees} class="text-body-sm text-on-surface-variant">{@two_fees}</p>
+        <.md_text_field
+          id="margin-rounding"
+          type="select"
+          name="margin[price_rounding]"
+          value={@values["price_rounding"]}
+          label="Pembulatan harga jual"
+          options={ZahlungsWeb.PlatformLive.CentralServices.rounding_options()}
+        />
+        <p :if={@preview} class="text-title-md tabular-nums">Harga jual {format_price(@preview)}</p>
+        <p class="text-body-sm text-on-surface-variant">
+          Kalau {String.downcase(@words.cost)} berubah, harga jual ikut berubah.
+        </p>
+      </form>
+      <:actions>
+        <.md_button variant="text" type="button" phx-click="cancel">Batal</.md_button>
+        <.md_button type="submit" form="margin-form" phx-disable-with="Menyimpan...">Simpan</.md_button>
+      </:actions>
+    </.md_dialog>
     """
   end
 end

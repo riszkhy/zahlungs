@@ -190,7 +190,8 @@ defmodule ZahlungsWeb.PlatformLive.CentralCopy do
       <.back to={~p"/platform/services"}>Layanan pusat</.back>
       <h1 class="mt-2 text-title-lg">Salin dari usaha</h1>
       <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
-        Pilih usaha yang produk layanannya mau disalin. Produk usaha itu tidak berubah.
+        Pilih usaha yang produk layanannya mau disalin. Produk usaha dengan kode yang sama
+        langsung mengikuti daftar pusat; untungnya tetap.
       </p>
       <form id="copy-search" phx-change="search" phx-submit="search" class="mt-4 max-w-xl">
         <.md_search

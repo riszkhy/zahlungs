@@ -8,6 +8,8 @@ defmodule Zahlungs.Sales.Sale do
   schema "sales" do
     field :code, :string
     field :payment_method, :string, default: "cash"
+    # The cart's key (a UUID made by the cashier screen), unique per store.
+    field :client_ref, :string
     # Set by the context for a transfer only, never from params.
     field :transfer_to, :string
     # From a table order (Zahlungs.TableOrders), never cast.
@@ -64,7 +66,8 @@ defmodule Zahlungs.Sales.Sale do
       :status,
       :payment_method,
       :customer_id,
-      :due_date
+      :due_date,
+      :client_ref
     ])
     |> validate_required([
       :store_id,
@@ -80,6 +83,7 @@ defmodule Zahlungs.Sales.Sale do
     |> validate_number(:tax, greater_than_or_equal_to: 0)
     |> validate_number(:total, greater_than_or_equal_to: 0)
     |> unique_constraint(:code, name: :sales_store_id_code_index)
+    |> unique_constraint(:client_ref, name: :sales_store_id_client_ref_index)
   end
 
   @doc "Changeset used only to set the human-readable code after the id is known."

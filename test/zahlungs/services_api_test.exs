@@ -173,7 +173,7 @@ defmodule Zahlungs.ServicesApiTest do
           "amount_paid" => "12000"
         })
 
-      {:ok, _} = Services.update_product(pulsa, %{provider_code: "TSEL20"})
+      change_service_product(pulsa, %{provider_code: "TSEL20"})
       tx = Repo.get!(Services.Transaction, tx.id)
 
       assert tx.provider_code == "TSEL10"
@@ -447,7 +447,7 @@ defmodule Zahlungs.ServicesApiTest do
         })
       )
 
-      {:ok, token} = Services.update_product(ctx.token, %{provider_check_code: "CEKPLN"})
+      token = change_service_product(ctx.token, %{provider_check_code: "CEKPLN"})
 
       StubClient.expect(
         "inquiry",
@@ -459,7 +459,7 @@ defmodule Zahlungs.ServicesApiTest do
     end
 
     test "a token without the owner check is bought directly, like pulsa", ctx do
-      {:ok, token} = Services.update_product(ctx.token, %{owner_check: false})
+      token = change_service_product(ctx.token, %{owner_check: false})
 
       assert {:ok, tx} =
                Services.record(ctx.cashier, token.id, %{

@@ -288,7 +288,7 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
       {ctx.admin, "/services/history"},
       {ctx.admin, "/reports/services"},
       {ctx.admin, "/reports/commissions"},
-      {ctx.admin, "/admin/services/central"},
+      {ctx.admin, "/admin/services"},
       {ctx.admin, "/admin/service-balance"}
     ]
 
