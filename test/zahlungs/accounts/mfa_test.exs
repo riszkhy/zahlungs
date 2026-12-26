@@ -1,5 +1,7 @@
 defmodule Zahlungs.Accounts.MfaTest do
-  use Zahlungs.DataCase, async: true
+  # Not async: these make several tokens each, and a test beside them that ends
+  # all of a user's tokens locks the end of the index until it is over: deadlock.
+  use Zahlungs.DataCase, async: false
 
   import Ecto.Query
   import ExUnit.CaptureLog

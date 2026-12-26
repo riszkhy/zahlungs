@@ -1,6 +1,8 @@
 defmodule ZahlungsWeb.TwoFactorGateTest do
   @moduledoc "With two-step login on, a session made with the password alone opens nothing."
-  use ZahlungsWeb.ConnCase, async: true
+  # Not async: these make several tokens each, and a test beside them that ends
+  # all of a user's tokens locks the end of the index until it is over: deadlock.
+  use ZahlungsWeb.ConnCase, async: false
 
   import Zahlungs.AccountsFixtures
 
