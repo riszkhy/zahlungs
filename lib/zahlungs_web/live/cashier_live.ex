@@ -961,9 +961,13 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   # The tablet's copy of the cart, sent by a new screen once: after a reload or
-  # a lost connection. Nil when it keeps none.
-  def handle_event("restore_cart", %{"cart" => nil}, socket),
-    do: {:noreply, assign(socket, :cart_synced, true)}
+  # a lost connection. Nil when it keeps none. The field of the amount paid is
+  # the hook's own and may show something else than this new screen has.
+  def handle_event("restore_cart", %{"cart" => copy}, socket) do
+    socket = socket |> assign(:cart_synced, true) |> restore_cart(copy)
+
+    {:noreply, push_event(socket, "set_amount_paid_input", %{value: socket.assigns.amount_paid})}
+  end
 
   # Tunda: put the cart aside in the shift's store, empty the screen.
   def handle_event("hold", _params, %{assigns: %{cart: []}} = socket), do: {:noreply, socket}
@@ -1067,6 +1071,127 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   defp save_cart(socket), do: socket
+
+  # A screen that stayed connected, or one already filled again, keeps its cart.
+  # Without a shift there is nothing to restore into.
+  defp restore_cart(%{assigns: %{shift: %Shifts.Shift{} = shift, cart: []}} = socket, copy)
+       when copy != nil do
+    user_id = socket.assigns.current_user.id
+
+    case CartBackup.parse(copy) do
+      :error ->
+        save_cart(socket)
+
+      {:ok, %{user_id: ^user_id} = copy} ->
+        key = cart_key(copy.key)
+
+        cond do
+          sale = Sales.get_sale_by_client_ref(socket.assigns.sale_scope, key) ->
+            socket
+            |> show_sale(sale)
+            |> put_flash(
+              :info,
+              "Penjualan #{sale.code} sudah tercatat. Jangan terima pembayaran lagi."
+            )
+
+          copy.shift_id != shift.id ->
+            save_cart(socket)
+
+          true ->
+            refill_cart(socket, %{copy | key: key})
+        end
+
+      {:ok, _another_cashiers} ->
+        socket
+    end
+  end
+
+  defp restore_cart(socket, _copy), do: socket
+
+  defp cart_key(key) do
+    case Ecto.UUID.cast(key) do
+      {:ok, key} -> key
+      :error -> Ecto.UUID.generate()
+    end
+  end
+
+  # The copy's cart at today's prices, with what changed told to the cashier.
+  defp refill_cart(socket, copy) do
+    products =
+      Catalog.list_products(socket.assigns.sale_scope, ids: Enum.map(copy.items, & &1.product_id))
+
+    {cart, notes} =
+      CartBackup.rebuild(
+        copy.items,
+        Map.new(products, &{&1.id, &1}),
+        option_groups(products),
+        socket.assigns.business_type
+      )
+
+    socket = load_table_orders(socket)
+    order = Enum.find(socket.assigns.table_orders, &(&1.id == copy.table_order_id))
+
+    cond do
+      copy.table_order_id && is_nil(taken_order(order, socket.assigns.shift)) ->
+        socket
+        |> save_cart()
+        |> put_flash(:error, "Pesanan meja ini sudah diproses di kasir lain.")
+
+      cart == [] ->
+        socket
+        |> assign(:table_order, order)
+        |> release_table_order()
+        |> save_cart()
+        |> put_flash(:error, Enum.join(["Keranjang tidak bisa dipulihkan." | notes], " "))
+
+      true ->
+        socket
+        |> assign(
+          cart: cart,
+          cart_key: copy.key,
+          table_order: order,
+          discount: copy.discount,
+          tax: copy.tax,
+          amount_paid: copy.amount_paid
+        )
+        |> restore_method(copy)
+        |> assign_totals()
+        |> put_flash(:info, Enum.join(["Keranjang dipulihkan." | notes], " "))
+    end
+  end
+
+  # The order while this shift still has it.
+  defp taken_order(%{status: "taken", taken_shift_id: id} = order, %{id: id}), do: order
+  defp taken_order(_order, _shift), do: nil
+
+  # A method, an account or a customer that is gone is chosen again.
+  defp restore_method(socket, copy) do
+    if List.keymember?(socket.assigns.methods, copy.payment_method, 0) do
+      socket
+      |> assign(
+        payment_method: copy.payment_method,
+        down_payment: copy.down_payment,
+        due_date: copy.due_date || socket.assigns.due_date
+      )
+      |> restore_account(copy.transfer_account_id)
+      |> restore_customer(copy.customer_id)
+    else
+      socket
+    end
+  end
+
+  defp restore_account(socket, id) do
+    if Enum.any?(socket.assigns.transfer_accounts, &(&1.id == id)),
+      do: assign(socket, :transfer_account_id, id),
+      else: socket
+  end
+
+  defp restore_customer(socket, id) do
+    case id && Customers.get_customer(id) do
+      nil -> socket
+      customer -> pick_credit_customer(socket, customer)
+    end
+  end
 
   defp tapped(socket, product) do
     with true <- product.id in socket.assigns.asking,

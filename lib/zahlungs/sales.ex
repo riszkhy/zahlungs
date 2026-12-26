@@ -252,7 +252,7 @@ defmodule Zahlungs.Sales do
       # The same cart sent twice at once: the later one waited for the shift with
       # an old view of the sales, and meets the first one's at the unique index.
       {:error, :sale, %Ecto.Changeset{} = changeset, %{shift: shift}} ->
-        {:error, recorded_meanwhile(shift.store_id, client_ref(payment)) || changeset}
+        {:error, recorded_meanwhile(shift.store_id, client_ref(payment), changeset)}
 
       {:error, _step, reason, _changes} ->
         {:error, reason}
@@ -268,8 +268,11 @@ defmodule Zahlungs.Sales do
     end
   end
 
-  defp recorded_meanwhile(store_id, key) do
-    with %Sale{} = sale <- recorded(store_id, key), do: {:already_recorded, sale}
+  defp recorded_meanwhile(store_id, key, changeset) do
+    case recorded(store_id, key) do
+      nil -> changeset
+      sale -> {:already_recorded, sale}
+    end
   end
 
   defp recorded(_store_id, nil), do: nil
