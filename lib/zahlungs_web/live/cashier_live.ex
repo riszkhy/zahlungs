@@ -19,7 +19,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   alias Zahlungs.TableOrders
   alias ZahlungsWeb.{AmountInput, TransferRefusal}
-  alias ZahlungsWeb.CashierLive.{Cart, OptionPicker}
+  alias ZahlungsWeb.CashierLive.{Cart, CartBackup, OptionPicker}
 
   @transfer_refusals TransferRefusal.reasons()
 
@@ -29,6 +29,9 @@ defmodule ZahlungsWeb.CashierLive do
      socket
      |> assign(page_title: "Cashier", last_sale: nil, last_sale_balance: nil, scanning: false)
      |> assign(:confirming_sale, false)
+     # Until the tablet has said what it kept (restore_cart), nothing is sent to
+     # it: this empty cart would replace the copy.
+     |> assign(cart_synced: false, cart_copy: nil)
      |> assign(credit_query: "", credit_results: [])
      |> assign(:discount_limit, discount_limit(socket.assigns.current_user))
      |> load_methods()
@@ -187,7 +190,8 @@ defmodule ZahlungsWeb.CashierLive do
       transfer_account_id: assigns.transfer_account_id,
       transfer_expected: shown_label(transfer_account(assigns)),
       expected_total: assigns.total,
-      table_order_id: table_order_id(assigns.table_order)
+      table_order_id: table_order_id(assigns.table_order),
+      client_ref: assigns.cart_key
     }
 
     if assigns.payment_method == "credit",
@@ -902,13 +906,17 @@ defmodule ZahlungsWeb.CashierLive do
 
     case Sales.create_sale(socket.assigns.current_user, cart, checkout_payment(socket.assigns)) do
       {:ok, sale} ->
+        {:noreply, socket |> show_sale(sale) |> put_flash(:info, "Sale #{sale.code} completed.")}
+
+      # The first click was recorded, its answer never reached the tablet.
+      {:error, {:already_recorded, sale}} ->
         {:noreply,
          socket
-         |> assign(:last_sale, sale)
-         |> assign(:last_sale_balance, sale.customer_id && Customers.balance(sale.customer_id))
-         |> reset_cart()
-         |> push_event("reset_amount_paid", %{})
-         |> put_flash(:info, "Sale #{sale.code} completed.")}
+         |> show_sale(sale)
+         |> put_flash(
+           :info,
+           "Penjualan #{sale.code} sudah tercatat sebelumnya. Jangan terima pembayaran lagi."
+         )}
 
       # The shift was closed elsewhere (e.g. another tab): show the real state.
       {:error, :no_open_shift} ->
@@ -951,6 +959,11 @@ defmodule ZahlungsWeb.CashierLive do
         {:noreply, put_flash(socket, :error, error_message(reason))}
     end
   end
+
+  # The tablet's copy of the cart, sent by a new screen once: after a reload or
+  # a lost connection. Nil when it keeps none.
+  def handle_event("restore_cart", %{"cart" => nil}, socket),
+    do: {:noreply, assign(socket, :cart_synced, true)}
 
   # Tunda: put the cart aside in the shift's store, empty the screen.
   def handle_event("hold", _params, %{assigns: %{cart: []}} = socket), do: {:noreply, socket}
@@ -1035,6 +1048,25 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   ## Cart helpers
+
+  # The receipt of a recorded cart, and an empty one for the next customer.
+  defp show_sale(socket, sale) do
+    socket
+    |> assign(:last_sale, sale)
+    |> assign(:last_sale_balance, sale.customer_id && Customers.balance(sale.customer_id))
+    |> reset_cart()
+    |> push_event("reset_amount_paid", %{})
+  end
+
+  # The tablet's copy follows every change of the cart (see CartBackup).
+  defp save_cart(%{assigns: %{cart_synced: true}} = socket) do
+    case CartBackup.snapshot(socket.assigns) do
+      copy when copy == socket.assigns.cart_copy -> socket
+      copy -> socket |> assign(:cart_copy, copy) |> push_event("cart_saved", copy)
+    end
+  end
+
+  defp save_cart(socket), do: socket
 
   defp tapped(socket, product) do
     with true <- product.id in socket.assigns.asking,
@@ -1258,6 +1290,8 @@ defmodule ZahlungsWeb.CashierLive do
   defp reset_cart(socket) do
     socket
     |> assign(
+      # One cart, at most one sale: see Sales.create_sale/3.
+      cart_key: Ecto.UUID.generate(),
       table_order: nil,
       picker: nil,
       cart: [],
@@ -1319,6 +1353,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp cart_units(cart), do: Enum.reduce(cart, 0, &(&1.quantity + &2))
 
+  # Every change of the cart or its payment ends here.
   defp assign_totals(socket) do
     priced = price_cart(socket.assigns.cart, socket.assigns[:promotions] || [])
     subtotal = cart_subtotal(priced)
@@ -1346,6 +1381,7 @@ defmodule ZahlungsWeb.CashierLive do
           (socket.assigns.payment_method != "transfer" or
              socket.assigns[:transfer_account_id] != nil)
     )
+    |> save_cart()
   end
 
   # Cash must cover the total and may leave change. Non-cash is settled for the
