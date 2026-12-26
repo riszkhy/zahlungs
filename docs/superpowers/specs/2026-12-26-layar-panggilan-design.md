@@ -1,6 +1,6 @@
 # Layar panggilan pelanggan (kedai kopi, tahap 4) — desain
 
-Tanggal: 2026-12-26 · Status: menunggu persetujuan · Branch `feat/layar-panggilan`
+Tanggal: 2026-12-26 · Status: disetujui 2026-12-26 · Branch `feat/layar-panggilan`
 
 ## Latar belakang
 
@@ -61,7 +61,7 @@ tidak bisa ditebak. Huruf besar yang terketik tetap diterima.
 - Tanpa login, tanpa bilah atas dan menu Zahlungs. Isinya nama cabang, dua bagian
   tadi, dan tidak ada tautan ke halaman lain.
 - **Siap diambil:** paling baru di depan dan paling besar, paling banyak 8 nomor,
-  selama 10 menit sejak Selesai.
+  selama 10 menit sejak Selesai; selebihnya tertulis "+N lagi".
 - **Sedang dibuat:** paling lama di depan, paling banyak 20 nomor; selebihnya
   tertulis "+N lagi". Seperti layar barista, hanya pesanan 12 jam terakhir.
 - Pesanan dari meja menampilkan "Meja N" di bawah nomornya.
