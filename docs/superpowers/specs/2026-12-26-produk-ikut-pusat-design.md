@@ -1,6 +1,6 @@
 # Produk layanan usaha mengikuti daftar pusat — desain
 
-Tanggal: 2026-12-26 · Status: menunggu persetujuan · Branch `feat/produk-ikut-pusat`
+Tanggal: 2026-12-26 · Status: disetujui 2026-12-27 · Branch `feat/produk-ikut-pusat`
 
 ## Latar belakang
 
@@ -73,7 +73,7 @@ Berhenti jual / Jual lagi, dan Export Excel.
 ### Produk lama yang tidak ada di pusat
 
 Tetap dijual dengan harga terakhirnya. Di bawah daftar ada bagian "Belum ada di
-daftar pusat" dengan **Berhenti jual** dan **Hapus**, tanpa mengubah harga. Begitu
+daftar pusat" dengan **Berhenti jual** (atau Jual lagi) dan **Hapus**, tanpa mengubah harga. Begitu
 pengelola menambahkan kode yang sama (Produk baru atau Salin dari usaha), produk itu
 otomatis tersambung dengan untung yang sudah ada.
 
@@ -84,13 +84,16 @@ di semua usaha:
 
 - Baris produknya tetap yang lama, jadi riwayat dan pengecekan yang berjalan utuh.
   Untung, pembulatan, dan status dijual tidak berubah.
-- Satu usaha punya dua produk berkode sama: yang terakhir dijual yang disambung,
-  lainnya dihapus seperti tombol Hapus (riwayatnya tetap).
+- Satu usaha punya dua produk berkode sama: yang masih dijual didahulukan, lalu yang
+  terakhir laku; lainnya dihapus seperti tombol Hapus (riwayatnya tetap).
+- Tidak disambung: produk pusat yang sedang tidak aktif (nanti hilang dari kasir), dan
+  kode yang di satu sisi tagihan tetapi di sisi lain bukan (untungnya beda kolom).
 - Produk tanpa kode atau tanpa pasangan dibiarkan, lihat bagian di atas.
 - Bisa dibatalkan: nama, kode, dan modal lama tetap tersimpan di barisnya.
 
 **Sebelum migrasi dijalankan** ada perintah yang menampilkan daftar produk yang
-harganya akan berubah (harga sekarang → harga baru), tanpa mengubah apa pun.
+harganya akan berubah (harga sekarang → harga baru), juga yang berganti kategori atau
+digabung, tanpa mengubah apa pun.
 
 ### Letak kode
 
