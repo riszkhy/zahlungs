@@ -300,16 +300,17 @@ defmodule Zahlungs.Accounts.Mfa do
 
     with %User{} = user <- pending_login(token, now),
          {:ok, query} <- pending_query(token, now),
-         {:ok, session_token} <-
-           Repo.retry_transaction(fn ->
-             case Repo.delete_all(query) do
-               {1, _} -> Accounts.generate_user_session_token(user, mfa: true)
-               {0, _} -> Repo.rollback(:gone)
-             end
-           end) do
+         {:ok, session_token} <- Repo.retry_transaction(fn -> exchange(query, user) end) do
       {:ok, session_token}
     else
       _ -> :error
+    end
+  end
+
+  defp exchange(pending, user) do
+    case Repo.delete_all(pending) do
+      {1, _} -> Accounts.generate_user_session_token(user, mfa: true)
+      {0, _} -> Repo.rollback(:gone)
     end
   end
 
