@@ -23,4 +23,11 @@ defmodule ZahlungsWeb.TableQrTest do
     assert TableQr.url_for(%URI{scheme: "https", host: "192.168.1.10", port: 443}, "abc") ==
              "https://192.168.1.10/m/abc"
   end
+
+  test "any public page has a link and a QR code by the same rules" do
+    assert TableQr.link("/m/abc") == TableQr.url("abc")
+    assert String.ends_with?(TableQr.link("/q/abc"), "/q/abc")
+    assert TableQr.qr(TableQr.url("abc")) == TableQr.svg("abc")
+    assert TableQr.qr(TableQr.link("/q/abc")) =~ ~r/\A<svg/
+  end
 end

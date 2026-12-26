@@ -185,9 +185,10 @@ Hooks.Beeper = {
   }
 }
 
-// A screen that must be heard without being touched (the barista's): beeps like
-// Beeper, and shows its button while the browser still holds the sound back.
-// Safari starts sound only inside a tap, so any tap on the page tries it.
+// A screen that must be heard without being touched (the barista's, the
+// customers'): beeps like Beeper, and shows its button while the browser still
+// holds the sound back. Safari starts sound only inside a tap, so any tap on the
+// page tries it.
 Hooks.SoundButton = {
   ...Hooks.Beeper,
   mounted() {
@@ -213,15 +214,16 @@ Hooks.SoundButton = {
   sound() {
     if (this.ctx && this.ctx.state === "running") this.beep("ok")
   },
-  // To the server a reconnect is a page just opened, which is silent: an order
-  // paid while the connection was down is noticed here.
+  // To the server a reconnect is a page just opened, which is silent: what came
+  // while the connection was down is noticed here. An element with `data-order`
+  // is known; a new one with `data-beeps` sounds.
   disconnected() {
     this.known = this.known || this.orders("[data-order]")
   },
   reconnected() {
     const known = this.known
     this.known = null
-    if (known && this.orders("[data-to-make]").some((id) => !known.includes(id))) this.sound()
+    if (known && this.orders("[data-beeps]").some((id) => !known.includes(id))) this.sound()
   },
   orders(selector) {
     return [...document.querySelectorAll(selector)].map((el) => el.dataset.order)

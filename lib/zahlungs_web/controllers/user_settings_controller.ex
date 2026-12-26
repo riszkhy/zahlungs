@@ -29,7 +29,12 @@ defmodule ZahlungsWeb.UserSettingsController do
     %{"current_password" => password, "user" => user_params} = params
     user = conn.assigns.current_user
 
-    case Accounts.apply_user_email(user, password, user_params) do
+    change = fn -> Accounts.apply_user_email(user, password, user_params) end
+
+    case UserAuth.checking_password(user, change) do
+      {:throttled, message} ->
+        conn |> put_flash(:error, message) |> redirect(to: ~p"/users/settings")
+
       {:ok, applied_user} ->
         Accounts.deliver_update_email_instructions(
           applied_user,
@@ -53,7 +58,16 @@ defmodule ZahlungsWeb.UserSettingsController do
     %{"current_password" => password, "user" => user_params} = params
     user = conn.assigns.current_user
 
-    case Accounts.update_user_password(user, password, user_params) do
+    change = fn ->
+      UserAuth.closing_pages(user, fn ->
+        Accounts.update_user_password(user, password, user_params)
+      end)
+    end
+
+    case UserAuth.checking_password(user, change) do
+      {:throttled, message} ->
+        conn |> put_flash(:error, message) |> redirect(to: ~p"/users/settings")
+
       {:ok, user} ->
         conn
         |> put_flash(:info, "Password updated successfully.")

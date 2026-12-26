@@ -39,9 +39,11 @@ defmodule ZahlungsWeb.MdComponents do
   A small icon button that puts `value` on the clipboard, e.g. a customer
   number as stored (no grouping spaces) so it pastes straight into the
   provider's app. The copy is done by the `"zahlungs:copy"` listener in
-  `assets/js/app.js`, which shows a check mark for a moment.
+  `assets/js/app.js`, which shows a check mark for a moment. `what` names it
+  on the button ("Salin nomor").
   """
   attr :value, :string, required: true
+  attr :what, :string, default: "nomor"
   attr :class, :any, default: nil
 
   def md_copy_button(assigns) do
@@ -50,8 +52,8 @@ defmodule ZahlungsWeb.MdComponents do
       type="button"
       phx-click={JS.dispatch("zahlungs:copy")}
       data-copy={@value}
-      aria-label={"Salin nomor #{@value}"}
-      title="Salin nomor"
+      aria-label={"Salin #{@what} #{@value}"}
+      title={"Salin #{@what}"}
       class={[
         "md-state inline-flex size-7 shrink-0 items-center justify-center rounded-full align-middle text-on-surface-variant hover:text-primary",
         @class

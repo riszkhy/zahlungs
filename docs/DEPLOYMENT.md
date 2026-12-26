@@ -16,7 +16,7 @@ sepenuhnya lewat **environment variables** (`config/runtime.exs`).
 | `UTC_OFFSET_HOURS`     |       | `7` (WIB; `8` WITA, `9` WIT)              | Zona waktu toko: menentukan awal "hari ini" di laporan dan jam yang ditampilkan |
 | `MAIL_FROM`            |       | `kasir@tokosaya.id`                       | Alamat pengirim email akun (hanya berguna bila mailer sudah dikonfigurasi) |
 | `FORCE_SSL`            |       | `true` / `1` (default off)                | Redirect HTTP→HTTPS + HSTS; **hanya** jika di belakang reverse proxy TLS (trust `x-forwarded-proto`) |
-| `TRUSTED_PROXIES`      |       | `127.0.0.1` (dipisah koma)                | Alamat reverse proxy yang `X-Forwarded-For`-nya dipercaya; wajib bila callback PPOB (SBI) lewat proxy, dan bila aplikasi di belakang proxy (tanpanya batas pesanan meja dihitung per proxy) |
+| `TRUSTED_PROXIES`      |       | `127.0.0.1` (dipisah koma)                | Alamat reverse proxy yang `X-Forwarded-For`-nya dipercaya; wajib bila callback PPOB (SBI) lewat proxy, dan bila aplikasi di belakang proxy (tanpanya batas pesanan meja, login, pendaftaran, dan reset password dihitung per proxy: orang luar bisa membuat email tertentu tidak bisa login selama 15 menit) |
 | `DATABASE_SSL`         |       | `true` / `1` (default off)                | TLS ke database (managed MariaDB)                       |
 | `HTTPS_PORT`           |       | `4001`                                    | Aktifkan listener HTTPS di app sendiri (LAN tanpa proxy) — perlu cert + key |
 | `SSL_CERT_PATH`        |       | `/app/priv/cert/selfsigned.pem`           | Path absolut sertifikat (wajib bila `HTTPS_PORT` diset) |
@@ -369,6 +369,15 @@ mereka sebelum atau saat upgrade.
   mulai dari 1 tiap hari, dan di menu ada "Layar barista" (`/barista`). Untuk
   tablet barista, buatkan akun kasir tersendiri di cabang itu dan atur layarnya
   supaya tidak mati sendiri. Toko ritel tidak berubah.
+- **Layar panggilan** (migrasi `20261226210000`): jalankan migrasinya **sebelum**
+  aplikasi di-restart. Versi baru membaca kolom baru di `stores` pada setiap
+  halaman; tanpa kolom itu tidak ada yang bisa login. Tidak ada yang berubah bagi
+  toko sampai adminnya membuka Toko > Layar panggilan dan menekan Buat link. Link
+  itu dibuka di layar kedai tanpa login: tablet, stik Android TV, atau layar kedua
+  komputer (TV pintar lama mungkin tidak sanggup). Ketuk layarnya sekali supaya
+  bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri. Muat
+  ulang halaman di tablet barista setelah upgrade: halaman yang masih terbuka dari
+  versi lama tidak berbunyi untuk pesanan yang masuk selama sambungan putus.
 
 ## 10. Rollback
 
