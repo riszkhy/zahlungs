@@ -450,6 +450,16 @@ defmodule Zahlungs.Accounts do
     Repo.all(from t in UserToken.user_and_contexts_query(user, ["session"]), select: t.token)
   end
 
+  @doc "The tokens of everyone signed in from an organization."
+  def list_organization_session_tokens(organization_id) do
+    Repo.all(
+      from t in UserToken,
+        join: u in assoc(t, :user),
+        where: t.context == "session" and u.organization_id == ^organization_id,
+        select: t.token
+    )
+  end
+
   @doc """
   Generates a session token.
   """

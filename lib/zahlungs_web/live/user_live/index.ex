@@ -7,6 +7,7 @@ defmodule ZahlungsWeb.UserLive.Index do
 
   alias Zahlungs.Accounts
   alias Zahlungs.Accounts.User
+  alias ZahlungsWeb.UserAuth
 
   @impl true
   def mount(_params, _session, socket) do
@@ -33,7 +34,8 @@ defmodule ZahlungsWeb.UserLive.Index do
     if id == socket.assigns.current_user.id do
       {:noreply, put_flash(socket, :error, "You cannot change your own role.")}
     else
-      {:ok, _} = Accounts.set_user_role(Accounts.get_user!(id), role)
+      user = Accounts.get_user!(id)
+      {:ok, _} = UserAuth.closing_pages(user, fn -> Accounts.set_user_role(user, role) end)
 
       {:noreply,
        socket
@@ -46,7 +48,7 @@ defmodule ZahlungsWeb.UserLive.Index do
     user = Accounts.get_user!(to_int(id))
     store_id = if store_id in [nil, ""], do: nil, else: to_int(store_id)
 
-    case Accounts.set_user_store(user, store_id) do
+    case UserAuth.closing_pages(user, fn -> Accounts.set_user_store(user, store_id) end) do
       {:ok, _user} ->
         {:noreply, socket |> put_flash(:info, "#{user.email} dipindahkan.") |> load_users()}
 
@@ -73,7 +75,9 @@ defmodule ZahlungsWeb.UserLive.Index do
       {:noreply, put_flash(socket, :error, "Anda tidak bisa menonaktifkan akun sendiri.")}
     else
       user = Accounts.get_user!(id)
-      {:ok, updated} = Accounts.set_user_active(user, !user.active)
+
+      {:ok, updated} =
+        UserAuth.closing_pages(user, fn -> Accounts.set_user_active(user, !user.active) end)
 
       msg =
         if updated.active,
@@ -111,7 +115,9 @@ defmodule ZahlungsWeb.UserLive.Index do
   end
 
   def handle_event("do_reset", %{"user" => params}, socket) do
-    case Accounts.reset_user_password(socket.assigns.reset_user, params) do
+    user = socket.assigns.reset_user
+
+    case UserAuth.closing_pages(user, fn -> Accounts.reset_user_password(user, params) end) do
       {:ok, user} ->
         {:noreply,
          socket

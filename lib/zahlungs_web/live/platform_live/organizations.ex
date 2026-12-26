@@ -11,6 +11,7 @@ defmodule ZahlungsWeb.PlatformLive.Organizations do
   use ZahlungsWeb, :live_view
 
   alias Zahlungs.Organizations
+  alias ZahlungsWeb.UserAuth
 
   @impl true
   def mount(_params, _session, socket) do
@@ -28,7 +29,12 @@ defmodule ZahlungsWeb.PlatformLive.Organizations do
     organization = Organizations.get_organization!(id)
     note = blank_to_nil(params["note"])
 
-    case Organizations.set_status(organization, status, socket.assigns.current_user, note) do
+    change = fn ->
+      Organizations.set_status(organization, status, socket.assigns.current_user, note)
+    end
+
+    # A page checks the organization's status only when it connects.
+    case UserAuth.closing_organization_pages(organization.id, change) do
       {:ok, updated} ->
         {:noreply, socket |> put_flash(:info, status_message(updated)) |> load()}
 

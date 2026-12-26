@@ -2,6 +2,17 @@ defmodule ZahlungsWeb.UserConfirmationController do
   use ZahlungsWeb, :controller
 
   alias Zahlungs.Accounts
+  alias ZahlungsWeb.{ClientIp, LoginThrottle, UserAuth}
+
+  plug :limit_requests when action == :create
+
+  # Each one writes a token and a mail, and anybody may ask.
+  defp limit_requests(conn, _opts) do
+    case LoginThrottle.attempt({:confirm, ClientIp.of(conn)}) do
+      :ok -> conn
+      {:error, seconds} -> UserAuth.too_many_requests(conn, seconds, ~p"/users/log_in")
+    end
+  end
 
   def new(conn, _params) do
     render(conn, :new)
