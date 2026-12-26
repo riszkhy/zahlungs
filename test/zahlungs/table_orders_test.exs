@@ -196,6 +196,13 @@ defmodule Zahlungs.TableOrdersTest do
       assert TableOrders.list_open(ctx.cashier) == []
     end
 
+    test "a paid one waits for the barista", ctx do
+      order = order!(ctx)
+      {:ok, _} = TableOrders.take(ctx.cashier, order.id)
+      assert {:ok, %{table_number: 2} = sale} = pay(ctx.cashier, order, ctx.menu)
+      assert sale.barista_order.number == 1
+    end
+
     test "paying copies the table and the name and marks the order paid", ctx do
       order = order!(ctx)
       {:ok, _} = TableOrders.take(ctx.cashier, order.id)

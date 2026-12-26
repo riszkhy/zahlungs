@@ -364,6 +364,11 @@ mereka sebelum atau saat upgrade.
   tersimpan; halaman itu menampilkan peringatan "Transfer belum tampil di
   kasir: tambahkan rekening aktif." Transaksi transfer lama tidak berubah
   (tanpa baris "Ke").
+- **Layar barista** (migrasi `20261226120000`): cabang kedai kopi kini punya
+  nomor antrean. Struknya memuat "Antrean N" untuk penjualan yang berisi menu,
+  mulai dari 1 tiap hari, dan di menu ada "Layar barista" (`/barista`). Untuk
+  tablet barista, buatkan akun kasir tersendiri di cabang itu dan atur layarnya
+  supaya tidak mati sendiri. Toko ritel tidak berubah.
 
 ## 10. Rollback
 

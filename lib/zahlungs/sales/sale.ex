@@ -38,6 +38,8 @@ defmodule Zahlungs.Sales.Sale do
     # Credit sales only: who owes the rest.
     belongs_to :customer, Zahlungs.Customers.Customer
     has_many :items, Zahlungs.Sales.SaleItem
+    # Its place in the barista's queue; none without a menu item.
+    has_one :barista_order, Zahlungs.Barista.Order
 
     timestamps()
   end

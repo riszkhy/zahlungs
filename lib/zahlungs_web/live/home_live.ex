@@ -152,7 +152,13 @@ defmodule ZahlungsWeb.HomeLive do
     services? = store != nil and Services.sales_channel(store) != nil
 
     [{"Kasir", ~p"/cashier"}] ++
-      if(coffee?, do: [{"Pesanan meja (#{waiting})", ~p"/cashier?pesanan=1"}], else: []) ++
+      if(coffee?,
+        do: [
+          {"Pesanan meja (#{waiting})", ~p"/cashier?pesanan=1"},
+          {"Layar barista", ~p"/barista"}
+        ],
+        else: []
+      ) ++
       if(services?,
         do: [
           {"Layanan", ~p"/services"},

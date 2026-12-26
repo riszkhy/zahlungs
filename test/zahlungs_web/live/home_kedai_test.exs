@@ -37,6 +37,29 @@ defmodule ZahlungsWeb.HomeKedaiTest do
     |> Enum.map(fn [_, href, label] -> {String.trim(label), href} end)
   end
 
+  describe "Layar barista in the menu" do
+    defp in_menu?(conn, user) do
+      response = conn |> log_in_user(user) |> get("/shifts") |> html_response(200)
+      [drawer] = Regex.run(~r/<aside[^>]*id="menu-drawer".*?<\/aside>/s, response)
+      drawer =~ ~r{href="/barista"[^>]*>\s*Layar barista}
+    end
+
+    test "for a coffee store's cashier and an admin with a coffee store", %{conn: conn} = ctx do
+      assert in_menu?(conn, ctx.cashier)
+      assert in_menu?(conn, ctx.admin)
+    end
+
+    test "not for a retail store's cashier, nor an admin with retail stores only",
+         %{conn: conn} do
+      refute in_menu?(conn, user_fixture())
+
+      in_org(organization_fixture(), fn ->
+        {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+        refute in_menu?(conn, admin)
+      end)
+    end
+  end
+
   describe "cashier shortcuts" do
     test "a coffee cashier without a deposit account: Kasir, Pesanan meja (1), Penjualan",
          %{conn: conn} = ctx do
@@ -45,6 +68,7 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       assert shortcuts(conn, ctx.cashier) == [
                {"Kasir", "/cashier"},
                {"Pesanan meja (1)", "/cashier?pesanan=1"},
+               {"Layar barista", "/barista"},
                {"Penjualan", "/sales"}
              ]
     end
@@ -56,6 +80,7 @@ defmodule ZahlungsWeb.HomeKedaiTest do
       assert shortcuts(conn, ctx.cashier) == [
                {"Kasir", "/cashier"},
                {"Pesanan meja (0)", "/cashier?pesanan=1"},
+               {"Layar barista", "/barista"},
                {"Layanan", "/services"},
                {"Riwayat layanan", "/services/history"},
                {"Komisi saya", "/commissions"}

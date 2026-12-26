@@ -185,6 +185,54 @@ Hooks.Beeper = {
   }
 }
 
+// A screen that must be heard without being touched (the barista's): beeps like
+// Beeper, and shows its button while the browser still holds the sound back.
+// Safari starts sound only inside a tap, so any tap on the page tries it.
+Hooks.SoundButton = {
+  ...Hooks.Beeper,
+  mounted() {
+    this.handleEvent("beep", () => this.sound())
+    try {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)()
+    } catch (e) {
+      return // no sound on this device: no button either
+    }
+    this.show = () => this.el.classList.toggle("hidden", this.ctx.state === "running")
+    this.ctx.addEventListener("statechange", this.show)
+    // A context that may play is "running" only a moment after it was made.
+    this.timer = setTimeout(this.show, 500)
+    this.tap = (e) => {
+      const pressed = this.el.contains(e.target)
+      // Whatever holds it back: iOS also interrupts sound, by locking the screen.
+      const ready = this.ctx.state === "running" ? Promise.resolve() : this.ctx.resume()
+      ready.then(() => pressed && this.sound()).catch(() => {})
+    }
+    document.addEventListener("click", this.tap)
+  },
+  // Beeps held back would wait, and all sound at once at the next tap.
+  sound() {
+    if (this.ctx && this.ctx.state === "running") this.beep("ok")
+  },
+  // To the server a reconnect is a page just opened, which is silent: an order
+  // paid while the connection was down is noticed here.
+  disconnected() {
+    this.known = this.known || this.orders("[data-order]")
+  },
+  reconnected() {
+    const known = this.known
+    this.known = null
+    if (known && this.orders("[data-to-make]").some((id) => !known.includes(id))) this.sound()
+  },
+  orders(selector) {
+    return [...document.querySelectorAll(selector)].map((el) => el.dataset.order)
+  },
+  destroyed() {
+    clearTimeout(this.timer)
+    document.removeEventListener("click", this.tap)
+    if (this.ctx) this.ctx.close().catch(() => {})
+  }
+}
+
 // Formats a money input as the user types (e.g. 12500 -> "12.500") while pushing
 // the clean integer to the server via "set_amount_paid".
 Hooks.CurrencyInput = {

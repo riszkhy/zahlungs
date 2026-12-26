@@ -125,6 +125,7 @@ defmodule ZahlungsWeb.Layouts do
         title="Kasir"
         links={
           [{"Beranda", ~p"/home"} | cashier_links()] ++
+            barista_link(@current_scope) ++
             [{"Riwayat layanan", ~p"/services/history"}] ++ commission_link(@current_user)
         }
       />
@@ -164,6 +165,10 @@ defmodule ZahlungsWeb.Layouts do
       {"Shift", ~p"/shifts"},
       {"Katalog", ~p"/catalog"}
     ]
+  end
+
+  defp barista_link(scope) do
+    if Zahlungs.Barista.offered?(scope), do: [{"Layar barista", ~p"/barista"}], else: []
   end
 
   # Only a cashier earns commission (an admin has the report instead).
