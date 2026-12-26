@@ -21,7 +21,9 @@ Halaman **Profil** (`/platform/profile`), dibuka dari menu Akun superadmin:
 3. **Ganti nama.**
 4. **Ganti password:** password lama, password baru (12 sampai 72 karakter), dan
    ulangannya. Setelah berhasil, sesi lain harus masuk lagi dan halamannya yang
-   masih terbuka diputus; sesi yang sedang dipakai tidak.
+   masih terbuka diputus, juga di perangkat yang masuk lewat "Ingat saya".
+   Peramban yang dipakai mengganti langsung mendapat sesi baru; tab lainnya
+   dimuat ulang.
 
 Di luar cakupan: ganti email (butuh kiriman email, belum aktif di produksi), data
 member dari SBI (jawaban `balance` yang dibaca hanya saldonya), dan mengubah

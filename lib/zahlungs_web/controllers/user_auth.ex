@@ -119,16 +119,24 @@ defmodule ZahlungsWeb.UserAuth do
 
   defp ensure_user_token(conn) do
     if user_token = get_session(conn, :user_token) do
-      {user_token, conn}
+      {user_token, name_live_socket(conn, user_token)}
     else
       conn = fetch_cookies(conn, signed: [@remember_me_cookie])
 
       if user_token = conn.cookies[@remember_me_cookie] do
-        {user_token, put_session(conn, :user_token, user_token)}
+        {user_token, conn |> put_session(:user_token, user_token) |> name_live_socket(user_token)}
       else
         {nil, conn}
       end
     end
+  end
+
+  # Without it a page can't be disconnected (`disconnect_sessions/1`, logging
+  # out): a session made from the remember me cookie starts without one.
+  defp name_live_socket(conn, token) do
+    if get_session(conn, :live_socket_id),
+      do: conn,
+      else: put_session(conn, :live_socket_id, live_socket_id(token))
   end
 
   @doc """

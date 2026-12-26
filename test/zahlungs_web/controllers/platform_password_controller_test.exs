@@ -64,6 +64,33 @@ defmodule ZahlungsWeb.PlatformPasswordControllerTest do
     assert get_session(done, :live_socket_id) == live_socket(done)
   end
 
+  test "closes them too on a device that was remembered", %{conn: conn, operator: operator} do
+    signed_in =
+      build_conn()
+      |> post("/users/log_in", %{
+        "user" => %{
+          "email" => operator.email,
+          "password" => valid_user_password(),
+          "remember_me" => "true"
+        }
+      })
+
+    # The browser was closed since: only the cookie is left.
+    cookie = "_zahlungs_web_user_remember_me"
+
+    remembered =
+      build_conn()
+      |> put_req_cookie(cookie, signed_in.resp_cookies[cookie].value)
+      |> get("/platform/profile")
+
+    assert html_response(remembered, 200)
+    topic = get_session(remembered, :live_socket_id)
+    assert is_binary(topic)
+    ZahlungsWeb.Endpoint.subscribe(topic)
+    change(conn)
+    assert_received %{event: "disconnect", topic: ^topic}
+  end
+
   defp live_socket(conn),
     do: "users_sessions:#{conn |> get_session(:user_token) |> Base.url_encode64()}"
 
@@ -108,9 +135,11 @@ defmodule ZahlungsWeb.PlatformPasswordControllerTest do
     for name <- ~w(current_password password password_confirmation),
         do: assert(form =~ ~s(name="#{name}"))
 
-    assert form =~ ~s(name="_method" type="hidden" hidden value="put") or form =~ ~s(value="put")
+    assert form =~ ~r/name="_method"[^>]*value="put"/
     assert form =~ ~s(name="_csrf_token")
     # The browser would cut a longer one that is pasted, without a word.
     refute form =~ "maxlength"
+    # Else a balance that changes meanwhile would empty what is typed.
+    assert form |> String.split(~s(phx-update="ignore")) |> length() == 4
   end
 end
