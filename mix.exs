@@ -55,6 +55,7 @@ defmodule Zahlungs.MixProject do
 
       {:pbkdf2_elixir, "~> 2.0"},
       {:eqrcode, "~> 0.2"},
+      {:nimble_totp, "~> 1.0"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:sobelow, "~> 0.13", only: :dev},
       # Scans deps against the Elixir security advisory DB: `mix deps.audit`.

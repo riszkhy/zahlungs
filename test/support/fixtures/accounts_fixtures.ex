@@ -4,6 +4,8 @@ defmodule Zahlungs.AccountsFixtures do
   entities via the `Zahlungs.Accounts` context.
   """
 
+  alias Zahlungs.Accounts.Mfa
+
   # Random too: `unique_integer/0` starts the same in every run, and tests that
   # really commit may run beside another `mix test` on the same database.
   def unique_user_email do
@@ -54,6 +56,24 @@ defmodule Zahlungs.AccountsFixtures do
 
     user
   end
+
+  @doc """
+  Turns two-step login on for `user`, two minutes ago: the present code is
+  unused. No session is left from it.
+  """
+  def mfa_fixture(user) do
+    then = System.os_time(:second) - 120
+    session = Zahlungs.Accounts.generate_user_session_token(user)
+    {:ok, secret} = Mfa.start_setup(user)
+    {:ok, codes, _ended} = Mfa.enable(user, totp(secret, then), session, then)
+    Zahlungs.Accounts.delete_session_token(session)
+
+    %{user: Zahlungs.Repo.reload!(user, skip_org_id: true), secret: secret, codes: codes}
+  end
+
+  @doc "The code an authenticator app shows for `secret`."
+  def totp(secret, now \\ System.os_time(:second)),
+    do: NimbleTOTP.verification_code(secret, time: now)
 
   def extract_user_token(fun) do
     {:ok, captured_email} = fun.(&"[TOKEN]#{&1}[TOKEN]")

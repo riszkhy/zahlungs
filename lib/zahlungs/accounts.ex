@@ -443,6 +443,14 @@ defmodule Zahlungs.Accounts do
     end
   end
 
+  @doc "Is this `user`'s password? A wrong one is an error on `:current_password`."
+  def check_password(user, password) do
+    user
+    |> Ecto.Changeset.change()
+    |> User.validate_current_password(password)
+    |> Ecto.Changeset.apply_action(:update)
+  end
+
   ## Session
 
   @doc "The tokens of everyone signed in as this user, to end what they have open."
@@ -461,10 +469,12 @@ defmodule Zahlungs.Accounts do
   end
 
   @doc """
-  Generates a session token.
+  Generates a session token. `mfa: true` says the second login step was passed;
+  without it the session is refused to a user who has that on.
   """
-  def generate_user_session_token(user) do
-    {token, user_token} = UserToken.build_session_token(user)
+  def generate_user_session_token(user, opts \\ []) do
+    mfa_at = if opts[:mfa], do: NaiveDateTime.utc_now(:second)
+    {token, user_token} = UserToken.build_session_token(user, mfa_at)
     Repo.insert!(user_token)
     token
   end
