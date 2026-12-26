@@ -3,6 +3,10 @@ defmodule Release do
   Responsible for custom release commands
   """
 
+  import ZahlungsWeb.CoreComponents, only: [format_price: 1]
+
+  alias Zahlungs.Services
+  alias Zahlungs.Services.ProductLinks
   alias Zahlungs.Uploads
   alias Zahlungs.Uploads.Transfer
 
@@ -36,6 +40,62 @@ defmodule Release do
         end)
     end
   end
+
+  @doc """
+  Shows what tying the organizations' service products to the platform
+  operator's list will change (prices, categories, duplicates), changing
+  nothing. Meant for before the migration that does it, so without a release,
+  after `mix compile`:
+
+      mix run --no-start -e "Release.preview_service_products()"
+  """
+  def preview_service_products do
+    for repo <- repos() do
+      {:ok, _, _} = Ecto.Migrator.with_repo(repo, fn _repo -> print(ProductLinks.preview()) end)
+    end
+
+    :ok
+  end
+
+  defp print(organizations) do
+    if Enum.all?(organizations, &(&1.linked == 0 and &1.dropped == [])),
+      do: IO.puts("Tidak ada produk yang disambungkan.")
+
+    Enum.each(organizations, &print_organization/1)
+  end
+
+  defp print_organization(plan) do
+    IO.puts(
+      "\n#{plan.organization}: #{plan.linked} disambungkan, #{length(plan.dropped)} digabung, " <>
+        "#{plan.left} belum ada di daftar pusat"
+    )
+
+    print_rows(
+      "Harga berubah",
+      plan.prices,
+      &"#{price(&1.from, "belum dijual")} → #{price(&1.to, "dijual")}"
+    )
+
+    print_rows("Kategori berubah", plan.categories, &"#{category(&1.from)} → #{category(&1.to)}")
+    print_rows("Pengecekan sebelum bayar berubah", plan.checks, fn _row -> nil end)
+    print_rows("Sedang gangguan di daftar pusat", plan.blocked, fn _row -> nil end)
+    print_rows("Kode ganda, dihapus", plan.dropped, &price(&1.price, "tagihan"))
+  end
+
+  defp print_rows(_title, [], _text), do: :ok
+
+  defp print_rows(title, rows, text) do
+    IO.puts("  #{title} (#{length(rows)}):")
+
+    for row <- rows do
+      IO.puts("    " <> Enum.join(["#{row.name} [#{row.code}]" | List.wrap(text.(row))], ": "))
+    end
+  end
+
+  defp price(nil, otherwise), do: otherwise
+  defp price(price, _otherwise), do: format_price(price)
+
+  defp category(key), do: Services.categories() |> Map.new() |> Map.get(key, key)
 
   @doc """
   Does the S3 bucket in the environment work, and is it private? Writes, reads

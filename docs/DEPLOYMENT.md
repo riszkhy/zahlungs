@@ -378,6 +378,30 @@ mereka sebelum atau saat upgrade.
   bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri. Muat
   ulang halaman di tablet barista setelah upgrade: halaman yang masih terbuka dari
   versi lama tidak berbunyi untuk pesanan yang masuk selama sambungan putus.
+- **Produk layanan ikut daftar pusat** (migrasi `20261227120000`): produk layanan
+  semua usaha mengikuti daftar pengelola di Layanan pusat lewat kode SBI-nya.
+  Admin usaha hanya mengatur untung. **Harga jual bisa berubah**, karena modalnya
+  kini harga SBI di daftar pusat. Urutannya:
+  1. Pengelola menekan **Perbarui harga** di Layanan pusat. Kalau daftarnya masih
+     kosong, tidak ada produk yang disambungkan: produk usaha tetap dijual dengan
+     harga terakhirnya, tetapi untungnya tidak bisa diubah sampai pengelola
+     mengisi daftar itu (Salin dari usaha).
+  2. Di server: `git pull`, lalu dengan `MIX_ENV=prod` dan variabel lingkungan
+     yang biasa: `mix deps.get --only prod` dan `mix compile`.
+  3. **Sebelum** `./build.sh` (skrip itu langsung menjalankan migrasi), lihat
+     dulu apa yang akan berubah. Perintah ini tidak mengubah apa pun:
+
+     ```bash
+     MIX_ENV=prod mix run --no-start -e "Release.preview_service_products()"
+     ```
+
+  4. Kalau daftarnya sudah sesuai: build, migrasi, dan restart **berurutan tanpa
+     jeda**, di luar jam ramai. Di antara migrasi dan restart, versi lama tidak
+     menampilkan produk yang sudah disambungkan di layar Layanan.
+
+  Beri tahu admin usaha bahwa menu Produk layanan tidak lagi punya Produk baru,
+  Ubah, dan Perbarui dari SBI. Rollback migrasi ini mengembalikan produk seperti
+  semula: nama, kode, dan modal lamanya masih tersimpan.
 
 ## 10. Rollback
 

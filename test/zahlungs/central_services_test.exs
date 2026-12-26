@@ -276,6 +276,46 @@ defmodule Zahlungs.CentralServicesTest do
       assert other.provider_status == nil
     end
 
+    test "take the typed products of their code along, in every organization", ctx do
+      [a, b] = orgs = [organization_fixture(), organization_fixture()]
+
+      typed =
+        for org <- orgs, code <- ["N1", "N2", "N3"] do
+          in_org(org, fn -> service_product_fixture(%{provider_code: code}).id end)
+        end
+
+      [a1, a2, a3, b1, b2, b3] = typed
+
+      # Added.
+      product = central_product_fixture(ctx.operator, %{"provider_code" => "n1"})
+      assert {linked(a), linked(b)} == {[a1], [b1]}
+
+      assert {:error, _} =
+               CentralServices.create_product(ctx.operator, %{
+                 "name" => "",
+                 "category" => "pulsa",
+                 "provider_code" => "N2"
+               })
+
+      # Turned on.
+      off = central_product_fixture(ctx.operator, %{"provider_code" => "N2", "active" => "false"})
+      assert {linked(a), linked(b)} == {[a1], [b1]}
+      {:ok, _} = CentralServices.update_product(ctx.operator, off, %{"active" => "true"})
+      assert {linked(a), linked(b)} == {[a1, a2], [b1, b2]}
+
+      # Given another code: what followed it still does, so N3's own goes.
+      changes = %{"provider_code" => "N3", "name" => ""}
+      assert {:error, _} = CentralServices.update_product(ctx.operator, product, changes)
+      assert {linked(a), linked(b)} == {[a1, a2], [b1, b2]}
+
+      {:ok, _} =
+        CentralServices.update_product(ctx.operator, product, %{changes | "name" => "Baru"})
+
+      assert {linked(a), linked(b)} == {[a1, a2], [b1, b2]}
+      assert Repo.get!(Zahlungs.Services.Product, a3, skip_org_id: true).deleted_at
+      assert Repo.get!(Zahlungs.Services.Product, b3, skip_org_id: true).deleted_at
+    end
+
     test "are the platform operator's only", %{operator: operator} do
       product = central_product_fixture(operator)
 
@@ -434,11 +474,23 @@ defmodule Zahlungs.CentralServicesTest do
       {org, products}
     end
 
+    defp linked(org) do
+      in_org(org, fn ->
+        Repo.all(
+          from p in Zahlungs.Services.Product,
+            where: not is_nil(p.central_product_id) and is_nil(p.deleted_at),
+            order_by: p.id,
+            select: p.id
+        )
+      end)
+    end
+
     defp ids(products), do: products |> Map.values() |> Enum.map(& &1.id)
 
     test "offers what has a code and isn't there yet", %{operator: operator} do
       {org, %{pulsa: pulsa, token: token, bill: bill}} = org_with_products()
-      central_product_fixture(operator, %{"provider_code" => "b20"})
+      # Off, so the typed one doesn't follow it.
+      central_product_fixture(operator, %{"provider_code" => "b20", "active" => "false"})
 
       in_org(org, fn ->
         service_product_fixture(%{name: "Tanpa kode"})
@@ -459,11 +511,7 @@ defmodule Zahlungs.CentralServicesTest do
 
     test "takes the products with the operator's margins", %{operator: operator} do
       {org, products} = org_with_products()
-      rows = fn -> in_org(org, fn -> Zahlungs.Services.list_products() end) end
-      before = rows.()
-
       assert CentralServices.copy(operator, org.id, ids(products), @margins) == {:ok, 3}
-      assert rows.() == before
 
       {:ok, [pulsa, bill, token]} = CentralServices.list_products(operator)
 
@@ -477,8 +525,33 @@ defmodule Zahlungs.CentralServicesTest do
       assert %{category: "tagihan", ask_months: true, margin_type: "amount"} = bill
       assert Decimal.equal?(bill.cost, 2500)
       assert Decimal.equal?(bill.margin_value, 700)
+    end
 
-      assert %{products: [], already: 3} = copyable(operator, org)
+    test "the organization's products follow the copies, at their own prices",
+         %{operator: operator} do
+      {org, products} = org_with_products()
+
+      prices = fn ->
+        in_org(org, fn ->
+          for product <- Zahlungs.Services.list_products(), into: %{} do
+            {:ok, %{price: price}} = Zahlungs.Services.price_for(product, 100_000)
+            {product.id, {product.name, Decimal.to_string(price, :normal)}}
+          end
+        end)
+      end
+
+      before = prices.()
+      assert CentralServices.copy(operator, org.id, ids(products), @margins) == {:ok, 3}
+      assert prices.() == before
+      assert linked(org) == Enum.sort([products.token.id, products.bill.id])
+      # Off sale there, so off here: linked once the operator turns it on.
+      assert %{products: [], already: 1} = copyable(operator, org)
+
+      {:ok, [pulsa | _]} = CentralServices.list_products(operator)
+      {:ok, _} = CentralServices.update_product(operator, pulsa, %{"active" => "true"})
+      assert linked(org) == Enum.sort(ids(products))
+      assert prices.() == before
+      assert %{products: [], already: 0} = copyable(operator, org)
     end
 
     test "is all or nothing", %{operator: operator} do
