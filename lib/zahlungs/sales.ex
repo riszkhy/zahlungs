@@ -233,9 +233,7 @@ defmodule Zahlungs.Sales do
       TableOrders.mark_paid(order, sale)
     end)
     |> Multi.run(:barista_order, fn _repo, %{sale: sale, store: store} ->
-      if Enum.any?(items, &(&1.kind == "menu")),
-        do: Barista.enqueue(sale, store),
-        else: {:ok, nil}
+      join_barista_queue(sale, store, items)
     end)
     # Cashiers paying at once meet at a product's stock or at the store's queue
     # number: the later one runs again, whole, on fresh data.
@@ -570,6 +568,13 @@ defmodule Zahlungs.Sales do
       {:ok, %{sale: voided}} -> {:ok, tell_barista(voided)}
       {:error, _step, err, _changes} -> {:error, err}
     end
+  end
+
+  # Only menu items are made.
+  defp join_barista_queue(sale, store, items) do
+    if Enum.any?(items, &(&1.kind == "menu")),
+      do: Barista.enqueue(sale, store),
+      else: {:ok, nil}
   end
 
   # Its order may still be waiting to be made.

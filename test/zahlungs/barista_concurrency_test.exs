@@ -12,7 +12,7 @@ defmodule Zahlungs.BaristaConcurrencyTest do
   import Zahlungs.StoresFixtures
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias Zahlungs.{Catalog, Repo, Sales}
+  alias Zahlungs.{Barista, Catalog, Repo, Sales}
 
   setup do
     ctx = committed(&prepare/0)
@@ -77,6 +77,41 @@ defmodule Zahlungs.BaristaConcurrencyTest do
 
       left = from p in "product_stocks", where: p.product_id == ^ctx.water.id, select: p.stock
       assert Repo.all(left) == [38]
+    end)
+  end
+
+  test "baristas pressing at once, also while a sale is voided, see no error", ctx do
+    [cashier | _] = ctx.cashiers
+    cart = [%{product_id: ctx.kopi.id, quantity: 1}]
+
+    sales =
+      committed(fn ->
+        for _ <- 1..4 do
+          {:ok, sale} = Sales.create_sale(cashier, cart, %{amount_paid: "100000"})
+          sale
+        end
+      end)
+
+    ids = Enum.map(sales, & &1.barista_order.id)
+
+    press = fn user ->
+      for id <- ids do
+        assert Barista.finish(scope(user), id) == :ok
+        assert Barista.undo(scope(user), id) == :ok
+        assert Barista.finish(scope(user), id) == :ok
+      end
+    end
+
+    void = fn -> for sale <- sales, do: {:ok, _} = Sales.void_sale(sale, cashier, "salah") end
+
+    [void | for(user <- ctx.cashiers, do: fn -> press.(user) end)]
+    |> Enum.map(fn fun -> Task.async(fn -> committed(fun) end) end)
+    |> Task.await_many(60_000)
+
+    committed(fn ->
+      orders = from o in "barista_orders", where: o.id in ^ids, select: o.status
+      assert Repo.all(orders) == List.duplicate("done", 4)
+      assert %{waiting: [], done: []} = Barista.list(scope(cashier))
     end)
   end
 end
