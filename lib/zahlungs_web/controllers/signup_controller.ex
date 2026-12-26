@@ -6,7 +6,7 @@ defmodule ZahlungsWeb.SignupController do
   use ZahlungsWeb, :controller
 
   alias Zahlungs.Organizations
-  alias ZahlungsWeb.LoginThrottle
+  alias ZahlungsWeb.{ClientIp, LoginThrottle}
 
   plug :put_page_title
 
@@ -22,13 +22,10 @@ defmodule ZahlungsWeb.SignupController do
   end
 
   def create(conn, %{"signup" => params}) do
-    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
-
     # Sign-up is open to anyone, so it is rationed per address (the same
     # counter as failed logins, under its own key).
-    case LoginThrottle.check("signup", ip) do
+    case LoginThrottle.attempt({:signup, ClientIp.of(conn)}) do
       :ok ->
-        LoginThrottle.record_failure("signup", ip)
         register(conn, params)
 
       {:error, _seconds} ->

@@ -10,7 +10,9 @@ defmodule ZahlungsWeb.UserAuth do
   import Phoenix.Controller
 
   alias Zahlungs.Accounts
+  alias Zahlungs.Accounts.User
   alias Zahlungs.Scope
+  alias ZahlungsWeb.LoginThrottle
 
   # Make the remember me cookie valid for 60 days.
   # If you want bump or reduce this value, also change
@@ -54,6 +56,62 @@ defmodule ZahlungsWeb.UserAuth do
         do: ZahlungsWeb.Endpoint.broadcast(live_socket_id(token), "disconnect", %{})
 
     :ok
+  end
+
+  @doc "Turns a request away that came too often (`ZahlungsWeb.LoginThrottle`)."
+  def too_many_requests(conn, seconds, path) do
+    conn
+    |> put_flash(
+      :error,
+      "Terlalu banyak permintaan. Coba lagi dalam #{LoginThrottle.minutes(seconds)} menit."
+    )
+    |> redirect(to: path)
+    |> halt()
+  end
+
+  @doc """
+  Runs `change`, which asks for `user`'s current password (its changeset has an
+  error on `:current_password` when that is wrong), unless wrong ones were given
+  too often: then `{:throttled, message}`. Someone at a signed-in screen must not
+  be able to guess on.
+  """
+  def checking_password(%User{} = user, change) when is_function(change, 0) do
+    key = {:current_password, user.id}
+
+    case LoginThrottle.attempt(key) do
+      :ok ->
+        result = change.()
+        unless wrong_password?(result), do: LoginThrottle.reset(key)
+        result
+
+      {:error, seconds} ->
+        {:throttled,
+         "Terlalu banyak percobaan password. Coba lagi dalam #{LoginThrottle.minutes(seconds)} menit."}
+    end
+  end
+
+  defp wrong_password?({:error, %Ecto.Changeset{errors: errors}}),
+    do: Keyword.has_key?(errors, :current_password)
+
+  defp wrong_password?(_result), do: false
+
+  @doc """
+  Runs `change`, which ends `user`'s sessions or changes what they may do, and
+  when it succeeds (`{:ok, _}`) closes the pages they have open. A page whose
+  session still holds connects again, with the user as they are now.
+  """
+  def closing_pages(%User{} = user, change) when is_function(change, 0),
+    do: closing_sessions(Accounts.list_session_tokens(user), change)
+
+  @doc "`closing_pages/2` for everyone in an organization."
+  def closing_organization_pages(organization_id, change) when is_function(change, 0),
+    do: closing_sessions(Accounts.list_organization_session_tokens(organization_id), change)
+
+  # The tokens are read first: the change may delete them.
+  defp closing_sessions(tokens, change) do
+    result = change.()
+    if match?({:ok, _}, result), do: disconnect_sessions(tokens)
+    result
   end
 
   defp maybe_write_remember_me_cookie(conn, token, %{"remember_me" => "true"}) do

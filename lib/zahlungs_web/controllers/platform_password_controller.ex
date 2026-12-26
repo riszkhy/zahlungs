@@ -17,12 +17,18 @@ defmodule ZahlungsWeb.PlatformPasswordController do
     }
 
     user = conn.assigns.current_user
-    sessions = Accounts.list_session_tokens(user)
 
-    case Accounts.update_user_password(user, params["current_password"], new) do
+    change = fn ->
+      UserAuth.closing_pages(user, fn ->
+        Accounts.update_user_password(user, params["current_password"], new)
+      end)
+    end
+
+    case UserAuth.checking_password(user, change) do
+      {:throttled, message} ->
+        conn |> put_flash(:error, message) |> redirect(to: ~p"/platform/profile")
+
       {:ok, user} ->
-        UserAuth.disconnect_sessions(sessions)
-
         conn
         |> put_flash(:info, "Password diganti. Perangkat lain perlu masuk lagi.")
         |> put_session(:user_return_to, ~p"/platform/profile")
