@@ -3,8 +3,11 @@ defmodule Release do
   Responsible for custom release commands
   """
 
+  alias Zahlungs.Accounts
+  alias Zahlungs.Accounts.Mfa
   alias Zahlungs.Uploads
   alias Zahlungs.Uploads.Transfer
+  alias ZahlungsWeb.UserAuth
 
   @app :zahlungs
 
@@ -76,6 +79,31 @@ defmodule Release do
       {:error, lines} ->
         Enum.each(lines, &IO.puts/1)
         finish(:error)
+    end
+  end
+
+  @doc """
+  Turns two-step login off for someone who lost both their phone and their
+  recovery codes, and signs them out everywhere; the password stays. Call them
+  back on the number already on file first (`docs/DEPLOYMENT.md`). Through `rpc`,
+  not `eval`: the running app has to close their open pages.
+
+      bin/zahlungs rpc 'Release.disable_mfa("pemilik@contoh.test")'
+  """
+  def disable_mfa(email) when is_binary(email) do
+    with %{} = user <- Accounts.get_user_by_email(String.trim(email)),
+         {:ok, user} <-
+           UserAuth.closing_pages(user, fn -> Mfa.disable(user, end_sessions: true) end) do
+      IO.puts("Verifikasi dua langkah dimatikan untuk #{user.email}.")
+      :ok
+    else
+      nil ->
+        IO.puts("Tidak ada akun dengan email itu.")
+        :error
+
+      {:error, :not_enabled} ->
+        IO.puts("Verifikasi dua langkah memang tidak aktif.")
+        :error
     end
   end
 
