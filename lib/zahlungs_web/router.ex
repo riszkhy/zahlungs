@@ -163,6 +163,7 @@ defmodule ZahlungsWeb.Router do
       live "/admin/stores/register", StoreLive.Register, :new
       live "/admin/stores/:id/edit", StoreLive.Index, :edit
       live "/admin/stores/:id/tables", TableLive.Index, :index
+      live "/admin/stores/:id/screen", StoreLive.Screen, :index
       live "/admin/logins", LoginLive.Index, :index
 
       live "/admin/suppliers", SupplierLive.Index, :index

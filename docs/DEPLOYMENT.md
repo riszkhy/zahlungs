@@ -369,6 +369,13 @@ mereka sebelum atau saat upgrade.
   mulai dari 1 tiap hari, dan di menu ada "Layar barista" (`/barista`). Untuk
   tablet barista, buatkan akun kasir tersendiri di cabang itu dan atur layarnya
   supaya tidak mati sendiri. Toko ritel tidak berubah.
+- **Layar panggilan** (migrasi `20261226210000`): jalankan migrasinya **sebelum**
+  aplikasi di-restart. Versi baru membaca kolom baru di `stores` pada setiap
+  halaman; tanpa kolom itu tidak ada yang bisa login. Tidak ada yang berubah bagi
+  toko sampai adminnya membuka Toko > Layar panggilan dan menekan Buat link. Link
+  itu dibuka di layar kedai tanpa login: tablet, stik Android TV, atau layar kedua
+  komputer (TV pintar lama mungkin tidak sanggup). Ketuk layarnya sekali supaya
+  bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri.
 
 ## 10. Rollback
 

@@ -63,6 +63,7 @@ Aturan akses berlapis (router):
     ├── /admin/stores           Manajemen toko/cabang (ubah, aktif/nonaktif)
     ├── /admin/stores/register  Daftar cabang: wizard 2 langkah (data toko, kasir pertama opsional)
     ├── /admin/stores/:id/tables Meja kedai kopi: jumlah meja, QR per meja, Ganti QR, Cetak (/print)
+    ├── /admin/stores/:id/screen Layar panggilan kedai kopi: buat link, QR, Ganti link
     ├── /admin/logins           Riwayat login + lokasi (filter toko & user)
     ├── /admin/suppliers        Manajemen supplier/consignor (+ /new, /:id/edit)
     ├── /admin/customers        Pelanggan piutang: utang, limit (+ /new, /:id/edit)
@@ -352,6 +353,13 @@ Kelola user (admin):
   Berbunyi saat ada pesanan baru ("Nyalakan suara" bila peramban menahannya);
   kartu hilang sendiri 12 jam setelah dibayar. "Antrean N" juga ada di struk,
   setelah bayar di /cashier, dan di detail penjualan.
+- **/q/:token** (publik, tanpa login): layar panggilan kedai kopi untuk TV atau HP
+  pelanggan. **Siap diambil** (10 menit sejak Selesai, yang terbaru paling besar)
+  dan **Sedang dibuat**, hanya nomor antrean dan nomor meja. Berbunyi saat ada
+  nomor baru yang siap; di layar lebar ada QR "Pantau dari HP". Link yang salah,
+  sudah diganti, atau cabangnya nonaktif: "Link layar ini tidak berlaku." Linknya
+  dibuat dan diganti admin di **/admin/stores/:id/screen** (dari Toko, "Layar
+  panggilan").
 - **/signup** (tamu): daftar bisnis baru -> organisasi berstatus menunggu,
   "Toko Utama", dan akun pemilik. **/signup/pending**: konfirmasi.
 - **/platform/organizations** (hanya `superadmin`): daftar organisasi + pemilik,
