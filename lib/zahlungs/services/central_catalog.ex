@@ -11,7 +11,8 @@ defmodule Zahlungs.Services.CentralCatalog do
   The cost depends on who pays the provider (`CentralServices.source/1`): on
   the organization's own deposit accounts it is what the provider charges; on
   central services it is harga usaha, and the operator's own cost and margin
-  never leave this module.
+  never leave this module. An organization with neither is shown nothing
+  (`offers/2`, `list_products/2`): the provider's price isn't its own.
 
   A product the organization once typed itself and the operator doesn't have is
   "unlinked": it keeps selling on an own account as it is, until
@@ -19,7 +20,7 @@ defmodule Zahlungs.Services.CentralCatalog do
   """
   import Ecto.Query
 
-  alias Zahlungs.{Accounts, CentralServices, Repo}
+  alias Zahlungs.{Accounts, CentralServices, Deposits, Repo}
   alias Zahlungs.Accounts.User
   alias Zahlungs.CentralServices.Product, as: Central
   alias Zahlungs.Services.{Pricing, Product}
@@ -28,16 +29,27 @@ defmodule Zahlungs.Services.CentralCatalog do
 
   @doc """
   The products the current organization priced and the operator still offers,
-  filled for `source`, by name. Options: `:category`, `:active`.
+  filled for `source`, by name; none for one on its own accounts
+  without an active one. Options: `:category`, `:active`.
   """
   def list_products(source, opts \\ []) do
-    opts
-    |> products_query()
-    |> order_by([_p, c], [c.name, c.id])
-    |> select([p, c], {p, c})
-    |> Repo.all()
-    |> Enum.map(fn {link, central} -> fill(link, central, source) end)
+    if cost_known?(source) do
+      opts
+      |> products_query()
+      |> order_by([_p, c], [c.name, c.id])
+      |> select([p, c], {p, c})
+      |> Repo.all()
+      |> Enum.map(fn {link, central} -> fill(link, central, source) end)
+    else
+      []
+    end
   end
+
+  # May the organization know what the products cost? On its own accounts that
+  # is the operator's own cost: only once it has such an account. One that never
+  # had could later work out the operator's margin from its harga usaha.
+  defp cost_known?("central"), do: true
+  defp cost_known?(_own), do: Deposits.list_active_accounts() != []
 
   @doc "The product with this id, filled for `source`, when it is sold now; else nil."
   def get_sellable(id, source) do
@@ -118,9 +130,12 @@ defmodule Zahlungs.Services.CentralCatalog do
   `{:ok, [%{central_id, name, category, operator, provider_code, cost, product}]}`.
   `cost` is the organization's (see above), nil for a bill; `product` is its own
   row, filled, or nil when it isn't priced yet. Options: `:category`, `:search`.
+  `{:error, :not_admin | :no_deposit_account}`: the latter for one on its own
+  accounts without an active one.
   """
   def offers(%User{} = admin, opts \\ []) do
-    with {:ok, source} <- enter(admin) do
+    with {:ok, source} <- enter(admin),
+         :ok <- if(cost_known?(source), do: :ok, else: {:error, :no_deposit_account}) do
       links = Repo.all(from p in Product, where: not is_nil(p.central_product_id))
       links = Map.new(links, &{&1.central_product_id, &1})
 

@@ -79,7 +79,12 @@ defmodule Release do
     print_rows("Kategori berubah", plan.categories, &"#{category(&1.from)} → #{category(&1.to)}")
     print_rows("Pengecekan sebelum bayar berubah", plan.checks, fn _row -> nil end)
     print_rows("Sedang gangguan di daftar pusat", plan.blocked, fn _row -> nil end)
-    print_rows("Kode ganda, dihapus", plan.dropped, &price(&1.price, "tagihan"))
+
+    print_rows(
+      "Kode ganda, dihapus",
+      plan.dropped,
+      &"#{price(&1.from, "tagihan")} → #{price(&1.to, "tagihan")}"
+    )
   end
 
   defp print_rows(_title, [], _text), do: :ok
@@ -93,6 +98,7 @@ defmodule Release do
   end
 
   defp price(nil, otherwise), do: otherwise
+  defp price(:off, _otherwise), do: "tidak dijual"
   defp price(price, _otherwise), do: format_price(price)
 
   defp category(key), do: Services.categories() |> Map.new() |> Map.get(key, key)

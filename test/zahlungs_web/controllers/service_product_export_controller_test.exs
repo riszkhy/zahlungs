@@ -1,12 +1,14 @@
 defmodule ZahlungsWeb.ServiceProductExportControllerTest do
   use ZahlungsWeb.ConnCase, async: false
 
+  import Ecto.Query, only: [where: 2]
   import Zahlungs.AccountsFixtures
   import Zahlungs.CentralServicesFixtures
   import Zahlungs.ServicesFixtures
   import Zahlungs.StoresFixtures
 
-  alias Zahlungs.Services.CentralCatalog
+  alias Zahlungs.Repo
+  alias Zahlungs.Services.{CentralCatalog, Product}
 
   defp admin do
     {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
@@ -75,6 +77,12 @@ defmodule ZahlungsWeb.ServiceProductExportControllerTest do
     margins = Map.put(fee, "price_rounding", "0")
     {:ok, 2} = CentralCatalog.set_margins(admin, [pulsa.id, bill.id], margins)
     service_product_fixture(%{name: "Pulsa Lama"})
+    deposit_account_fixture()
+
+    # As on a bill typed with 2% before it was linked.
+    Repo.update_all(where(Product, central_product_id: ^bill.id),
+      set: [margin_type: "percent", margin_value: Decimal.new(2)]
+    )
 
     xml = conn |> log_in_user(admin) |> get("/admin/services/export.xlsx") |> sheet()
 
@@ -83,6 +91,7 @@ defmodule ZahlungsWeb.ServiceProductExportControllerTest do
 
     assert xml =~ "<v>11750.00</v>"
     assert xml =~ "<v>3000.00</v>"
+    refute xml =~ "Persen"
     refute xml =~ "Harga usaha"
     refute xml =~ "10400"
   end

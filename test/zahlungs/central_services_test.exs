@@ -316,6 +316,19 @@ defmodule Zahlungs.CentralServicesTest do
       assert Repo.get!(Zahlungs.Services.Product, b3, skip_org_id: true).deleted_at
     end
 
+    test "saved from an old form, are linked as they are now", %{operator: operator} do
+      old_form = central_product_fixture(operator, %{"provider_code" => "N9"})
+      {:ok, _} = CentralServices.update_product(operator, old_form, %{"active" => "false"})
+      org = organization_fixture()
+      in_org(org, fn -> service_product_fixture(%{provider_code: "N9"}) end)
+
+      assert {:ok, %{name: "Baru"}} =
+               CentralServices.update_product(operator, old_form, %{"name" => "Baru"})
+
+      assert {:ok, %{active: false}} = CentralServices.get_product(operator, old_form.id)
+      assert linked(org) == []
+    end
+
     test "are the platform operator's only", %{operator: operator} do
       product = central_product_fixture(operator)
 
@@ -441,6 +454,8 @@ defmodule Zahlungs.CentralServicesTest do
 
       products =
         in_org(org, fn ->
+          deposit_account_fixture()
+
           %{
             pulsa:
               service_product_fixture(%{

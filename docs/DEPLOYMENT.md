@@ -326,7 +326,7 @@ Rincian model dan batasannya ada di `docs/SAAS-multi-pemilik.md`.
    **Tes koneksi** → **Ambil saldo** (tidak memotong saldo). Usaha tanpa akun
    deposit diuji lewat layanan pusat (di atas), dan langkah 9 dan 10 lewat
    `/platform/services/reconcile`.
-3. Super admin memilih akun itu untuk tokonya di halaman yang sama. Admin menambah produk lewat **Cari di daftar SBI**:
+3. Super admin memilih akun itu untuk tokonya di halaman yang sama. Produknya dari daftar di **Layanan pusat**; admin hanya mengatur untung di Produk layanan:
    pulsa nominal terkecil, token PLN 20.000, tagihan PLN (kode `PLN`).
 4. **Cek tagihan** dan **Cek pelanggan** token (tidak memotong saldo).
 5. Satu pulsa kecil → cocokkan SN, potongan saldo, dan callback di log server.
@@ -382,10 +382,14 @@ mereka sebelum atau saat upgrade.
   semua usaha mengikuti daftar pengelola di Layanan pusat lewat kode SBI-nya.
   Admin usaha hanya mengatur untung. **Harga jual bisa berubah**, karena modalnya
   kini harga SBI di daftar pusat. Urutannya:
-  1. Pengelola menekan **Perbarui harga** di Layanan pusat. Kalau daftarnya masih
-     kosong, tidak ada produk yang disambungkan: produk usaha tetap dijual dengan
-     harga terakhirnya, tetapi untungnya tidak bisa diubah sampai pengelola
-     mengisi daftar itu (Salin dari usaha).
+  1. **Masih di versi lama**, pengelola mengisi daftar di Layanan pusat (Salin
+     dari usaha), lalu menekan **Perbarui harga**. Kalau versi di server belum
+     punya halaman Layanan pusat, upgrade dulu ke versi sebelum migrasi ini.
+     Jangan menunda pengisian sampai sesudah upgrade: di versi baru, produk yang
+     ditambah atau disalin langsung diikuti semua usaha yang punya kode itu, tanpa
+     bisa dilihat dulu. Untuk salinan sesudahnya, tekan Perbarui harga segera.
+     Produk yang kodenya tidak ada di daftar tetap dijual dengan harga terakhirnya,
+     tetapi untungnya tidak bisa diubah.
   2. Di server: `git pull`, lalu dengan `MIX_ENV=prod` dan variabel lingkungan
      yang biasa: `mix deps.get --only prod` dan `mix compile`.
   3. **Sebelum** `./build.sh` (skrip itu langsung menjalankan migrasi), lihat
@@ -395,13 +399,20 @@ mereka sebelum atau saat upgrade.
      MIX_ENV=prod mix run --no-start -e "Release.preview_service_products()"
      ```
 
+     Dengan Docker, container baru langsung menjalankan migrasi saat dinyalakan.
+     Jalankan dulu image barunya hanya untuk perintah ini, dengan variabel
+     lingkungan yang sama: `bin/zahlungs eval "Release.preview_service_products()"`.
+
   4. Kalau daftarnya sudah sesuai: build, migrasi, dan restart **berurutan tanpa
      jeda**, di luar jam ramai. Di antara migrasi dan restart, versi lama tidak
      menampilkan produk yang sudah disambungkan di layar Layanan.
 
   Beri tahu admin usaha bahwa menu Produk layanan tidak lagi punya Produk baru,
   Ubah, dan Perbarui dari SBI. Rollback migrasi ini mengembalikan produk seperti
-  semula: nama, kode, dan modal lamanya masih tersimpan.
+  semula: nama, kode, dan modal lamanya masih tersimpan. Kalau perlu kembali ke
+  versi lama, jalankan dulu dengan versi baru
+  `Release.rollback(Zahlungs.Repo, 20261227120000)`; tanpa itu versi lama tidak
+  menampilkan produk yang sudah disambungkan.
 
 ## 10. Rollback
 

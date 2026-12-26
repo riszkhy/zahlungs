@@ -163,7 +163,8 @@ defmodule Zahlungs.Services.ProductLinks do
   blocked, dropped, left}`. `prices` are the products whose price changes (`from`
   nil: not sold now, as the organization is on central services), `checks` those
   the cashier screen asks something else for, `blocked` those the provider can't
-  deliver now by the operator's list, `left` how many have no twin.
+  deliver now by the operator's list, `dropped` the doubles with the price of the
+  one that stays (`to` `:off`: it isn't on sale), `left` how many have no twin.
   """
   def preview do
     centrals = Map.new(Repo.all(from c in Central, where: c.active), &{&1.id, &1})
@@ -183,12 +184,27 @@ defmodule Zahlungs.Services.ProductLinks do
       )
 
     kept = for %{kept: id} = twin when id != nil <- plan, into: %{}, do: {id, twin.central_id}
-    dropped = plan |> Enum.flat_map(& &1.dropped) |> MapSet.new()
+    dropped = for %{dropped: ids} = twin <- plan, id <- ids, into: %{}, do: {id, twin.central_id}
+    links = links()
 
     for %{id: id} = organization <- organizations, products = typed[id] do
       pairs = for p <- products, central_id = kept[p.id], do: {p, centrals[central_id]}
-      told(organization, products, pairs, Enum.filter(products, &(&1.id in dropped)))
+      stays = Map.new(pairs, fn {p, c} -> {c.id, p} end)
+
+      doubles =
+        for p <- products, central_id = dropped[p.id] do
+          {p, stays[central_id] || links[{id, central_id}], centrals[central_id]}
+        end
+
+      told(organization, products, pairs, doubles)
     end
+  end
+
+  # The products linked already, by organization and operator's product.
+  defp links do
+    from(p in Product, where: not is_nil(p.central_product_id))
+    |> Repo.all(skip_org_id: true)
+    |> Map.new(&{{&1.organization_id, &1.central_product_id}, &1})
   end
 
   defp told(organization, products, pairs, dropped) do
@@ -209,7 +225,11 @@ defmodule Zahlungs.Services.ProductLinks do
           do: named(p)
         ),
       blocked: for({p, c} <- pairs, blocked?(c) and not blocked?(p), do: named(p)),
-      dropped: for(p <- dropped, do: named(p, price: price(p))),
+      dropped:
+        for(
+          {p, stays, c} <- dropped,
+          do: named(p, from: price(p), to: price_after(stays, c, organization.source))
+        ),
       left: length(products) - length(pairs) - length(dropped)
     }
   end
@@ -227,6 +247,9 @@ defmodule Zahlungs.Services.ProductLinks do
     {from, to} = {price(product), price(CentralCatalog.fill(product, central, own))}
     if from == nil or Decimal.equal?(from, to), do: [], else: [named(product, from: from, to: to)]
   end
+
+  defp price_after(%{active: false}, _central, _source), do: :off
+  defp price_after(stays, central, source), do: price(CentralCatalog.fill(stays, central, source))
 
   # A bill has no price of its own.
   defp price(product) do

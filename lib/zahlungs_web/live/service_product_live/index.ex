@@ -68,14 +68,14 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
   def handle_event("open", %{"id" => id}, socket) do
     case Enum.find(socket.assigns.offers, &(to_string(&1.central_id) == to_string(id))) do
       nil -> {:noreply, socket}
-      offer -> {:noreply, assign(socket, :popup, popup([offer], values(offer)))}
+      offer -> {:noreply, open_one(socket, offer)}
     end
   end
 
   def handle_event("open_ticked", _params, socket) do
     case Enum.filter(socket.assigns.offers, &(&1.central_id in socket.assigns.ticked)) do
       [] -> {:noreply, put_flash(socket, :error, "Centang produk yang mau diatur dulu.")}
-      [offer] -> {:noreply, assign(socket, :popup, popup([offer], values(offer)))}
+      [offer] -> {:noreply, open_one(socket, offer)}
       offers -> {:noreply, assign(socket, :popup, popup(offers, @blank))}
     end
   end
@@ -173,13 +173,19 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
     filters = [category: category, search: search]
     source = CentralServices.source(admin.organization_id)
 
-    with {:ok, offers} <- CentralCatalog.offers(admin, filters),
-         {:ok, unlinked} <- CentralCatalog.unlinked(admin, filters) do
+    with {:ok, unlinked} <- CentralCatalog.unlinked(admin, filters) do
+      {offers, account?} =
+        case CentralCatalog.offers(admin, filters) do
+          {:ok, offers} -> {offers, true}
+          {:error, :no_deposit_account} -> {[], false}
+        end
+
       ids = MapSet.new(offers, & &1.central_id)
 
       socket
       |> assign(
         offers: offers,
+        account?: account?,
         unlinked: unlinked,
         words: words(source),
         by_hand?: source != "central" and by_hand?()
@@ -216,13 +222,19 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   defp popup(offers, values), do: %{offers: offers, values: values, errors: []}
 
-  defp values(%{product: nil}), do: @blank
+  defp open_one(socket, offer),
+    do: assign(socket, :popup, popup([offer], values(offer, socket.assigns.by_hand?)))
 
-  defp values(%{product: product}) do
+  defp values(%{product: nil}, _by_hand?), do: @blank
+
+  # Of two different fees neither is filled in: saving keeps only one.
+  defp values(%{product: product} = offer, by_hand?) do
+    fee = unless other_fee(offer, by_hand?), do: product.api_extra_fee
+
     %{
       "margin_type" => product.margin_type,
       "margin_value" => AmountInput.show(product.margin_value, product.margin_type),
-      "bill_fee" => AmountInput.show(product.api_extra_fee),
+      "bill_fee" => if(fee, do: AmountInput.show(fee), else: ""),
       "price_rounding" => to_string(product.price_rounding)
     }
   end
@@ -295,14 +307,28 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   defp margin_label(%{margin_value: value}), do: format_price(value)
 
-  # The fee of a bill entered by hand, where it isn't the api fee (a product from
-  # before both were set here).
+  # The fee of a bill entered by hand, where that happens and it isn't the api
+  # fee (a product from before both were set here); else nil.
+  defp other_fee(%{product: %{} = product} = offer, true),
+    do: if(bill?(offer), do: fee_by_hand(product))
+
+  defp other_fee(_offer, _by_hand?), do: nil
+
   defp fee_by_hand(%{margin_type: "percent"} = product),
     do: "#{margin_label(product)} dari tagihan"
 
   defp fee_by_hand(%{margin_value: fee, api_extra_fee: fee_on_api}) do
     unless Decimal.equal?(fee, fee_on_api), do: "#{format_price(fee)} per bulan"
   end
+
+  defp two_fees([offer], by_hand?) do
+    if by_hand = other_fee(offer, by_hand?) do
+      "Sekarang #{format_price(offer.product.api_extra_fee)} per bulan lewat API dan " <>
+        "#{by_hand} yang dicatat manual. Yang Anda isi berlaku untuk keduanya."
+    end
+  end
+
+  defp two_fees(_offers, _by_hand?), do: nil
 
   # What SBI last charged, above the cost shown.
   defp dearer?(%{provider_price: nil}), do: false
@@ -365,7 +391,11 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         />
       </form>
 
-      <p :if={@offers == []} class="mt-6 text-body-md text-on-surface-variant">
+      <p :if={not @account?} class="mt-6 text-body-md text-on-surface-variant">
+        Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs.
+      </p>
+
+      <p :if={@account? and @offers == []} class="mt-6 text-body-md text-on-surface-variant">
         {if @search == "" and @category == "",
           do: "Pengelola belum menyediakan produk layanan.",
           else: "Tidak ada produk yang cocok."}
@@ -483,7 +513,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         </ul>
       </section>
 
-      <.margin_dialog :if={@popup} popup={@popup} words={@words} />
+      <.margin_dialog :if={@popup} popup={@popup} words={@words} by_hand?={@by_hand?} />
     </div>
     """
   end
@@ -501,11 +531,8 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
       <p :if={@offer.product && bill?(@offer)} class="text-title-sm">
         {@words.bill} + {format_price(@offer.product.api_extra_fee)} per bulan
       </p>
-      <p
-        :if={@by_hand? && @offer.product && bill?(@offer) && fee_by_hand(@offer.product)}
-        class="text-body-sm text-on-surface-variant"
-      >
-        Dicatat manual: + {fee_by_hand(@offer.product)}
+      <p :if={other_fee(@offer, @by_hand?)} class="text-body-sm text-on-surface-variant">
+        Dicatat manual: + {other_fee(@offer, @by_hand?)}
       </p>
       <p class="text-body-sm text-on-surface-variant">
         <span :if={not bill?(@offer)} class="whitespace-nowrap">
@@ -536,6 +563,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   attr :popup, :map, required: true
   attr :words, :map, required: true
+  attr :by_hand?, :boolean, required: true
 
   defp margin_dialog(assigns) do
     offers = assigns.popup.offers
@@ -546,7 +574,8 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         errors: assigns.popup.errors,
         fixed?: not Enum.all?(offers, &bill?/1),
         bills?: Enum.any?(offers, &bill?/1),
-        preview: preview(assigns.popup)
+        preview: preview(assigns.popup),
+        two_fees: two_fees(offers, assigns.by_hand?)
       )
 
     ~H"""
@@ -597,6 +626,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
           data-strict
           errors={translate_errors(@errors, :bill_fee)}
         />
+        <p :if={@two_fees} class="text-body-sm text-on-surface-variant">{@two_fees}</p>
         <.md_text_field
           id="margin-rounding"
           type="select"

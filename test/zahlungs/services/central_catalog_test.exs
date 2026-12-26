@@ -7,7 +7,7 @@ defmodule Zahlungs.Services.CentralCatalogTest do
   import Zahlungs.ServicesFixtures
   import Zahlungs.StoresFixtures
 
-  alias Zahlungs.{Accounts, CentralServices, Services}
+  alias Zahlungs.{Accounts, CentralServices, Deposits, Services}
   alias Zahlungs.Services.CentralCatalog
 
   setup do
@@ -87,8 +87,10 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     assert same(price, "106500")
   end
 
-  defp switch(ctx, source),
-    do: {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, source)
+  defp switch(ctx, source) do
+    if source == "own" and Deposits.list_active_accounts() == [], do: deposit_account_fixture()
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, source)
+  end
 
   defp names(opts \\ []), do: opts |> Services.list_products() |> Enum.map(& &1.name)
 
@@ -122,6 +124,21 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     assert names() == ["Data", "pulsa a", "Pulsa B", "Pulsa C"]
     assert names(category: "pulsa") == ["pulsa a", "Pulsa B", "Pulsa C"]
     assert names(category: "pulsa", active: true) == ["pulsa a", "Pulsa B"]
+  end
+
+  test "without an active deposit account the operator's products aren't shown", ctx do
+    central = central_product_fixture(ctx.operator)
+    {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    service_product_fixture(%{name: "Pulsa Lama"})
+
+    account = deposit_account_fixture(%{active: false})
+    assert CentralCatalog.offers(ctx.admin) == {:error, :no_deposit_account}
+    assert names() == ["Pulsa Lama"]
+
+    change_deposit_account(account, %{active: true})
+    assert {:ok, [_]} = CentralCatalog.offers(ctx.admin)
+    assert length(names()) == 2
   end
 
   test "the operator's edit reaches an own account", ctx do

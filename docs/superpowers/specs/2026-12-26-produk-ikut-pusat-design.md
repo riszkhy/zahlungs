@@ -135,3 +135,15 @@ digabung, tanpa mengubah apa pun.
 1. Pengelola menekan Perbarui harga, supaya modal pusat terbaru.
 2. Perintah daftar perubahan harga dijalankan dan diperiksa pemilik.
 3. Migrasi, lalu restart.
+
+## Tambahan setelah pemeriksaan (27 Desember 2026)
+
+- **Usaha tanpa akun deposit yang aktif** (dan tidak di layanan pusat) tidak melihat
+  daftar produk pusat, di halaman maupun di Excel: ia belum pernah melihat harga
+  SBI dari akunnya sendiri, dan kelak bisa menghitung untung pengelola dari harga
+  usahanya. Halamannya menulis bahwa akun depositnya belum ada.
+- **Biaya tagihan yang berbeda** antara API dan catat manual (dari isian lama):
+  popup menyebut keduanya dan mengosongkan kolomnya, supaya menyimpan perubahan
+  lain tidak diam-diam menghapus biaya manualnya.
+- **Daftar perubahan sebelum upgrade** menyebut harga yang menggantikan produk
+  berkode ganda, atau bahwa penggantinya sedang tidak dijual.

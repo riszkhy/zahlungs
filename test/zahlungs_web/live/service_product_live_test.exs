@@ -53,7 +53,7 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
   describe "on own deposit accounts" do
     setup ctx do
       {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
-      :ok
+      %{account: api_account_fixture()}
     end
 
     test "it lists the operator's cost, never harga usaha", ctx do
@@ -80,7 +80,7 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
     end
 
     test "a product is on the cashier's list once its margin is set", ctx do
-      assign_account(default_store(), deposit_account_fixture())
+      assign_account(default_store(), ctx.account)
       Zahlungs.ShiftsFixtures.shift_fixture(ctx.admin, "0")
       cashier = mount_live(ZahlungsWeb.ServiceLive.Index, ctx.admin)
       refute html(cashier) =~ "Pulsa Contoh"
@@ -150,13 +150,12 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
       {:ok, 1} = Services.CentralCatalog.set_margins(ctx.admin, [ctx.bill.id], margins())
       link = where(Services.Product, central_product_id: ^ctx.bill.id)
       Repo.update_all(link, set: [margin_value: Decimal.new("2500")])
-      account = api_account_fixture()
 
       page = Index |> mount_live(ctx.admin) |> text()
       assert page =~ "Total SBI + Rp 3.000 per bulan"
       refute page =~ "Dicatat manual"
 
-      change_deposit_account(account, %{mode: "manual"})
+      change_deposit_account(ctx.account, %{mode: "manual"})
       assert Index |> mount_live(ctx.admin) |> text() =~ "Dicatat manual: + Rp 2.500 per bulan"
       Repo.update_all(link, set: [margin_type: "percent", margin_value: Decimal.new("2")])
       assert Index |> mount_live(ctx.admin) |> text() =~ "Dicatat manual: + 2% dari tagihan"
@@ -165,6 +164,51 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
       {:ok, 1} = Services.CentralCatalog.set_margins(ctx.admin, [ctx.bill.id], margins())
       refute Index |> mount_live(ctx.admin) |> text() =~ "Dicatat manual"
     end
+  end
+
+  test "changing only the rounding never loses another fee by hand", ctx do
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    deposit_account_fixture()
+    {:ok, 1} = Services.CentralCatalog.set_margins(ctx.admin, [ctx.bill.id], margins())
+    link = where(Services.Product, central_product_id: ^ctx.bill.id)
+    Repo.update_all(link, set: [margin_value: Decimal.new("2500"), api_extra_fee: Decimal.new(0)])
+
+    popup = Index |> mount_live(ctx.admin) |> event("open", %{"id" => ctx.bill.id})
+
+    assert text(popup) =~
+             "Sekarang Rp 0 per bulan lewat API dan Rp 2.500 per bulan yang dicatat manual. " <>
+               "Yang Anda isi berlaku untuk keduanya."
+
+    refused = save(popup, %{"price_rounding" => "500"})
+    assert text(refused) =~ "wajib diisi"
+    assert Decimal.equal?(Repo.one!(link).margin_value, 2500)
+
+    saved = save(refused, %{"bill_fee" => "2.500", "price_rounding" => "500"})
+    assert flash(saved, :info) == "Untung Tagihan Contoh disimpan."
+    assert %{margin_value: by_hand, api_extra_fee: on_api} = Repo.one!(link)
+    assert {Decimal.equal?(by_hand, 2500), Decimal.equal?(on_api, 2500)} == {true, true}
+    refute saved |> event("open", %{"id" => ctx.bill.id}) |> text() =~ "Yang Anda isi berlaku"
+  end
+
+  test "without an active deposit account the operator's cost isn't told", %{conn: conn} = ctx do
+    {:ok, 1} = Services.CentralCatalog.set_margins(ctx.admin, [ctx.pulsa.id], margins())
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    service_product_fixture(%{name: "Pulsa Lama"})
+
+    page = Index |> mount_live(ctx.admin) |> text()
+
+    assert page =~
+             "Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs."
+
+    assert page =~ "Pulsa Lama"
+    refute page =~ "Pulsa Contoh"
+    refute page =~ "Pengelola belum menyediakan"
+
+    conn = conn |> log_in_user(ctx.admin) |> get("/admin/services/export.xlsx")
+    {:ok, files} = :zip.unzip(response(conn, 200), [:memory])
+    xml = Map.new(files, fn {n, c} -> {to_string(n), c} end)["xl/worksheets/sheet1.xml"]
+    assert xml =~ "Pulsa Lama"
+    refute xml =~ "Pulsa Contoh"
   end
 
   test "a product turned off by the operator meanwhile isn't saved", ctx do

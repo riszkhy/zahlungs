@@ -256,12 +256,24 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  defp update_locked(product, attrs) do
-    product
-    |> Product.changeset(attrs)
-    |> keep_bill_or_not(product)
-    |> Repo.update(stale_error_field: :name, stale_error_message: "produk ini sudah dihapus")
-    |> linked_or_rollback()
+  # The row as it is now, not as the form was opened: what follows it depends on
+  # its code and on whether it is offered. An organization pricing it waits.
+  defp update_locked(%{id: id} = product, attrs) do
+    case Repo.one(from p in Product, where: p.id == ^id, lock: "FOR UPDATE") do
+      nil ->
+        product
+        |> Product.changeset(attrs)
+        |> Ecto.Changeset.add_error(:name, "produk ini sudah dihapus")
+        |> Map.put(:action, :update)
+        |> Repo.rollback()
+
+      current ->
+        current
+        |> Product.changeset(attrs)
+        |> keep_bill_or_not(current)
+        |> Repo.update()
+        |> linked_or_rollback()
+    end
   end
 
   defp keep_bill_or_not(changeset, product) do
@@ -279,10 +291,7 @@ defmodule Zahlungs.CentralServices do
     end
   end
 
-  # With the product's row locked: an organization pricing it now waits.
   defp priced?(%Product{id: id}) do
-    Repo.one(from p in Product, where: p.id == ^id, select: p.id, lock: "FOR UPDATE")
-
     Repo.exists?(from(l in Services.Product, where: l.central_product_id == ^id),
       skip_org_id: true
     )

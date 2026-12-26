@@ -22,7 +22,9 @@ defmodule Zahlungs.Services.ProductLinksTest do
     clear_central_services()
     operator = superadmin_fixture()
     {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
-    %{operator: operator, admin: admin, org: default_org()}
+    org = default_org()
+    deposit_account_fixture()
+    %{operator: operator, admin: admin, org: org}
   end
 
   # Whatever the shared database has besides these rows isn't linked: the
@@ -84,6 +86,7 @@ defmodule Zahlungs.Services.ProductLinksTest do
 
     theirs =
       in_org(other, fn ->
+        deposit_account_fixture()
         service_product_fixture(%{provider_code: "T10", margin_value: "2000"})
       end)
 
@@ -135,6 +138,13 @@ defmodule Zahlungs.Services.ProductLinksTest do
       central = central(ctx, %{"provider_code" => "T10"})
       margins = %{"margin_type" => "amount", "margin_value" => "900", "price_rounding" => "0"}
       {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins)
+
+      # Told beforehand: 12.000 becomes 11.050, or ends while that one is off sale.
+      assert [%{to: to}, %{to: to}] = preview(ctx.org).dropped
+      assert same(to, 11_050)
+      :ok = CentralCatalog.set_selling(ctx.admin, central.id, false)
+      assert [%{to: :off}, %{to: :off}] = preview(ctx.org).dropped
+      assert capture_io(&Release.preview_service_products/0) =~ "Rp 12.000 → tidak dijual"
 
       assert ProductLinks.link_all() == {:ok, %{linked: 0, dropped: 2}}
       assert [product] = Services.list_products()
@@ -279,8 +289,8 @@ defmodule Zahlungs.Services.ProductLinksTest do
     assert plan.categories == [%{name: "Data B", code: "D20", from: "pulsa", to: "paket_data"}]
     assert plan.checks == [%{name: "Token C", code: "P20"}]
     assert plan.blocked == [%{name: "Pulsa D", code: "G10"}]
-    assert [%{name: "Pulsa A lama", code: "T10", price: price}] = plan.dropped
-    assert same(price, 12_000)
+    assert [%{name: "Pulsa A lama", code: "T10", from: from, to: to}] = plan.dropped
+    assert {same(from, 12_000), same(to, 12_100)} == {true, true}
     assert rows() == before
 
     printed = capture_io(fn -> Release.preview_service_products() end)
