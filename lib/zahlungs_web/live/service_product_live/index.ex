@@ -173,28 +173,31 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
     filters = [category: category, search: search]
     source = CentralServices.source(admin.organization_id)
 
-    with {:ok, unlinked} <- CentralCatalog.unlinked(admin, filters) do
-      {offers, account?} =
-        case CentralCatalog.offers(admin, filters) do
-          {:ok, offers} -> {offers, true}
-          {:error, :no_deposit_account} -> {[], false}
-        end
+    case CentralCatalog.unlinked(admin, filters) do
+      {:ok, unlinked} ->
+        socket
+        |> assign(
+          unlinked: unlinked,
+          words: words(source),
+          by_hand?: source != "central" and by_hand?()
+        )
+        |> put_offers(CentralCatalog.offers(admin, filters))
 
-      ids = MapSet.new(offers, & &1.central_id)
-
-      socket
-      |> assign(
-        offers: offers,
-        account?: account?,
-        unlinked: unlinked,
-        words: words(source),
-        by_hand?: source != "central" and by_hand?()
-      )
-      |> update(:ticked, &MapSet.intersection(&1, ids))
-    else
-      {:error, :not_admin} -> push_navigate(socket, to: ~p"/")
+      {:error, :not_admin} ->
+        push_navigate(socket, to: ~p"/")
     end
   end
+
+  defp put_offers(socket, {:ok, offers}) do
+    ids = MapSet.new(offers, & &1.central_id)
+
+    socket
+    |> assign(offers: offers, account?: true)
+    |> update(:ticked, &MapSet.intersection(&1, ids))
+  end
+
+  defp put_offers(socket, {:error, :no_deposit_account}),
+    do: assign(socket, offers: [], account?: false, ticked: MapSet.new())
 
   # Is a bill's fee ever taken from the margin, as on a bill entered by hand?
   defp by_hand?, do: Enum.any?(Deposits.list_active_accounts(), &(not Deposits.api?(&1)))
@@ -442,25 +445,26 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
             </div>
             <div class="mt-1 flex flex-wrap items-center gap-2">
               <.offer_status product={offer.product} />
-              <span class="flex-1"></span>
-              <.md_button
-                :if={offer.product}
-                variant="text"
-                type="button"
-                phx-click="sell"
-                phx-value-id={offer.central_id}
-                phx-value-on={to_string(not offer.product.active)}
-              >
-                {if offer.product.active, do: "Berhenti jual", else: "Jual lagi"}
-              </.md_button>
-              <.md_button
-                variant="text"
-                type="button"
-                phx-click="open"
-                phx-value-id={offer.central_id}
-              >
-                {if offer.product, do: "Ubah untung", else: "Atur untung"}
-              </.md_button>
+              <div class="ml-auto flex">
+                <.md_button
+                  :if={offer.product}
+                  variant="text"
+                  type="button"
+                  phx-click="sell"
+                  phx-value-id={offer.central_id}
+                  phx-value-on={to_string(not offer.product.active)}
+                >
+                  {if offer.product.active, do: "Berhenti jual", else: "Jual lagi"}
+                </.md_button>
+                <.md_button
+                  variant="text"
+                  type="button"
+                  phx-click="open"
+                  phx-value-id={offer.central_id}
+                >
+                  {if offer.product, do: "Ubah untung", else: "Atur untung"}
+                </.md_button>
+              </div>
             </div>
           </li>
         </ul>
@@ -489,25 +493,26 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
             </div>
             <div class="mt-1 flex flex-wrap items-center gap-2">
               <.offer_status product={product} />
-              <span class="flex-1"></span>
-              <.md_button
-                variant="text"
-                type="button"
-                phx-click="sell_unlinked"
-                phx-value-id={product.id}
-                phx-value-on={to_string(not product.active)}
-              >
-                {if product.active, do: "Berhenti jual", else: "Jual lagi"}
-              </.md_button>
-              <.md_button
-                variant="text"
-                type="button"
-                phx-click="delete_unlinked"
-                phx-value-id={product.id}
-                data-confirm="Hapus produk layanan ini? Transaksi lamanya tetap tersimpan."
-              >
-                Hapus
-              </.md_button>
+              <div class="ml-auto flex">
+                <.md_button
+                  variant="text"
+                  type="button"
+                  phx-click="sell_unlinked"
+                  phx-value-id={product.id}
+                  phx-value-on={to_string(not product.active)}
+                >
+                  {if product.active, do: "Berhenti jual", else: "Jual lagi"}
+                </.md_button>
+                <.md_button
+                  variant="text"
+                  type="button"
+                  phx-click="delete_unlinked"
+                  phx-value-id={product.id}
+                  data-confirm="Hapus produk layanan ini? Transaksi lamanya tetap tersimpan."
+                >
+                  Hapus
+                </.md_button>
+              </div>
             </div>
           </li>
         </ul>
@@ -524,7 +529,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   defp prices(assigns) do
     ~H"""
-    <div class="text-right tabular-nums">
+    <div class="tabular-nums sm:text-right">
       <p :if={@offer.product && not bill?(@offer)} class="text-title-sm">
         Harga jual {format_price(price(@offer))}
       </p>
