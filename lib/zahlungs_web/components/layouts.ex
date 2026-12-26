@@ -85,6 +85,9 @@ defmodule ZahlungsWeb.Layouts do
   defp primary_links(%{role: "superadmin"}), do: platform_links()
   defp primary_links(_user), do: cashier_links()
 
+  defp profile_path(%{role: "superadmin"}), do: ~p"/platform/profile"
+  defp profile_path(_user), do: ~p"/users/settings"
+
   defp platform_links,
     do: [
       {"Organisasi", ~p"/platform/organizations"},
@@ -130,7 +133,7 @@ defmodule ZahlungsWeb.Layouts do
       <div class="mt-auto border-t border-gray-200 px-2 py-3">
         <p class="px-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Akun</p>
         <p class="truncate px-3 py-1 text-sm text-gray-500">{@current_user.email}</p>
-        <.link :if={@current_user.role != "superadmin"} href={~p"/users/settings"} class="drawer-link">
+        <.link href={profile_path(@current_user)} class="drawer-link">
           Profil
         </.link>
         <.form for={%{}} action={~p"/users/log_out"} method="delete">

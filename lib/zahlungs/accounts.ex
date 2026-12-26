@@ -445,6 +445,11 @@ defmodule Zahlungs.Accounts do
 
   ## Session
 
+  @doc "The tokens of everyone signed in as this user, to end what they have open."
+  def list_session_tokens(user) do
+    Repo.all(from t in UserToken.user_and_contexts_query(user, ["session"]), select: t.token)
+  end
+
   @doc """
   Generates a session token.
   """

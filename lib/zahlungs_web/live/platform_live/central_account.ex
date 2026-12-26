@@ -11,10 +11,10 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{CentralServices, Deposits, LocalTime, ServiceWallets}
+  alias Zahlungs.{CentralServices, Deposits, ServiceWallets}
   alias Zahlungs.CentralServices.ProviderBalance
   alias Zahlungs.Services.Provider
-  alias ZahlungsWeb.{AmountInput, WalletLevel}
+  alias ZahlungsWeb.{AmountInput, ProviderBalanceCard, WalletLevel}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -103,9 +103,8 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
     do: {:noreply, socket}
 
   defp refused(message) when is_binary(message), do: message
-  defp refused(:no_account), do: "Isi akun SBI dulu."
-  defp refused(:not_platform_admin), do: "Hanya pengelola yang bisa melakukan ini."
   defp refused(%Ecto.Changeset{errors: [{_field, {message, _opts}} | _]}), do: message
+  defp refused(reason), do: ProviderBalanceCard.refused(reason)
 
   @impl true
   def handle_info(:provider_balance_changed, socket), do: {:noreply, load_balance(socket)}
@@ -123,8 +122,6 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
   end
 
   defp stored?(account, provider), do: account != nil and account.provider == provider
-
-  defp time(at), do: at |> LocalTime.to_local() |> Calendar.strftime("%d %b %Y %H:%M")
 
   @impl true
   def render(assigns) do
@@ -191,37 +188,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
         <.md_button type="submit" phx-disable-with="Menyimpan...">Simpan</.md_button>
       </form>
 
-      <section :if={@status} class="mt-6 max-w-xl rounded-md3-lg bg-surface-container-high p-4">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div id="provider-balance" role="status">
-            <h2 class="text-title-sm text-on-surface-variant">Saldo SBI</h2>
-            <p
-              :if={@status.balance}
-              class={[
-                "mt-1 flex flex-wrap items-center gap-2 text-headline-sm tabular-nums",
-                Decimal.negative?(@status.balance) && "text-error"
-              ]}
-            >
-              {format_price(@status.balance)}
-              <WalletLevel.badge level={@status.level} />
-            </p>
-            <p class="mt-1 text-body-md text-on-surface-variant">
-              {if @status.checked_at, do: "Dicek #{time(@status.checked_at)}", else: "Belum dicek."}
-            </p>
-            <div :if={@status.error} class="mt-2 text-body-md text-error">
-              <p>Pengecekan terakhir gagal: {@status.error}</p>
-              <p>Periksa kredensial dan alamat IP server di SBI.</p>
-            </div>
-          </div>
-          <.md_button
-            variant="outlined"
-            type="button"
-            phx-click="check"
-            phx-disable-with="Menghubungi SBI..."
-          >
-            Cek sekarang
-          </.md_button>
-        </div>
+      <ProviderBalanceCard.card :if={@status} status={@status} class="mt-6 max-w-xl">
         <p class="mt-2 flex flex-wrap items-center text-body-md text-on-surface-variant">
           {WalletLevel.limit_text(@status.limit)}
           <.md_button variant="text" type="button" phx-click="open_limit">Ubah</.md_button>
@@ -235,7 +202,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralAccount do
             Jumlah saldo semua usaha aktif di layanan pusat. Bila lebih besar dari saldo SBI, saldo SBI bisa habis lebih dulu.
           </p>
         </div>
-      </section>
+      </ProviderBalanceCard.card>
 
       <WalletLevel.limit_dialog :if={@limiting} limiting={@limiting} />
     </div>
