@@ -51,6 +51,16 @@ defmodule Zahlungs.BaristaTest do
       assert Sales.get_sale!(store_scope(ctx.store), sale.id).barista_order.number == 1
     end
 
+    test "a cart sent twice takes one number, and shows it again", ctx do
+      payment = %{client_ref: Ecto.UUID.generate()}
+      sale = sell(ctx.cashier, [ctx.kopi], payment)
+
+      assert {:error, {:already_recorded, again}} = create(ctx.cashier, [ctx.kopi], payment)
+      assert again.id == sale.id
+      assert again.barista_order.number == sale.barista_order.number
+      assert sell(ctx.cashier, [ctx.kopi]).barista_order.number == 2
+    end
+
     test "goods alone don't join the queue, in a coffee store or a retail one", ctx do
       water = goods(ctx.store)
       assert sell(ctx.cashier, [water]).barista_order == nil

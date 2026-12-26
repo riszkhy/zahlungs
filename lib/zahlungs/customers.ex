@@ -41,6 +41,9 @@ defmodule Zahlungs.Customers do
   @doc "A customer of the current organization; raises `Ecto.NoResultsError` otherwise."
   def get_customer!(id), do: Repo.get!(Customer, id)
 
+  @doc "`get_customer!/1`, or nil when the organization has no such customer."
+  def get_customer(id), do: Repo.get(Customer, id)
+
   @doc """
   Adds a customer. An admin may set the credit limit; anyone else's customer
   gets none (limit 0), whatever the attrs say.

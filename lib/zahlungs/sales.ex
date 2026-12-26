@@ -30,7 +30,8 @@ defmodule Zahlungs.Sales do
     * `user` - the cashier (`%Accounts.User{}`)
     * `cart` - list of `%{product_id: id, quantity: qty}`; a menu item's line may
       have `option_ids` and a `note`. Equal lines are recorded as one.
-    * `payment` - map with `:amount_paid`, `:discount`, `:tax` (strings/numbers/Decimal)
+    * `payment` - map with `:amount_paid`, `:discount`, `:tax` (strings/numbers/Decimal);
+      `:client_ref` is the cart's key (a UUID), if it has one
 
   Returns `{:ok, sale}` (preloaded with items + products) or one of:
   `{:error, :empty_cart}`, `{:error, :invalid_discount}` (negative or above
@@ -42,6 +43,11 @@ defmodule Zahlungs.Sales do
   `{:error, :transfer_account_required | :transfer_account_off | :transfer_account_changed}` (a transfer
   needs `transfer_account_id`, an active account of the organization, whose
   `Zahlungs.TransferAccounts.label/1` the sale keeps as `transfer_to`).
+
+  **One cart, at most one sale.** A `client_ref` the shift's store already has a
+  sale for gives `{:error, {:already_recorded, sale}}`, that sale preloaded like
+  a new one, and changes nothing: the cart was sent again because the first
+  answer got lost. It is an error so nobody takes it for a new sale.
 
   The sale is recorded on the cashier's open shift, which is looked up and
   locked here (never taken from the caller), so a sale can't land on a closed
@@ -187,6 +193,10 @@ defmodule Zahlungs.Sales do
     Multi.new()
     |> Multi.run(:customer, fn _repo, _changes -> lock_credit_customer(payment) end)
     |> Multi.run(:shift, fn _repo, _changes -> Shifts.lock_current_shift(user) end)
+    # Before the table order, which a recorded cart has already paid.
+    |> Multi.run(:not_recorded, fn _repo, %{shift: shift} ->
+      check_not_recorded(shift.store_id, client_ref(payment))
+    end)
     |> Multi.run(:table_order, fn _repo, _changes ->
       TableOrders.lock_for_sale(user, payment[:table_order_id] || payment["table_order_id"])
     end)
@@ -222,6 +232,7 @@ defmodule Zahlungs.Sales do
           status: "completed",
           shift_id: shift.id,
           store_id: store.id,
+          client_ref: client_ref(payment),
           code: generate_code(store)
         })
       )
@@ -239,15 +250,45 @@ defmodule Zahlungs.Sales do
     # number: the later one runs again (the products, read before, are not).
     |> Repo.retry_transaction()
     |> case do
-      {:ok, %{sale: sale, table_order: order, barista_order: barista_order}} ->
-        if order, do: TableOrders.changed(order.store_id)
-        if barista_order, do: Barista.changed(sale.store_id)
+      {:ok, %{sale: sale} = changes} ->
+        tell_other_screens(changes)
         {:ok, Repo.preload(sale, @shown_with)}
+
+      # The same cart sent twice at once: the later one waited for the shift with
+      # an old view of the sales, and meets the first one's at the unique index.
+      {:error, :sale, %Ecto.Changeset{} = changeset, %{shift: shift}} ->
+        {:error, recorded_meanwhile(shift.store_id, client_ref(payment), changeset)}
 
       {:error, _step, reason, _changes} ->
         {:error, reason}
     end
   end
+
+  defp tell_other_screens(%{sale: sale, table_order: order, barista_order: barista_order}) do
+    if order, do: TableOrders.changed(order.store_id)
+    if barista_order, do: Barista.changed(sale.store_id)
+  end
+
+  defp client_ref(payment), do: payment[:client_ref] || payment["client_ref"]
+
+  defp check_not_recorded(store_id, key) do
+    case recorded(store_id, key) do
+      nil -> {:ok, nil}
+      sale -> {:error, {:already_recorded, sale}}
+    end
+  end
+
+  defp recorded_meanwhile(store_id, key, changeset) do
+    case recorded(store_id, key) do
+      nil -> changeset
+      sale -> {:already_recorded, sale}
+    end
+  end
+
+  defp recorded(_store_id, nil), do: nil
+
+  defp recorded(store_id, key),
+    do: Sale |> Repo.get_by(store_id: store_id, client_ref: key) |> Repo.preload(@shown_with)
 
   # A credit sale's customer, locked as the transaction's first read so the
   # limit check further on sees what another tablet just committed. An id
@@ -708,6 +749,14 @@ defmodule Zahlungs.Sales do
     |> for_store(scope)
     |> Repo.get!(id)
     |> Repo.preload(@shown_with)
+  end
+
+  @doc """
+  The sale made from the cart with this key in the scope's store, preloaded like
+  `create_sale/3`'s, or nil (also without a key or a store).
+  """
+  def get_sale_by_client_ref(%Scope{} = scope, key) do
+    if store_id = Scope.store_id(scope), do: recorded(store_id, key)
   end
 
   @doc "Returns `%{count: integer, total: Decimal}` for sales recorded today (shop-local)."

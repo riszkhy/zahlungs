@@ -19,7 +19,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   alias Zahlungs.TableOrders
   alias ZahlungsWeb.{AmountInput, TransferRefusal}
-  alias ZahlungsWeb.CashierLive.{Cart, OptionPicker}
+  alias ZahlungsWeb.CashierLive.{Cart, CartBackup, OptionPicker}
 
   @transfer_refusals TransferRefusal.reasons()
 
@@ -29,6 +29,9 @@ defmodule ZahlungsWeb.CashierLive do
      socket
      |> assign(page_title: "Cashier", last_sale: nil, last_sale_balance: nil, scanning: false)
      |> assign(:confirming_sale, false)
+     # Until the tablet has said what it kept (restore_cart), nothing is sent to
+     # it: this empty cart would replace the copy.
+     |> assign(cart_synced: false, cart_copy: nil)
      |> assign(credit_query: "", credit_results: [])
      |> assign(:discount_limit, discount_limit(socket.assigns.current_user))
      |> load_methods()
@@ -174,7 +177,10 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp release_table_order(socket), do: socket
 
-  defp release_if_empty(%{assigns: %{cart: []}} = socket), do: release_table_order(socket)
+  # What is rung up next is another cart, also for the recorded sales' keys.
+  defp release_if_empty(%{assigns: %{cart: []}} = socket),
+    do: socket |> assign(:cart_key, Ecto.UUID.generate()) |> release_table_order()
+
   defp release_if_empty(socket), do: socket
 
   # What the sale is told about the money, the account and the table order.
@@ -187,7 +193,8 @@ defmodule ZahlungsWeb.CashierLive do
       transfer_account_id: assigns.transfer_account_id,
       transfer_expected: shown_label(transfer_account(assigns)),
       expected_total: assigns.total,
-      table_order_id: table_order_id(assigns.table_order)
+      table_order_id: table_order_id(assigns.table_order),
+      client_ref: assigns.cart_key
     }
 
     if assigns.payment_method == "credit",
@@ -902,13 +909,11 @@ defmodule ZahlungsWeb.CashierLive do
 
     case Sales.create_sale(socket.assigns.current_user, cart, checkout_payment(socket.assigns)) do
       {:ok, sale} ->
-        {:noreply,
-         socket
-         |> assign(:last_sale, sale)
-         |> assign(:last_sale_balance, sale.customer_id && Customers.balance(sale.customer_id))
-         |> reset_cart()
-         |> push_event("reset_amount_paid", %{})
-         |> put_flash(:info, "Sale #{sale.code} completed.")}
+        {:noreply, socket |> show_sale(sale) |> put_flash(:info, "Sale #{sale.code} completed.")}
+
+      # The first click was recorded, its answer never reached the tablet.
+      {:error, {:already_recorded, sale}} ->
+        {:noreply, already_recorded(socket, cart, sale)}
 
       # The shift was closed elsewhere (e.g. another tab): show the real state.
       {:error, :no_open_shift} ->
@@ -950,6 +955,15 @@ defmodule ZahlungsWeb.CashierLive do
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, error_message(reason))}
     end
+  end
+
+  # The tablet's copy of the cart, sent by a new screen once: after a reload or
+  # a lost connection. Nil when it keeps none. The field of the amount paid is
+  # the hook's own and may show something else than this new screen has.
+  def handle_event("restore_cart", %{"cart" => copy}, socket) do
+    socket = socket |> assign(:cart_synced, true) |> restore_cart(copy)
+
+    {:noreply, push_event(socket, "set_amount_paid_input", %{value: socket.assigns.amount_paid})}
   end
 
   # Tunda: put the cart aside in the shift's store, empty the screen.
@@ -1035,6 +1049,189 @@ defmodule ZahlungsWeb.CashierLive do
   end
 
   ## Cart helpers
+
+  # The receipt of a recorded cart, and an empty one for the next customer.
+  defp show_sale(socket, sale) do
+    socket
+    |> assign(:last_sale, sale)
+    |> assign(:last_sale_balance, sale.customer_id && Customers.balance(sale.customer_id))
+    |> reset_cart()
+    |> push_event("reset_amount_paid", %{})
+  end
+
+  # The tablet's copy follows every change of the cart (see CartBackup).
+  defp save_cart(%{assigns: %{cart_synced: true}} = socket) do
+    case CartBackup.snapshot(socket.assigns) do
+      copy when copy == socket.assigns.cart_copy -> socket
+      copy -> socket |> assign(:cart_copy, copy) |> push_event("cart_saved", copy)
+    end
+  end
+
+  defp save_cart(socket), do: socket
+
+  # A screen that stayed connected, or one already filled again, keeps its cart.
+  # Without a shift there is nothing to restore into.
+  defp restore_cart(%{assigns: %{shift: %Shifts.Shift{} = shift, cart: []}} = socket, copy)
+       when copy != nil do
+    user_id = socket.assigns.current_user.id
+
+    case CartBackup.parse(copy) do
+      :error ->
+        save_cart(socket)
+
+      {:ok, %{user_id: ^user_id} = copy} ->
+        key = cart_key(copy.key)
+        sale = Sales.get_sale_by_client_ref(socket.assigns.sale_scope, key)
+        restore_copy(socket, %{copy | key: key}, sale, copy.shift_id == shift.id)
+
+      {:ok, _another_cashiers} ->
+        socket
+    end
+  end
+
+  defp restore_cart(socket, _copy), do: socket
+
+  # A copy of this cashier's, with the sale its key has (nil: not sold), and
+  # whether it is of the open shift.
+  defp restore_copy(socket, copy, sale, this_shift?) do
+    cond do
+      sale && Cart.sold_as?(copy.items, sale) ->
+        show_recorded(socket, sale, "sudah tercatat")
+
+      not this_shift? ->
+        save_cart(socket)
+
+      sale ->
+        socket = load_table_orders(socket)
+        order = still_taken(socket, copy.table_order_id)
+
+        socket
+        |> refill_cart(%{copy | table_order_id: order && order.id})
+        |> keep_other_cart(sale)
+
+      true ->
+        refill_cart(socket, copy)
+    end
+  end
+
+  defp already_recorded(socket, lines, sale) do
+    if Cart.sold_as?(lines, sale),
+      do: show_recorded(socket, sale, "sudah tercatat sebelumnya"),
+      else: keep_other_cart(socket, sale)
+  end
+
+  defp show_recorded(socket, sale, words) do
+    socket
+    |> show_sale(sale)
+    |> put_flash(:info, "Penjualan #{sale.code} #{words}. Jangan terima pembayaran lagi.")
+  end
+
+  defp cart_key(key) do
+    case Ecto.UUID.cast(key) do
+      {:ok, key} -> key
+      :error -> Ecto.UUID.generate()
+    end
+  end
+
+  # The key was sold with other contents: two screens held one cart, or it was
+  # changed while the first click was still on its way. What is on this screen
+  # wasn't sold, so it stays, as a cart of its own; only the cashier knows
+  # whether the customer still has to pay for it.
+  defp keep_other_cart(socket, sale) do
+    socket = load_table_orders(socket)
+    order = socket.assigns.table_order
+
+    socket
+    |> assign(
+      cart_key: Ecto.UUID.generate(),
+      table_order: still_taken(socket, order && order.id)
+    )
+    |> assign_totals()
+    |> put_flash(
+      :error,
+      "Penjualan #{sale.code} sudah tercatat dari keranjang ini dengan isi berbeda. " <>
+        "Periksa struknya sebelum menerima pembayaran."
+    )
+  end
+
+  # The copy's cart at today's prices, with what changed told to the cashier.
+  defp refill_cart(socket, copy) do
+    products =
+      Catalog.list_products(socket.assigns.sale_scope, ids: Enum.map(copy.items, & &1.product_id))
+
+    {cart, notes} =
+      CartBackup.rebuild(
+        copy.items,
+        Map.new(products, &{&1.id, &1}),
+        option_groups(products),
+        socket.assigns.business_type
+      )
+
+    socket = load_table_orders(socket)
+    order = still_taken(socket, copy.table_order_id)
+
+    cond do
+      copy.table_order_id && is_nil(order) ->
+        socket
+        |> save_cart()
+        |> put_flash(:error, "Pesanan meja ini sudah diproses di kasir lain.")
+
+      cart == [] ->
+        socket
+        |> assign(:table_order, order)
+        |> release_table_order()
+        |> save_cart()
+        |> put_flash(:error, Enum.join(["Keranjang tidak bisa dipulihkan." | notes], " "))
+
+      true ->
+        socket
+        |> assign(
+          cart: cart,
+          cart_key: copy.key,
+          table_order: order,
+          discount: copy.discount,
+          tax: copy.tax,
+          amount_paid: copy.amount_paid
+        )
+        |> restore_method(copy)
+        |> assign_totals()
+        |> put_flash(:info, Enum.join(["Keranjang dipulihkan." | notes], " "))
+    end
+  end
+
+  # The order with this id while this shift still has it, among those loaded.
+  defp still_taken(%{assigns: %{table_orders: orders, shift: shift}}, id),
+    do:
+      Enum.find(orders, &(&1.id == id and &1.status == "taken" and &1.taken_shift_id == shift.id))
+
+  # A method, an account or a customer that is gone is chosen again.
+  defp restore_method(socket, copy) do
+    if List.keymember?(socket.assigns.methods, copy.payment_method, 0) do
+      socket
+      |> assign(
+        payment_method: copy.payment_method,
+        down_payment: copy.down_payment,
+        due_date: copy.due_date || socket.assigns.due_date
+      )
+      |> restore_account(copy.transfer_account_id)
+      |> restore_customer(copy.customer_id)
+    else
+      socket
+    end
+  end
+
+  defp restore_account(socket, id) do
+    if Enum.any?(socket.assigns.transfer_accounts, &(&1.id == id)),
+      do: assign(socket, :transfer_account_id, id),
+      else: socket
+  end
+
+  defp restore_customer(socket, id) do
+    case id && Customers.get_customer(id) do
+      nil -> socket
+      customer -> pick_credit_customer(socket, customer)
+    end
+  end
 
   defp tapped(socket, product) do
     with true <- product.id in socket.assigns.asking,
@@ -1258,6 +1455,8 @@ defmodule ZahlungsWeb.CashierLive do
   defp reset_cart(socket) do
     socket
     |> assign(
+      # One cart, at most one sale: see Sales.create_sale/3.
+      cart_key: Ecto.UUID.generate(),
       table_order: nil,
       picker: nil,
       cart: [],
@@ -1319,6 +1518,7 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp cart_units(cart), do: Enum.reduce(cart, 0, &(&1.quantity + &2))
 
+  # Every change of the cart or its payment ends here.
   defp assign_totals(socket) do
     priced = price_cart(socket.assigns.cart, socket.assigns[:promotions] || [])
     subtotal = cart_subtotal(priced)
@@ -1346,6 +1546,7 @@ defmodule ZahlungsWeb.CashierLive do
           (socket.assigns.payment_method != "transfer" or
              socket.assigns[:transfer_account_id] != nil)
     )
+    |> save_cart()
   end
 
   # Cash must cover the total and may leave change. Non-cash is settled for the
@@ -1583,6 +1784,8 @@ defmodule ZahlungsWeb.CashierLive do
   def render(assigns) do
     ~H"""
     <div id="cashier-beeper" phx-hook="Beeper" class="hidden"></div>
+    <%!-- Keeps a copy of the cart on this tablet (see CartBackup). --%>
+    <div id="cart-keeper" phx-hook="CartKeeper" data-user-id={@current_user.id} class="hidden"></div>
 
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
       <.header>
@@ -1759,7 +1962,12 @@ defmodule ZahlungsWeb.CashierLive do
                 </div>
               </div>
               <div class="flex shrink-0 gap-2">
-                <.md_button variant="tonal" type="button" phx-click={JS.push("take_table_order", value: %{id: order.id})}>
+                <.md_button
+                  variant="tonal"
+                  type="button"
+                  phx-click={JS.push("take_table_order", value: %{id: order.id})}
+                  class="offline-lock"
+                >
                   Ambil
                 </.md_button>
                 <.md_button
@@ -1900,7 +2108,12 @@ defmodule ZahlungsWeb.CashierLive do
                 <p class="text-body-sm text-on-surface-variant">{held_age(held.inserted_at)}</p>
               </div>
               <div class="flex shrink-0 gap-2">
-                <.md_button variant="tonal" type="button" phx-click={JS.push("resume_held", value: %{id: held.id})}>
+                <.md_button
+                  variant="tonal"
+                  type="button"
+                  phx-click={JS.push("resume_held", value: %{id: held.id})}
+                  class="offline-lock"
+                >
                   Lanjutkan
                 </.md_button>
                 <.md_button
@@ -1935,7 +2148,7 @@ defmodule ZahlungsWeb.CashierLive do
               type="button"
               phx-click={JS.push("add", value: %{id: product.id})}
               disabled={not is_nil(unsellable(product, @business_type))}
-              class="md-state group flex min-h-[88px] flex-col justify-start rounded-md3-md bg-surface-container-low p-3 text-left disabled:!opacity-100"
+              class="offline-lock md-state group flex min-h-[88px] flex-col justify-start rounded-md3-md bg-surface-container-low p-3 text-left disabled:!opacity-100"
             >
               <span
                 :if={@business_type == "coffee"}
@@ -2008,7 +2221,7 @@ defmodule ZahlungsWeb.CashierLive do
                     type="button"
                     phx-click={JS.push("edit_line", value: %{id: item.id})}
                     aria-label={"Ubah #{item.name}"}
-                    class={if item.missing == [], do: "-ml-3", else: "mt-1"}
+                    class={["offline-lock", if(item.missing == [], do: "-ml-3", else: "mt-1")]}
                   >
                     Ubah
                   </.md_button>
@@ -2020,7 +2233,7 @@ defmodule ZahlungsWeb.CashierLive do
                       type="button"
                       phx-click={JS.push("dec", value: %{id: item.id})}
                       aria-label="Kurangi"
-                      class="!h-11 !w-11 !px-0"
+                      class="offline-lock !h-11 !w-11 !px-0"
                     >
                       <.md_icon name="minus" />
                     </.md_button>
@@ -2030,7 +2243,7 @@ defmodule ZahlungsWeb.CashierLive do
                       type="button"
                       phx-click={JS.push("inc", value: %{id: item.id})}
                       aria-label="Tambah"
-                      class="!h-11 !w-11 !px-0"
+                      class="offline-lock !h-11 !w-11 !px-0"
                     >
                       <.md_icon name="plus" />
                     </.md_button>
@@ -2045,7 +2258,7 @@ defmodule ZahlungsWeb.CashierLive do
                 <td class="py-2 text-right">
                   <.link
                     phx-click={JS.push("remove", value: %{id: item.id})}
-                    class="text-label-md text-error"
+                    class="offline-lock text-label-md text-error"
                   >
                     remove
                   </.link>
@@ -2092,6 +2305,7 @@ defmodule ZahlungsWeb.CashierLive do
             <div :if={@payment_method == "cash"} class="mt-3">
               <.md_text_field
                 id="amount-paid"
+                value={AmountInput.show(@amount_paid)}
                 label="Amount paid"
                 phx-hook="CurrencyInput"
                 phx-update="ignore"
@@ -2105,7 +2319,11 @@ defmodule ZahlungsWeb.CashierLive do
               role="group"
               aria-label="Nominal cepat"
             >
-              <.md_chip kind="assist" phx-click={JS.push("quick_cash", value: %{amount: "exact"})}>
+              <.md_chip
+                kind="assist"
+                phx-click={JS.push("quick_cash", value: %{amount: "exact"})}
+                class="offline-lock"
+              >
                 Uang pas
               </.md_chip>
               <.md_chip
@@ -2113,6 +2331,7 @@ defmodule ZahlungsWeb.CashierLive do
                 kind="assist"
                 data-quick-cash={amount}
                 phx-click={JS.push("quick_cash", value: %{amount: amount})}
+                class="offline-lock"
               >
                 {format_price(amount)}
               </.md_chip>
@@ -2225,8 +2444,17 @@ defmodule ZahlungsWeb.CashierLive do
               />
             </dl>
 
+            <p class="offline-only mt-4 rounded-md3-md bg-warning-container p-3 text-body-md text-on-warning-container">
+              Keranjang aman di tablet ini. Tunggu tersambung sebelum menerima pembayaran.
+            </p>
+
             <div class="mt-4">
-              <.md_button type="button" phx-click="review_checkout" disabled={not @can_checkout} class="!h-14 w-full">
+              <.md_button
+                type="button"
+                phx-click="review_checkout"
+                disabled={not @can_checkout}
+                class="offline-lock !h-14 w-full"
+              >
                 Complete sale
               </.md_button>
             </div>
@@ -2236,7 +2464,7 @@ defmodule ZahlungsWeb.CashierLive do
               <div class="min-w-0 flex-1">
                 <.md_text_field name="note" maxlength="60" placeholder="Catatan (opsional)" autocomplete="off" />
               </div>
-              <.md_button variant="outlined" type="submit">Tunda</.md_button>
+              <.md_button variant="outlined" type="submit" class="offline-lock">Tunda</.md_button>
             </form>
           </div>
         </.md_sheet>
@@ -2320,7 +2548,12 @@ defmodule ZahlungsWeb.CashierLive do
       <%!-- Batal comes first: the popup focuses it, so a scanner's Enter sells nothing. --%>
       <:actions>
         <.md_button variant="text" type="button" phx-click="cancel_checkout">Batal</.md_button>
-        <.md_button type="button" phx-click="confirm_checkout" phx-disable-with="Menyimpan...">
+        <.md_button
+          type="button"
+          phx-click="confirm_checkout"
+          phx-disable-with="Menyimpan..."
+          class="offline-lock"
+        >
           Ya, selesaikan
         </.md_button>
       </:actions>
