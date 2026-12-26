@@ -142,26 +142,28 @@ defmodule Zahlungs.Accounts.Mfa do
              join: u in assoc(t, :user),
              where: t.user_id == ^user.id and not is_nil(u.mfa_enabled_at)
          ) do
-      nil -> {:error, :not_enabled}
-      totp -> verify_code(totp, digits(code), now)
+      nil ->
+        {:error, :not_enabled}
+
+      # Before either kind: the secret that is lost took the recovery codes along.
+      totp ->
+        with {:ok, secret} <- secret(totp),
+             do: verify_code(totp, secret, digits(code), now)
     end
   end
 
-  defp verify_code(totp, code, now) do
+  defp verify_code(totp, secret, code, now) do
     cond do
-      code =~ ~r/\A[0-9]{6}\z/ -> verify_totp(totp, code, now)
+      code =~ ~r/\A[0-9]{6}\z/ -> verify_totp(totp, secret, code, now)
       byte_size(plain(code)) == 10 -> use_recovery_code(totp.user_id, code)
       true -> {:error, :invalid}
     end
   end
 
-  defp verify_totp(totp, code, now) do
-    with {:ok, secret} <- secret(totp),
-         step when is_integer(step) <- matching_step(secret, code, now) do
-      use_step(totp, step)
-    else
+  defp verify_totp(totp, secret, code, now) do
+    case matching_step(secret, code, now) do
       nil -> {:error, :invalid}
-      error -> error
+      step -> use_step(totp, step)
     end
   end
 

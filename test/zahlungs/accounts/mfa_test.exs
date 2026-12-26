@@ -90,12 +90,14 @@ defmodule Zahlungs.Accounts.MfaTest do
     end
 
     test "never passes when the secret can't be read" do
-      %{user: user, secret: secret} = mfa_fixture(admin_fixture())
+      %{user: user, secret: secret, codes: [code | _]} = mfa_fixture(admin_fixture())
       store_secret(user, "x")
 
       log =
         capture_log(fn ->
           assert Mfa.verify(user, totp(secret)) == {:error, :unreadable}
+          # A changed SECRET_KEY_BASE voids these as well: not "wrong code".
+          assert Mfa.verify(user, code) == {:error, :unreadable}
         end)
 
       assert log =~ "#{user.id}"

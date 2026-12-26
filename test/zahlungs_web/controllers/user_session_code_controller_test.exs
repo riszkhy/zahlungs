@@ -9,7 +9,7 @@ defmodule ZahlungsWeb.UserSessionCodeControllerTest do
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, Organizations, Repo}
-  alias Zahlungs.Accounts.{UserToken, UserTotp}
+  alias Zahlungs.Accounts.{Mfa, UserToken, UserTotp}
   alias ZahlungsWeb.UserAuth
 
   @cookie "_zahlungs_web_user_remember_me"
@@ -179,6 +179,15 @@ defmodule ZahlungsWeb.UserSessionCodeControllerTest do
 
     conn |> get(@code_page) |> assert_sent_back(@too_late)
     conn |> post(@code_page, %{"totp" => totp(secret)}) |> assert_sent_back(@too_late)
+  end
+
+  test "turned off on another device in between: the password is enough again", context do
+    %{conn: conn, user: user, secret: secret} = context
+    waiting = give_password(conn, user)
+    {:ok, _} = Mfa.disable(user)
+
+    waiting |> post(@code_page, %{"totp" => totp(secret)}) |> assert_sent_back(@too_late)
+    assert build_conn() |> give_password(user) |> redirected_to() == "/home"
   end
 
   test "without a login there is no code page", %{conn: conn, secret: secret} do

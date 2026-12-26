@@ -40,6 +40,8 @@ defmodule ZahlungsWeb.UserSessionCodeController do
       |> UserAuth.log_in_verified(user, session_token, login)
     else
       {:blocked, reason} -> conn |> drop() |> to_login(UserAuth.block_message(reason))
+      # Turned off on another device meanwhile: the password is enough again.
+      {:error, :not_enabled} -> conn |> drop() |> too_late()
       {:error, reason} -> page(conn, recovery?, error(reason, recovery?))
       :error -> too_late(conn)
     end

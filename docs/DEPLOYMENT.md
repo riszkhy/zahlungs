@@ -359,8 +359,8 @@ password dan kode dari aplikasi autentikator, atau satu kode cadangan.
 
 - **Jam server harus sinkron (NTP).** Selisih lebih dari sekitar 30 detik membuat
   kode ditolak. Periksa dengan `timedatectl` ("System clock synchronized: yes").
-- **Pemasangan pertama:** cadangkan database, periksa jam, perbarui seperti biasa
-  (satu migrasi, hanya menambah kolom dan tabel). Super admin menyalakannya lebih
+- **Pemasangan pertama:** cadangkan database, periksa jam, lalu perbarui. Pastikan
+  migrasinya **berhasil sebelum aplikasi di-restart** (bagian 10). Super admin menyalakannya lebih
   dulu dan menyimpan kode cadangan di luar HP yang sama, mencoba perintah
   pemulihan di bawah sekali, lalu menyalakannya lagi. Baru beri tahu pemilik toko.
 - **HP dan kode cadangan sama-sama hilang:** telepon dulu nomor yang **sudah
@@ -368,7 +368,10 @@ password dan kode dari aplikasi autentikator, atau satu kode cadangan.
   aplikasi berjalan (dengan `rpc`, bukan `eval`):
 
   ```bash
-  bin/zahlungs rpc 'Release.disable_mfa("pemilik@contoh.test")'
+  # Release langsung di server
+  _build/prod/rel/zahlungs/bin/zahlungs rpc 'Release.disable_mfa("pemilik@contoh.test")'
+  # Docker
+  docker exec zahlungs /app/bin/zahlungs rpc 'Release.disable_mfa("pemilik@contoh.test")'
   ```
 
   2FA akun itu mati, semua sesinya berakhir, dan halamannya yang terbuka ditutup.
@@ -405,6 +408,11 @@ mereka sebelum atau saat upgrade.
   bunyinya menyala, dan atur perangkatnya supaya layar tidak mati sendiri. Muat
   ulang halaman di tablet barista setelah upgrade: halaman yang masih terbuka dari
   versi lama tidak berbunyi untuk pesanan yang masuk selama sambungan putus.
+- **Verifikasi dua langkah** (migrasi `20261227100000`): jalankan migrasinya
+  **sebelum** aplikasi di-restart. Versi baru membaca kolom baru di `users` dan
+  `users_tokens` pada setiap login dan halaman; tanpa kolom itu tidak ada yang
+  bisa login. Tidak ada yang berubah sampai admin atau super admin menyalakannya
+  sendiri dari Profil (bagian 9).
 
 ## 11. Rollback
 
