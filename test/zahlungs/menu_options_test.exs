@@ -359,6 +359,9 @@ defmodule Zahlungs.MenuOptionsTest do
     assert MenuOptions.clean_note(nil) == {:ok, nil}
     assert MenuOptions.clean_note(String.duplicate("a", 100)) == {:ok, String.duplicate("a", 100)}
     assert MenuOptions.clean_note(String.duplicate("a", 101)) == {:error, :note_too_long}
+    # One letter on the screen, 101 characters in the database.
+    accents = "a" <> String.duplicate("\u0301", 100)
+    assert MenuOptions.clean_note(accents) == {:error, :note_too_long}
     assert MenuOptions.clean_note(%{"x" => "y"}) == {:ok, nil}
   end
 end

@@ -3,16 +3,16 @@ defmodule Zahlungs.TableOrders do
   Orders customers send from a table's QR code in a coffee shop (spec
   `docs/superpowers/specs/2026-12-16-pesan-meja-design.md`). Everything comes
   from the token: the table, its store and organization; the customer only
-  gives a name and quantities. Changes are broadcast on
+  gives a name, quantities, options and notes. Changes are broadcast on
   `"table_orders:store:<id>"`.
   """
   import Ecto.Query
 
   alias Zahlungs.Catalog.Product
-  alias Zahlungs.{Catalog, LocalTime, Promotions, Repo, Scope, Shifts, Tables}
+  alias Zahlungs.{Catalog, LocalTime, MenuOptions, Promotions, Repo, Scope, Shifts, Tables}
   alias Zahlungs.Shifts.Shift
   alias Zahlungs.Stores.Store
-  alias Zahlungs.TableOrders.{Item, Order}
+  alias Zahlungs.TableOrders.{Item, ItemOption, Order}
 
   @max_lines 20
   @max_quantity 20
@@ -35,8 +35,10 @@ defmodule Zahlungs.TableOrders do
   end
 
   @doc """
-  The store's active menu items for the order page, each with today's price
-  after promotions (shown only; the sale prices it again).
+  The store's active menu items for the order page: `%{product, groups, price,
+  from?}`. `groups` are the option groups on offer; `price` is today's, after
+  promotions, for the cheapest way to have it, and `from?` says a choice can
+  make it dearer. Shown only; the sale prices it again.
   """
   def menu(store) do
     scope = Scope.for_store(store)
@@ -44,29 +46,48 @@ defmodule Zahlungs.TableOrders do
     products = Catalog.list_products(scope, kind: "menu", active: true)
     promotions = Promotions.active_for(store, LocalTime.today(store))
 
+    groups = products |> Enum.map(& &1.id) |> MenuOptions.groups_for()
+
     products
-    |> Enum.map(&%{product: &1, quantity: 1, unit_price: &1.price})
+    |> Enum.map(fn product ->
+      groups = MenuOptions.offered(groups[product.id] || [])
+      price = Decimal.add(product.price, MenuOptions.cheapest(groups))
+      %{product: product, groups: groups, quantity: 1, unit_price: price}
+    end)
     |> Promotions.apply(promotions)
-    |> Enum.map(&%{product: &1.product, price: Decimal.sub(&1.unit_price, &1.discount)})
+    |> Enum.map(
+      &%{
+        product: &1.product,
+        groups: &1.groups,
+        price: Decimal.sub(&1.unit_price, &1.discount),
+        from?: MenuOptions.dearer?(&1.groups)
+      }
+    )
   end
 
   @doc """
-  Places an order for the table of `token`. `lines` maps product ids to
-  quantities (text or integers); 0 or blank lines are left out.
+  Places an order for the table of `token`. `lines` is a list of
+  `%{product_id, quantity, option_ids, note}` (text or integers, the last two
+  optional) or a map of product ids to quantities.
+
+  A line of 0 is left out, and so is a blank one; but a blank one with a note or
+  an option is `{:quantity_needed, name}` (leave out the defaults nobody chose).
+  The options follow `Zahlungs.MenuOptions.fit/2`: `{:options_changed, name}`,
+  `{:options_missing, name, groups}`.
   """
   def place(token, name, lines) do
     with {:ok, %{table: table, store: store}} <- Tables.get_by_token(token),
          :ok <- enter(store),
          {:ok, name} <- check_name(name),
          {:ok, lines} <- parse_lines(lines),
-         {:ok, products} <- menu_products(lines) do
-      fn -> insert_order(table, store, name, lines, products) end
+         {:ok, lines} <- check_lines(lines) do
+      fn -> insert_order(table, store, name, lines) end
       |> Repo.transaction()
       |> tap(&broadcast_ok/1)
     end
   end
 
-  defp insert_order(table, store, name, lines, products) do
+  defp insert_order(table, store, name, lines) do
     # Shared lock on the store first: a closing till (which locks it for
     # update) either sees this order and cancels it, or this sees it closed.
     Repo.one!(from s in Store, where: s.id == ^store.id, lock: "LOCK IN SHARE MODE")
@@ -86,16 +107,23 @@ defmodule Zahlungs.TableOrders do
         status: "new"
       })
 
-    for {id, quantity} <- lines do
+    for line <- lines do
       Repo.insert!(%Item{
         table_order_id: order.id,
-        product_id: id,
-        name: Map.fetch!(products, id).name,
-        quantity: quantity
+        product_id: line.product.id,
+        name: line.product.name,
+        quantity: line.quantity,
+        note: line.note,
+        options: Enum.map(line.options, &%ItemOption{option_id: &1.id, name: &1.name})
       })
     end
 
-    Repo.preload(order, items: from(i in Item, order_by: i.id))
+    Repo.preload(order, items: items())
+  end
+
+  defp items do
+    options = from(o in ItemOption, order_by: o.id)
+    from(i in Item, order_by: i.id, preload: [options: ^options])
   end
 
   defp enter(store) do
@@ -113,79 +141,119 @@ defmodule Zahlungs.TableOrders do
   defp check_name(name) when is_binary(name) do
     name = String.trim(name)
 
-    if name != "" and String.length(name) <= @max_name,
-      do: {:ok, name},
-      else: {:error, :name_required}
+    # Characters as the database counts them: a letter may be made of several.
+    if name != "" and byte_size(name) <= 4 * @max_name and
+         length(String.codepoints(name)) <= @max_name,
+       do: {:ok, name},
+       else: {:error, :name_required}
   end
 
   defp check_name(_name), do: {:error, :name_required}
 
   defp parse_lines(lines) when is_map(lines) do
-    lines
-    |> Enum.reduce_while([], fn {id, quantity}, acc ->
-      case quantity(quantity) do
-        0 -> {:cont, acc}
-        :invalid -> {:halt, {:error, :invalid_quantity}}
-        q -> {:cont, [{product_id(id), q} | acc]}
-      end
-    end)
-    |> case do
-      {:error, _} = error -> error
-      [] -> {:error, :empty}
-      list when length(list) > @max_lines -> {:error, :too_many_lines}
-      list -> {:ok, Enum.reverse(list)}
+    lines |> Enum.map(fn {id, q} -> %{product_id: id, quantity: q} end) |> parse_lines()
+  end
+
+  defp parse_lines(lines) when is_list(lines) do
+    lines = lines |> Enum.map(&parse_line/1) |> Enum.reject(&(&1.quantity == 0))
+
+    cond do
+      Enum.any?(lines, &(&1.quantity == :invalid)) -> {:error, :invalid_quantity}
+      Enum.count(lines, & &1.quantity) > @max_lines -> {:error, :too_many_lines}
+      true -> {:ok, lines}
     end
   end
 
   defp parse_lines(_lines), do: {:error, :empty}
 
-  defp quantity(nil), do: 0
+  # An option id that isn't one becomes 0, which no menu item has.
+  defp parse_line(line) do
+    %{
+      product_id: whole_id(line.product_id),
+      quantity: quantity(line.quantity),
+      option_ids: Enum.map(line[:option_ids] || [], &(whole_id(&1) || 0)),
+      note: line[:note]
+    }
+  end
+
+  # nil: left blank.
+  defp quantity(nil), do: nil
   defp quantity(q) when is_integer(q) and q >= 0 and q <= @max_quantity, do: q
   defp quantity(q) when is_integer(q), do: :invalid
 
   defp quantity(text) when is_binary(text) do
     case String.trim(text) do
-      "" ->
-        0
-
-      trimmed ->
-        case Integer.parse(trimmed) do
-          {q, ""} -> quantity(q)
-          _ -> :invalid
-        end
+      "" -> nil
+      trimmed -> quantity(whole(trimmed) || :invalid)
     end
   end
 
   defp quantity(_q), do: :invalid
 
-  defp product_id(id) when is_integer(id) and id > 0 and id <= @max_id, do: id
+  defp whole_id(id) when is_integer(id) and id > 0 and id <= @max_id, do: id
 
-  defp product_id(text) when is_binary(text) do
+  defp whole_id(text) when is_binary(text), do: whole_id(whole(text))
+  defp whole_id(_id), do: nil
+
+  # More than 19 digits is no number we take, and slow to read.
+  defp whole(text) when byte_size(text) <= 19 do
     case Integer.parse(text) do
-      {id, ""} -> product_id(id)
+      {number, ""} -> number
       _ -> nil
     end
   end
 
-  defp product_id(_id), do: nil
+  defp whole(_text), do: nil
 
-  # The organization's active menu products, by id; any other id is refused.
-  defp menu_products(lines) do
-    ids = Enum.map(lines, &elem(&1, 0))
+  # The lines with a quantity, as `%{product, quantity, options, note}`; or the
+  # first thing that is wrong.
+  defp check_lines(lines) do
+    products = menu_products(lines)
+    groups = products |> Map.keys() |> MenuOptions.groups_for()
 
-    if Enum.any?(ids, &is_nil/1) or length(Enum.uniq(ids)) != length(ids) do
-      {:error, :not_on_menu}
-    else
-      found =
-        Repo.all(
-          from p in Product,
-            where: p.id in ^ids and p.kind == "menu" and p.active and is_nil(p.deleted_at)
-        )
+    checked =
+      lines
+      |> Enum.map(&check_line(&1, products[&1.product_id], groups[&1.product_id] || []))
+      |> Enum.reject(&is_nil/1)
 
-      if length(found) == length(ids),
-        do: {:ok, Map.new(found, &{&1.id, &1})},
-        else: {:error, :not_on_menu}
+    cond do
+      error = Enum.find(checked, &match?({:error, _}, &1)) -> error
+      checked == [] -> {:error, :empty}
+      true -> {:ok, checked}
     end
+  end
+
+  defp check_line(%{quantity: nil}, nil, _groups), do: nil
+  defp check_line(_line, nil, _groups), do: {:error, :not_on_menu}
+
+  defp check_line(%{quantity: nil} = line, product, _groups) do
+    if line.option_ids != [] or MenuOptions.clean_note(line.note) != {:ok, nil},
+      do: {:error, {:quantity_needed, product.name}}
+  end
+
+  defp check_line(line, product, groups) do
+    fit = MenuOptions.fit(groups, line.option_ids)
+
+    with {:ok, note} <- MenuOptions.clean_note(line.note) do
+      cond do
+        fit.dropped? -> {:error, {:options_changed, product.name}}
+        fit.missing != [] -> {:error, {:options_missing, product.name, fit.missing}}
+        true -> %{product: product, quantity: line.quantity, options: fit.options, note: note}
+      end
+    end
+  end
+
+  # The organization's active menu products among the lines', by id.
+  defp menu_products(lines) do
+    ids = for %{product_id: id} when id != nil <- lines, uniq: true, do: id
+
+    Map.new(
+      Repo.all(
+        from p in Product,
+          where: p.id in ^ids and p.kind == "menu" and p.active and is_nil(p.deleted_at)
+      ),
+      &{&1.id, &1}
+    )
   end
 
   ## At the till
@@ -226,7 +294,7 @@ defmodule Zahlungs.TableOrders do
               o.store_id == ^shift.store_id and
                 (o.status == "new" or (o.status == "taken" and o.taken_by_id == ^user.id)),
             order_by: [asc: o.inserted_at, asc: o.id],
-            preload: [items: ^from(i in Item, order_by: i.id)]
+            preload: [items: ^items()]
         )
     end
   end
@@ -261,7 +329,7 @@ defmodule Zahlungs.TableOrders do
     order
     |> Ecto.Changeset.change(status: "taken", taken_by_id: user.id, taken_shift_id: shift.id)
     |> Repo.update!()
-    |> Repo.preload(items: from(i in Item, order_by: i.id))
+    |> Repo.preload(items: items())
   end
 
   @doc "Puts an order the cashier took back in the queue."
@@ -367,7 +435,7 @@ defmodule Zahlungs.TableOrders do
   end
 
   defp order_id(id) do
-    case product_id(id) do
+    case whole_id(id) do
       nil -> {:error, :not_available}
       id -> {:ok, id}
     end

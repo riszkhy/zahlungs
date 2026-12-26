@@ -1134,9 +1134,9 @@ defmodule ZahlungsWeb.CashierLive do
     {items, %{discount: to_dec(socket.assigns.discount), tax: to_dec(socket.assigns.tax)}}
   end
 
-  # A taken table order into the (empty) cart, at today's prices, a menu item
-  # with its default options (the cashier completes the rest); items no longer
-  # sold are left out. Nothing left: the order goes back to the queue.
+  # A taken table order into the (empty) cart, at today's prices. Items no
+  # longer sold and options no longer there are left out and named. Nothing
+  # left: the order goes back to the queue.
   defp fill_table_order(socket, order) do
     ids = Enum.map(order.items, & &1.product_id)
 
@@ -1147,32 +1147,56 @@ defmodule ZahlungsWeb.CashierLive do
 
     groups = option_groups(Map.values(products))
 
-    cart =
+    lines =
       for item <- order.items,
           product = products[item.product_id],
-          do: default_line(product, item.quantity, groups[product.id] || [])
+          do: ordered_line(product, item, groups[product.id] || [])
+
+    dropped = for {%{name: name}, [_ | _] = lost} <- lines, do: {name, lost}
 
     socket =
       socket
-      |> assign(cart: cart, table_order: order, table_orders_open: false, cart_open: true)
+      |> assign(
+        cart: lines |> Enum.map(&elem(&1, 0)) |> Cart.merge(),
+        table_order: order,
+        table_orders_open: false,
+        cart_open: true
+      )
       |> assign_totals()
 
-    cond do
-      cart == [] ->
-        socket
-        |> release_table_order()
-        |> put_flash(:error, "Menu pesanan ini sudah tidak dijual.")
-
-      length(cart) < length(order.items) ->
-        put_flash(socket, :info, "Sebagian item sudah tidak dijual.")
-
-      true ->
-        socket
+    if lines == [] do
+      socket
+      |> release_table_order()
+      |> put_flash(:error, "Menu pesanan ini sudah tidak dijual.")
+    else
+      gone = if length(lines) < length(order.items), do: "Sebagian item sudah tidak dijual."
+      flash_all(socket, [gone, dropped_message(dropped)])
     end
   end
 
-  defp default_line(product, quantity, groups),
-    do: Cart.line(product, quantity, MenuOptions.fit(groups, MenuOptions.defaults(groups)))
+  # An order item as a cart line, and the names of its options that are gone. An
+  # item without options, as from before its menu item had any, starts with the
+  # defaults.
+  defp ordered_line(product, %{options: []} = item, groups) do
+    fit = MenuOptions.fit(groups, MenuOptions.defaults(groups))
+    {Cart.line(product, item.quantity, fit, item.note), []}
+  end
+
+  defp ordered_line(product, item, groups) do
+    options = Enum.map(item.options, &%{id: &1.option_id, name: &1.name})
+    fit = MenuOptions.fit(groups, Enum.map(options, & &1.id))
+
+    {Cart.line(product, item.quantity, fit, item.note),
+     Cart.lost(%{options: options}, fit.options)}
+  end
+
+  # Several messages in one flash; blank ones are left out.
+  defp flash_all(socket, messages) do
+    case Enum.reject(messages, &(&1 in [nil, ""])) do
+      [] -> socket
+      messages -> put_flash(socket, :info, Enum.join(messages, " "))
+    end
+  end
 
   # A cart that comes back empty brings no discount or tax to the next customer.
   defp fill_cart(socket, %{items: []}), do: socket
@@ -1195,10 +1219,7 @@ defmodule ZahlungsWeb.CashierLive do
     stock = if adjusted > 0, do: "#{adjusted} barang disesuaikan dengan stok."
     dropped = for %{dropped: [_ | _] = names} = item <- items, do: {item.product.name, names}
 
-    case Enum.reject([stock, dropped_message(dropped)], &(&1 in [nil, ""])) do
-      [] -> socket
-      messages -> put_flash(socket, :info, Enum.join(messages, " "))
-    end
+    flash_all(socket, [stock, dropped_message(dropped)])
   end
 
   # A held amount back in its field: empty for none, as the cashier left it.
@@ -1727,7 +1748,15 @@ defmodule ZahlungsWeb.CashierLive do
                 <p class="text-body-sm text-on-surface-variant">
                   {length(order.items)} item · {held_age(order.inserted_at)}
                 </p>
-                <p :for={item <- order.items} class="text-body-sm">{item.quantity}× {item.name}</p>
+                <div :for={item <- order.items} class="text-body-sm">
+                  <p>{item.quantity}× {item.name}</p>
+                  <p
+                    :for={text <- item_choice(item)}
+                    class="break-words pl-4 text-on-surface-variant"
+                  >
+                    {text}
+                  </p>
+                </div>
               </div>
               <div class="flex shrink-0 gap-2">
                 <.md_button variant="tonal" type="button" phx-click={JS.push("take_table_order", value: %{id: order.id})}>

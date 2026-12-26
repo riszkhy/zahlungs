@@ -1,6 +1,6 @@
 # Varian dan catatan menu (kedai kopi, tahap 2) — desain
 
-Tanggal: 2026-12-24 · Status: disetujui · Branch `feat/varian-catatan`
+Tanggal: 2026-12-24 · Status: selesai · Branch `feat/varian-catatan` (kasir), `feat/varian-qr` (halaman QR)
 
 ## Latar belakang
 
@@ -186,7 +186,7 @@ daftar Tunda ikut menghitung tambahan. Baris yang belum lengkap boleh ditunda.
 - Batas tetap: 20 per baris, 20 baris per pesanan, 5 pesanan menunggu per meja.
 - "Mulai" adalah harga menu ditambah pilihan wajib yang termurah dan tersedia.
 - Isian yang punya catatan atau pilihan bukan bawaan tetapi jumlahnya kosong tidak
-  dibuang diam-diam: "Isi jumlah untuk Es Kopi Susu."
+  dibuang diam-diam: "Isi jumlah untuk Es Kopi Susu, atau 0 bila tidak jadi."
 - Server memeriksa pilihan dengan aturan yang sama dengan kasir. Yang kurang
   disebut namanya: "Pilih Ukuran untuk Es Kopi Susu.", dan isian tidak hilang.
 - Panel "Pesanan meja" di kasir menampilkan pilihan dan catatan. Mengambil
@@ -214,7 +214,7 @@ pesanan meja dibuat di bagian kedua; bagian pertama belum memakainya:
 | `product_option_groups` | menu dan grup, unik |
 | `sale_item_options` | baris penjualan, id pilihan (tanpa kunci asing), salinan nama grup, nama, harga, modal |
 | `held_cart_item_options` | baris keranjang Tunda, id pilihan (tanpa kunci asing), salinan nama grup dan nama |
-| `table_order_item_options` | baris pesanan meja, id pilihan (kosong bila dihapus), salinan nama |
+| `table_order_item_options` | baris pesanan meja, id pilihan (tanpa kunci asing), salinan nama |
 
 Kolom `note` (100 huruf) di `sale_items`, `held_cart_items`, dan
 `table_order_items`. `sale_items.unit_price` dan `purchase_price` sudah termasuk

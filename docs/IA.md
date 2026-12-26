@@ -332,10 +332,14 @@ Kelola user (admin):
 ## SaaS (banyak pemilik)
 
 - **/m/:token** (publik, tanpa login): pelanggan kedai kopi memindai QR meja,
-  mengisi nama dan jumlah menu, lalu Kirim pesanan; bayar di kasir. "Kedai sedang
-  tutup" tanpa shift terbuka, "QR ini tidak berlaku" untuk kode yang salah atau
-  meja nonaktif. Di **/cashier** (kedai kopi): chip **Pesanan meja (N)**, Ambil /
-  Tolak, keranjang berlabel "Meja N · Nama", Kembalikan ke antrean.
+  mengisi nama dan jumlah menu, lalu Kirim pesanan; bayar di kasir. Menu yang
+  punya pilihan dibuka dengan Pilih (harga "mulai Rp ..."): pilihan, catatan, dan
+  jumlah; "Tambah dengan pilihan lain" untuk menu yang sama dengan pilihan
+  berbeda. Menu lain punya "Beri catatan". "Kedai sedang tutup" tanpa shift
+  terbuka, "QR ini tidak berlaku" untuk kode yang salah atau meja nonaktif. Di
+  **/cashier** (kedai kopi): chip **Pesanan meja (N)** dengan pilihan dan
+  catatannya, Ambil / Tolak, keranjang berlabel "Meja N · Nama", Kembalikan ke
+  antrean. Pilihan yang sudah tidak ada disebut saat Ambil.
 - **/signup** (tamu): daftar bisnis baru -> organisasi berstatus menunggu,
   "Toko Utama", dan akun pemilik. **/signup/pending**: konfirmasi.
 - **/platform/organizations** (hanya `superadmin`): daftar organisasi + pemilik,

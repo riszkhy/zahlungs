@@ -315,6 +315,22 @@ defmodule Zahlungs.MenuOptions do
   def extra(choices, field) when field in [:price, :cost],
     do: Enum.reduce(choices, Decimal.new(0), &Decimal.add(&2, Map.fetch!(&1, field)))
 
+  @doc "What the cheapest answer to every \"Pilih satu\" group adds to the price."
+  def cheapest(groups) do
+    for(%{kind: "one"} = group <- offered(groups), do: group |> prices() |> Enum.min(Decimal))
+    |> Enum.reduce(Decimal.new(0), &Decimal.add/2)
+  end
+
+  @doc "Whether some choice costs more than `cheapest/1`."
+  def dearer?(groups) do
+    Enum.any?(offered(groups), fn group ->
+      least = if group.kind == "one", do: group |> prices() |> Enum.min(Decimal), else: 0
+      Enum.any?(prices(group), &Decimal.gt?(&1, least))
+    end)
+  end
+
+  defp prices(group), do: Enum.map(group.options, & &1.price)
+
   @doc ~S'The choices as people read them: `"Besar, Extra shot"`.'
   def label(choices), do: Enum.map_join(choices, ", ", & &1.name)
 
@@ -322,11 +338,15 @@ defmodule Zahlungs.MenuOptions do
   def clean_note(text) when is_binary(text) do
     case text |> String.replace(~r/\s+/u, " ") |> String.trim() do
       "" -> {:ok, nil}
-      note -> if String.length(note) > @max_note, do: {:error, :note_too_long}, else: {:ok, note}
+      note -> if too_long?(note), do: {:error, :note_too_long}, else: {:ok, note}
     end
   end
 
   def clean_note(_text), do: {:ok, nil}
+
+  # Characters as the database counts them: a letter may be made of several.
+  defp too_long?(note),
+    do: byte_size(note) > 4 * @max_note or length(String.codepoints(note)) > @max_note
 
   @doc "The longest note."
   def max_note, do: @max_note
