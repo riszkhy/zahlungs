@@ -72,7 +72,7 @@ defmodule ZahlungsWeb.UserSettingsController do
         conn
         |> put_flash(:info, "Password updated successfully.")
         |> put_session(:user_return_to, ~p"/users/settings")
-        |> UserAuth.log_in_user(user)
+        |> UserAuth.renew_login(user)
 
       {:error, changeset} ->
         render(conn, :edit, password_changeset: changeset)

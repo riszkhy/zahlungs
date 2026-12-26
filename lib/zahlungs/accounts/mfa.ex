@@ -104,8 +104,7 @@ defmodule Zahlungs.Accounts.Mfa do
 
         if ended != [] do
           Repo.delete_all(
-            from t in UserToken.user_and_contexts_query(user, ["session"]),
-              where: t.token in ^ended
+            from t in UserToken, where: t.context == "session" and t.token in ^ended
           )
         end
 
@@ -134,8 +133,8 @@ defmodule Zahlungs.Accounts.Mfa do
   ## Checking a code
 
   @doc """
-  Is `code` right, and not used before? Six digits are the app's; anything else
-  is taken as a recovery code. What passes is used up.
+  Is `code` right, and not used before? Six digits are the app's, ten characters
+  a recovery code. What passes is used up.
   """
   def verify(%User{} = user, code, now \\ now()) do
     case Repo.one(
@@ -149,9 +148,11 @@ defmodule Zahlungs.Accounts.Mfa do
   end
 
   defp verify_code(totp, code, now) do
-    if code =~ ~r/\A[0-9]{6}\z/,
-      do: verify_totp(totp, code, now),
-      else: use_recovery_code(totp.user_id, code)
+    cond do
+      code =~ ~r/\A[0-9]{6}\z/ -> verify_totp(totp, code, now)
+      byte_size(plain(code)) == 10 -> use_recovery_code(totp.user_id, code)
+      true -> {:error, :invalid}
+    end
   end
 
   defp verify_totp(totp, code, now) do
@@ -183,9 +184,13 @@ defmodule Zahlungs.Accounts.Mfa do
       from c in UserRecoveryCode,
         where: c.user_id == ^user_id and c.code_hash == ^hash and is_nil(c.used_at)
 
-    case Repo.update_all(query, set: [used_at: NaiveDateTime.utc_now(:second)]) do
-      {1, _} -> {:ok, {:recovery, count_recovery_codes(user_id)}}
-      {0, _} -> {:error, :invalid_recovery}
+    # Looked up first: an update that finds nothing would lock the gap beside it.
+    with %{id: id} <- Repo.one(query),
+         unused = from(c in UserRecoveryCode, where: c.id == ^id and is_nil(c.used_at)),
+         {1, _} <- Repo.update_all(unused, set: [used_at: NaiveDateTime.utc_now(:second)]) do
+      {:ok, {:recovery, count_recovery_codes(user_id)}}
+    else
+      _ -> {:error, :invalid_recovery}
     end
   end
 
@@ -264,9 +269,10 @@ defmodule Zahlungs.Accounts.Mfa do
   end
 
   defp hash_recovery_code(user_id, code) do
-    plain = code |> String.replace("-", "") |> String.upcase()
-    Encryption.mac("#{user_id}:#{plain}", @recovery_salt)
+    Encryption.mac("#{user_id}:#{plain(code)}", @recovery_salt)
   end
+
+  defp plain(code), do: code |> String.replace("-", "") |> String.upcase()
 
   ## A login waiting for its code
 

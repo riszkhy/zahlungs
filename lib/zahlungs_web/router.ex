@@ -62,6 +62,9 @@ defmodule ZahlungsWeb.Router do
     get "/signup/pending", SignupController, :pending
     get "/users/log_in", UserSessionController, :new
     post "/users/log_in", UserSessionController, :create
+    get "/users/log_in/code", UserSessionCodeController, :new
+    post "/users/log_in/code", UserSessionCodeController, :create
+    delete "/users/log_in/code", UserSessionCodeController, :delete
     get "/users/reset_password", UserResetPasswordController, :new
     post "/users/reset_password", UserResetPasswordController, :create
     get "/users/reset_password/:token", UserResetPasswordController, :edit

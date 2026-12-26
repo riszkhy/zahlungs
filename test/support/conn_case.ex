@@ -54,10 +54,11 @@ defmodule ZahlungsWeb.ConnCase do
 
   @doc """
   Logs the given `user` into the `conn`.
-  It returns an updated `conn`.
+  It returns an updated `conn`. `mfa: true` for a session that passed the second
+  login step.
   """
-  def log_in_user(conn, user) do
-    token = Zahlungs.Accounts.generate_user_session_token(user)
+  def log_in_user(conn, user, opts \\ []) do
+    token = Zahlungs.Accounts.generate_user_session_token(user, opts)
 
     conn
     |> Phoenix.ConnTest.init_test_session(%{})

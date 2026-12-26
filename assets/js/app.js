@@ -491,6 +491,19 @@ window.addEventListener("zahlungs:copy", event => {
   })
 })
 
+// A form with data-submit-once goes out once: the answer to a second click
+// would replace the session the first one made. Back restores the page as it was.
+window.addEventListener("submit", event => {
+  const form = event.target
+  if (!form.hasAttribute("data-submit-once")) return
+  if (form._sent) return event.preventDefault()
+  form._sent = true
+})
+
+window.addEventListener("pageshow", () => {
+  document.querySelectorAll("form[data-submit-once]").forEach(form => { form._sent = false })
+})
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 
