@@ -51,6 +51,285 @@ defmodule ZahlungsWeb.ProductLiveTest do
     end
   end
 
+  describe "menu products" do
+    require Phoenix.LiveViewTest
+    alias Zahlungs.Catalog.Product
+
+    defp render_form(product) do
+      Phoenix.LiveViewTest.render_component(ProductLive.FormComponent,
+        id: :new,
+        product: product,
+        action: :new,
+        title: "New Product",
+        scope: store_scope(),
+        patch: "/products"
+      )
+    end
+
+    test "the form offers Barang and Menu" do
+      html = render_form(%Product{})
+      radios = Regex.scan(~r/<input[^>]*name="product\[kind\]"[^>]*>/, html) |> List.flatten()
+
+      assert Enum.any?(radios, &(&1 =~ ~s(value="goods") and &1 =~ "checked"))
+      assert Enum.any?(radios, &(&1 =~ ~s(value="menu")))
+      assert html =~ "Barang (punya stok)"
+      assert html =~ "Menu (tanpa stok)"
+      assert html =~ ~s(name="product[barcode]")
+      assert html =~ ~s(name="product[stock]")
+    end
+
+    test "editing a menu product starts its stock field at 0, not 999" do
+      {:ok, socket} =
+        ProductLive.FormComponent.update(
+          %{
+            id: 1,
+            product: %Product{kind: "menu", stock: Product.menu_max_quantity()},
+            action: :edit,
+            title: "Edit Product",
+            scope: store_scope(),
+            patch: "/products"
+          },
+          %Phoenix.LiveView.Socket{}
+        )
+
+      assert socket.assigns.form[:stock].value == 0
+    end
+
+    test "a menu product has no barcode, consignment or stock fields" do
+      html = render_form(%Product{kind: "menu"})
+
+      refute html =~ ~s(name="product[barcode]")
+      refute html =~ "barcode-scan-toggle"
+      refute html =~ ~s(name="product[consignment]")
+      refute html =~ ~s(name="product[stock]")
+
+      assert html =~
+               "Menu tidak punya stok, barcode, atau titip jual. Foto disarankan untuk tampil di kasir."
+    end
+
+    test "a new product is a menu in a coffee organization, goods in a shop" do
+      admin = admin_fixture()
+      assert mount_live(ProductLive.Index, admin, action: :new).assigns.product.kind == "goods"
+
+      {:ok, _} = Zahlungs.Organizations.set_business_type(admin, "coffee")
+      assert mount_live(ProductLive.Index, admin, action: :new).assigns.product.kind == "menu"
+    end
+
+    test "the list shows Menu and a dash for its stock, and filters by kind" do
+      menu = product_fixture(%{kind: "menu"})
+      goods = product_fixture()
+      socket = mount_live(ProductLive.Index, admin_fixture())
+
+      found = event(socket, "filter", %{"search" => menu.sku})
+      assert ids(found) == [menu.id]
+      [card] = Regex.run(~r/<div[^>]*id="product-card-#{menu.id}".*?<\/div>/s, html(found))
+      assert card =~ "Menu"
+      [table] = Regex.run(~r/<table.*?<\/table>/s, html(found))
+      assert table =~ "Menu"
+      assert table =~ "—"
+      refute html(found) =~ "999"
+
+      both = %{"search" => "", "kind" => "menu"}
+      assert menu.id in ids(event(socket, "filter", both))
+      refute goods.id in ids(event(socket, "filter", both))
+      assert goods.id in ids(event(socket, "filter", %{both | "kind" => "goods"}))
+    end
+
+    test "the Stock column holds the number only" do
+      goods = product_fixture(%{stock: 37})
+
+      found =
+        ProductLive.Index
+        |> mount_live(admin_fixture())
+        |> event("filter", %{"search" => goods.sku})
+
+      [table] = Regex.run(~r/<table.*?<\/table>/s, html(found))
+      assert table =~ "37"
+      refute table =~ "Stock 37"
+    end
+
+    test "in all stores a menu row still shows a dash" do
+      menu = product_fixture(%{kind: "menu"})
+
+      found =
+        ProductLive.Index
+        |> mount_live(admin_fixture(), store: "all")
+        |> event("filter", %{"search" => menu.sku})
+
+      assert ids(found) == [menu.id]
+      refute html(found) =~ "999"
+    end
+  end
+
+  describe "photo" do
+    require Phoenix.LiveViewTest
+    alias Zahlungs.Catalog.Product
+    alias ZahlungsWeb.ProductLive.FormComponent
+
+    defp render_photo_form(product) do
+      Phoenix.LiveViewTest.render_component(FormComponent,
+        id: :new,
+        product: product,
+        action: :edit,
+        title: "Edit Product",
+        scope: store_scope(),
+        patch: "/products"
+      )
+    end
+
+    # The value of the link field (empty when it has none).
+    defp link_value(html) do
+      [input] = Regex.run(~r/<input[^>]*name="product\[image_link\]"[^>]*>/, html)
+
+      case Regex.run(~r/value="([^"]*)"/, input) do
+        [_, value] -> value
+        nil -> ""
+      end
+    end
+
+    # The form component on a bare socket, as the product page mounts it.
+    defp form_socket(product) do
+      {:ok, socket} =
+        FormComponent.update(
+          %{
+            id: product.id,
+            product: product,
+            action: :edit,
+            title: "Edit Product",
+            scope: store_scope(),
+            patch: "/products"
+          },
+          %Phoenix.LiveView.Socket{
+            assigns: %{
+              __changed__: %{},
+              flash: %{},
+              myself: %Phoenix.LiveComponent.CID{cid: 1}
+            }
+          }
+        )
+
+      socket
+    end
+
+    defp save(socket, params) do
+      {:noreply, socket} = FormComponent.handle_event("save", %{"product" => params}, socket)
+      socket
+    end
+
+    test "an unclear price is told and not saved, not read as another" do
+      product = product_fixture(price: Decimal.new("2000"))
+      typed = %{"name" => product.name, "price" => "1500000.00"}
+
+      {:noreply, socket} =
+        FormComponent.handle_event(
+          "validate",
+          %{"product" => typed, "_target" => ["product", "price"]},
+          form_socket(product)
+        )
+
+      told = fn socket ->
+        socket.assigns
+        |> Map.put(:__changed__, nil)
+        |> FormComponent.render()
+        |> Phoenix.LiveViewTest.rendered_to_string()
+      end
+
+      assert told.(socket) =~ "tulis seperti 1.500.000"
+      assert told.(socket) =~ "data-strict"
+
+      socket = save(socket, typed)
+      assert told.(socket) =~ "tulis seperti 1.500.000"
+      assert Decimal.equal?(Catalog.get_product!(store_scope(), product.id).price, 2000)
+
+      save(form_socket(product), %{typed | "price" => "1.500.000,00"})
+      assert Decimal.equal?(Catalog.get_product!(store_scope(), product.id).price, 1_500_000)
+    end
+
+    @jpeg <<0xFF, 0xD8, 0xFF, 0xE0>> <> "jpeg"
+
+    test "a link typed after Hapus foto is kept" do
+      {:ok, product} =
+        Catalog.create_product(store_scope(), %{name: "Kopi foto", price: 1000},
+          photo: {:upload, @jpeg}
+        )
+
+      {:noreply, socket} = FormComponent.handle_event("remove_photo", %{}, form_socket(product))
+      save(socket, %{"name" => product.name, "image_link" => "https://contoh.id/baru.jpg"})
+
+      assert Catalog.get_product!(store_scope(), product.id).image_url ==
+               "https://contoh.id/baru.jpg"
+    end
+
+    test "a photo picked before a failed save is saved with the next one" do
+      {:ok, product} = Catalog.create_product(store_scope(), %{name: "Kopi tanpa foto", price: 1})
+
+      # The picked photo was taken out of the upload by a save that failed.
+      socket = product |> form_socket() |> Phoenix.Component.assign(:pending_photo, @jpeg)
+
+      failed = save(socket, %{"name" => ""})
+      assert failed.assigns.pending_photo == @jpeg
+      assert html_of_form(failed) =~ "Foto yang dipilih belum tersimpan"
+      assert is_nil(Catalog.get_product!(store_scope(), product.id).image_url)
+
+      saved = save(failed, %{"name" => "Kopi dengan foto"})
+      image = Catalog.get_product!(store_scope(), product.id).image_url
+      assert image =~ "/uploads/products/"
+      assert is_nil(saved.assigns.pending_photo)
+    end
+
+    defp html_of_form(socket) do
+      socket.assigns
+      |> FormComponent.render()
+      |> Phoenix.HTML.Safe.to_iodata()
+      |> IO.iodata_to_binary()
+    end
+
+    test "photo_choice picks the upload, then Hapus foto, else nothing" do
+      assert FormComponent.photo_choice(["bytes"], false) == {:upload, "bytes"}
+      assert FormComponent.photo_choice(["bytes"], true) == {:upload, "bytes"}
+      assert FormComponent.photo_choice([], true) == :remove
+      assert FormComponent.photo_choice([], false) == nil
+    end
+
+    test "the form has a photo section with a picker and a link field" do
+      html = render_photo_form(%Product{})
+
+      assert html =~ "Foto"
+      assert html =~ "Pilih foto"
+      assert html =~ "JPG, PNG atau WebP. Dikecilkan otomatis."
+      assert html =~ "atau pakai link gambar"
+
+      [section] = Regex.run(~r/<div[^>]*phx-hook="PhotoResize".*?atau pakai link gambar/s, html)
+
+      [file_input] =
+        Regex.run(~r/<input[^>]*type="file"[^>]*data-phx-upload-ref[^>]*>/, section) ||
+          Regex.run(~r/<input[^>]*data-phx-upload-ref[^>]*type="file"[^>]*>/, section)
+
+      assert file_input =~ ".jpg"
+      assert file_input =~ ".webp"
+
+      refute html =~ ~s(name="product[image_url]")
+      assert link_value(html) == ""
+      refute html =~ "Hapus foto"
+    end
+
+    test "an uploaded photo is shown, can be removed, and leaves the link field empty" do
+      address = "/uploads/products/42/#{String.duplicate("c", 32)}.jpg"
+      html = render_photo_form(%Product{image_url: address})
+
+      assert html =~ ~s(src="#{address}")
+      assert html =~ "Hapus foto"
+      assert link_value(html) == ""
+    end
+
+    test "a product with a link shows it in the link field" do
+      html = render_photo_form(%Product{image_url: "https://contoh.id/es-kopi.jpg"})
+
+      assert link_value(html) == "https://contoh.id/es-kopi.jpg"
+      assert html =~ ~s(src="https://contoh.id/es-kopi.jpg")
+    end
+  end
+
   describe "product list" do
     setup do
       product = product_fixture()
@@ -81,6 +360,32 @@ defmodule ZahlungsWeb.ProductLiveTest do
       assert ids(miss) == []
       assert pushed_events(miss) == [{"beep", %{type: "error"}}]
       assert flash(miss, :error) =~ code
+    end
+
+    test "each product is also a card with its actions, the table only on wide screens",
+         %{socket: socket, product: product} do
+      rendered = socket |> event("filter", %{"search" => product.sku}) |> html()
+
+      assert rendered =~ ~s(class="mt-4 space-y-2 lg:hidden")
+      assert rendered =~ ~s(class="hidden lg:block")
+
+      [_, card] = Regex.run(~r{id="product-card-#{product.id}"[^>]*>(.*?)</div>}s, rendered)
+
+      assert card =~ product.name
+      assert card =~ product.sku
+      assert card =~ "Stock #{product.stock}"
+      assert card =~ ZahlungsWeb.CoreComponents.format_money(product.price)
+      assert card =~ "Active"
+      assert card =~ ~s(href="/products/#{product.id}/edit")
+      assert card =~ "toggle_active"
+      assert card =~ "Deactivate"
+      assert card =~ "delete"
+    end
+
+    test "with no match the cards say so", %{socket: socket} do
+      code = "NO-SUCH-#{System.unique_integer([:positive])}"
+
+      assert socket |> event("filter", %{"search" => code}) |> html() =~ "Tidak ada produk."
     end
 
     test "toggle_active deactivates and reactivates a product",

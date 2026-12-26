@@ -20,7 +20,7 @@ defmodule Zahlungs.MixProject do
   def application do
     [
       mod: {Zahlungs.Application, []},
-      extra_applications: [:logger, :runtime_tools]
+      extra_applications: [:logger, :runtime_tools, :inets, :ssl]
     ]
   end
 
@@ -37,7 +37,7 @@ defmodule Zahlungs.MixProject do
       {:phoenix_ecto, "~> 4.7"},
       {:ecto_sql, "~> 3.14"},
       {:myxql, "~> 0.7"},
-      {:phoenix_html, "~> 4.1.0"},
+      {:phoenix_html, "~> 4.4"},
       {:phoenix_live_reload, "~> 1.5", only: :dev},
       {:phoenix_live_view, "~> 1.0"},
       {:floki, ">= 0.30.0"},
@@ -54,6 +54,7 @@ defmodule Zahlungs.MixProject do
       # Additional packages
 
       {:pbkdf2_elixir, "~> 2.0"},
+      {:eqrcode, "~> 0.2"},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:sobelow, "~> 0.13", only: :dev},
       # Scans deps against the Elixir security advisory DB: `mix deps.audit`.

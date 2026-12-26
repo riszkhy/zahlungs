@@ -14,8 +14,17 @@ defmodule Zahlungs.Stores.Store do
     field :latitude, :float
     field :longitude, :float
     field :active, :boolean, default: true
+    # nil = follow the organization; see Stores.business_type/1.
+    field :business_type, :string
+    # Set only by Zahlungs.Tables.set_count/3, never cast.
+    field :table_count, :integer, default: 0
+    # Set only by Zahlungs.Tables.skip_setup/2, never cast: the admin said
+    # this coffee store takes no table orders, so Home stops suggesting it.
+    field :table_setup_skipped, :boolean, default: false
 
     belongs_to :organization, Zahlungs.Organizations.Organization
+    # The deposit account the store sells PPOB services from (see Zahlungs.Deposits).
+    belongs_to :deposit_account, Zahlungs.Deposits.Account
 
     timestamps()
   end
@@ -31,8 +40,11 @@ defmodule Zahlungs.Stores.Store do
       :utc_offset_hours,
       :latitude,
       :longitude,
-      :active
+      :active,
+      :business_type
     ])
+    |> update_change(:business_type, &blank_to_nil/1)
+    |> validate_inclusion(:business_type, ["retail", "coffee"])
     |> update_change(:code, &(&1 |> String.trim() |> String.upcase()))
     |> validate_required([:name, :code, :utc_offset_hours])
     |> validate_length(:name, max: 160)
@@ -51,6 +63,13 @@ defmodule Zahlungs.Stores.Store do
     |> unique_constraint(:code, name: :stores_organization_id_code_index)
   end
 
+  @doc """
+  Which deposit account the store sells services from (nil: none). Only
+  `Zahlungs.Deposits.Desk` decides it, and checks that it may be this one.
+  """
+  def deposit_account_changeset(store, account_id),
+    do: change(store, deposit_account_id: account_id)
+
   # A latitude without a longitude (or the reverse) is not a location.
   defp validate_coordinates_together(changeset) do
     case {get_field(changeset, :latitude), get_field(changeset, :longitude)} do
@@ -59,4 +78,10 @@ defmodule Zahlungs.Stores.Store do
       _ -> changeset
     end
   end
+
+  defp blank_to_nil(value) when is_binary(value) do
+    if String.trim(value) == "", do: nil, else: value
+  end
+
+  defp blank_to_nil(value), do: value
 end

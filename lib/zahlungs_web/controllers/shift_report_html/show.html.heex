@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{if @shift.status == "open", do: "Laporan X", else: "Laporan Z"} shift #{@shift.id}</title>
+    <.slip_style />
+  </head>
+  <body>
+    <div class="noprint"><button onclick="window.print()">Cetak</button></div>
+
+    <h1>{@shift.store.name}</h1>
+    <p :if={@shift.store.address} class="muted">{@shift.store.address}</p>
+    <p class="c b">
+      {if @shift.status == "open", do: "LAPORAN SEMENTARA (shift masih buka)", else: "LAPORAN TUTUP SHIFT"}
+    </p>
+    <p :if={@shift.status == "open"} class="c">Bukan laporan akhir</p>
+
+    <div class="line"></div>
+    <div class="row"><span>Shift</span><span>#{@shift.id}</span></div>
+    <div class="row"><span>Kasir</span><span>{@shift.user && @shift.user.email}</span></div>
+    <div class="row"><span>Buka</span><span>{local(@shift.opened_at, @shift.store)}</span></div>
+    <div :if={@shift.closed_at} class="row">
+      <span>Tutup</span><span>{local(@shift.closed_at, @shift.store)}</span>
+    </div>
+    <div class="row"><span>Dicetak</span><span>{Calendar.strftime(@printed_at, "%d/%m/%Y %H:%M")}</span></div>
+
+    <.figures report={@report} />
+
+    <div class="line"></div>
+    <div class="row b"><span>Kas seharusnya</span><span>{format_money(@report.expected_cash)}</span></div>
+    <div :if={@shift.status == "closed"} class="row">
+      <span>Kas dihitung</span><span>{format_money(@shift.counted_cash)}</span>
+    </div>
+    <div :if={@shift.status == "closed"} class="row b">
+      <span>Selisih</span><span>{variance_text(@shift.variance)}</span>
+    </div>
+    <p :if={@shift.status == "closed" and @shift.note}>Catatan: {@shift.note}</p>
+
+    <div class="sign">
+      <div>Kasir</div>
+      <div>Supervisor</div>
+    </div>
+  </body>
+</html>

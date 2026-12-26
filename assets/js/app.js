@@ -210,17 +210,30 @@ Hooks.CurrencyInput = {
 // Thousands-separator formatting for a form money field (integer Rupiah). The
 // field keeps its form name, so the formatted value is submitted and the server
 // strips the separators. Server-computed values are pushed back via "money_set".
+// With data-strict, text that dropping non-digits would turn into another amount
+// (a pasted "1.500.000,00" or "1500000.00", a minus) is left for the server to
+// read or refuse.
 Hooks.MoneyInput = {
   mounted() {
     this.fmt()
-    this.el.addEventListener("input", () => this.fmt())
+    this.el.addEventListener("input", e => this.fmt(e.inputType))
     this.handleEvent("money_set", ({ id, value }) => {
       if (id === this.el.id) this.el.value = this.group(String(value).replace(/\D/g, ""))
     })
   },
-  fmt() {
+  fmt(inputType) {
+    if (this.el.dataset.strict !== undefined && this.keep(inputType)) return
     const digits = this.el.value.replace(/\D/g, "")
     this.el.value = digits === "" ? "" : this.group(digits)
+  },
+  // Dots out of place are normal while typing, but not in pasted text; once
+  // kept, that text stays as it is until it reads as an amount again.
+  keep(inputType) {
+    const value = this.el.value.trim()
+    const grouped = /^(\d*|\d{1,3}(\.\d{3})+)$/.test(value)
+    const pasted = inputType === "insertFromPaste" || inputType === "insertFromDrop"
+    this.kept = !grouped && (this.kept || pasted)
+    return this.kept || /[-,]/.test(value)
   },
   group(digits) {
     return digits === "" ? "" : digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".")
@@ -228,6 +241,106 @@ Hooks.MoneyInput = {
 }
 
 // Store form: "use my current location" fills the latitude/longitude inputs.
+// Product photo: the picked image is drawn on a canvas, its longest side at
+// most 800 px, or the hook element's data-max-side (never enlarged), saved as JPEG quality 0.85 and handed to the
+// LiveView upload named in data-upload. If anything fails the original file
+// goes instead; the server checks size and type either way.
+const PHOTO_MAX_SIDE = 800
+
+const shrinkPhoto = (file, maxSide) => new Promise((resolve, reject) => {
+  const url = URL.createObjectURL(file)
+  const img = new Image()
+
+  // What goes wrong in here must settle the promise: a form waits for it.
+  const draw = () => {
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.round(img.width * scale)
+    canvas.height = Math.round(img.height * scale)
+    const ctx = canvas.getContext("2d")
+    // JPEG has no transparency: a white background instead of black.
+    ctx.fillStyle = "#fff"
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    canvas.toBlob(blob => {
+      if (!blob) return reject(new Error("toBlob failed"))
+      resolve(new File([blob], "photo.jpg", {type: "image/jpeg"}))
+    }, "image/jpeg", 0.85)
+  }
+
+  img.onload = () => {
+    URL.revokeObjectURL(url)
+    try { draw() } catch (error) { reject(error) }
+  }
+
+  img.onerror = () => {
+    URL.revokeObjectURL(url)
+    reject(new Error("not an image"))
+  }
+
+  img.src = url
+})
+
+// While a photo is being shrunk its form can't be sent: LiveView only waits for
+// photos it already has, so the form would go without this one. The submit
+// buttons say so (CSS on data-preparing); the marks are set through js(), which
+// keeps them when the server redraws the button meanwhile.
+Hooks.PhotoResize = {
+  mounted() {
+    this.picker = this.el.querySelector("[data-photo-picker]")
+    if (!this.picker) return
+
+    this.preparing = 0
+    this.form = this.el.closest("form")
+
+    this.onSubmit = event => {
+      if (this.preparing === 0) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+
+    this.onPick = () => {
+      const file = this.picker.files && this.picker.files[0]
+      if (!file) return
+
+      this.prepare(1)
+
+      shrinkPhoto(file, Number(this.el.dataset.maxSide) || PHOTO_MAX_SIDE)
+        .catch(() => file)
+        .then(photo => this.upload(this.el.dataset.upload, [photo]))
+        .finally(() => {
+          this.picker.value = ""
+          this.prepare(-1)
+        })
+    }
+
+    this.picker.addEventListener("change", this.onPick)
+    if (this.form) this.form.addEventListener("submit", this.onSubmit, true)
+  },
+
+  prepare(change) {
+    this.preparing += change
+    if (!this.form) return
+
+    // Also the buttons outside the form that name it (form="...").
+    Array.from(this.form.elements).filter(el => el.type === "submit").forEach(button => {
+      if (this.preparing > 0) {
+        this.js().setAttribute(button, "data-preparing", "Menyiapkan foto...")
+        this.js().setAttribute(button, "aria-disabled", "true")
+      } else {
+        this.js().removeAttribute(button, "data-preparing")
+        this.js().removeAttribute(button, "aria-disabled")
+      }
+    })
+  },
+
+  destroyed() {
+    if (!this.picker) return
+    this.picker.removeEventListener("change", this.onPick)
+    if (this.form) this.form.removeEventListener("submit", this.onSubmit, true)
+  }
+}
+
 Hooks.StoreLocation = {
   mounted() {
     this.el.querySelector("[data-use-my-location]").addEventListener("click", () => {
@@ -265,6 +378,68 @@ let liveSocket = new LiveSocket('/live', Socket, {
 topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", info => topbar.show())
 window.addEventListener("phx:page-loading-stop", info => topbar.hide())
+
+// A live navigation swaps the page but not the top bar: mark its link again
+// (the server does it on a full load, Layouts.primary_nav/1).
+window.addEventListener("phx:page-loading-stop", () => {
+  const here = window.location.pathname
+
+  document.querySelectorAll("#primary-nav a").forEach(link => {
+    const path = link.pathname
+    if (here === path || here.startsWith(path + "/")) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
+  })
+})
+
+// Copy button (JS.dispatch("zahlungs:copy") on an element with data-copy):
+// puts the value on the clipboard and shows a check mark for a moment.
+// navigator.clipboard needs a secure context (HTTPS or localhost); on plain
+// HTTP in the shop's LAN fall back to a hidden textarea + execCommand.
+const CHECK_PATH = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
+
+const copyText = text => {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text)
+  }
+
+  return new Promise((resolve, reject) => {
+    const area = document.createElement("textarea")
+    area.value = text
+    area.setAttribute("readonly", "")
+    area.style.position = "fixed"
+    area.style.opacity = "0"
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand("copy")
+    document.body.removeChild(area)
+    ok ? resolve() : reject(new Error("copy failed"))
+  })
+}
+
+window.addEventListener("zahlungs:copy", event => {
+  const button = event.target
+  const value = button.dataset.copy
+  if (!value) return
+
+  copyText(value).then(() => {
+    const path = button.querySelector("svg path")
+    const original = path && path.getAttribute("d")
+    const title = button.getAttribute("title")
+
+    if (path) path.setAttribute("d", CHECK_PATH)
+    button.setAttribute("title", "Tersalin")
+    button.classList.add("text-primary")
+
+    clearTimeout(button._copyTimer)
+    button._copyTimer = setTimeout(() => {
+      if (path && original) path.setAttribute("d", original)
+      button.setAttribute("title", title === "Tersalin" ? "Salin nomor" : title)
+      button.classList.remove("text-primary")
+    }, 1500)
+  }).catch(() => {
+    button.setAttribute("title", "Gagal menyalin")
+  })
+})
 
 // connect if there are any LiveViews on the page
 liveSocket.connect()

@@ -15,6 +15,10 @@ config :zahlungs,
 # times are shown. See Zahlungs.LocalTime.
 config :zahlungs, :utc_offset_hours, 7
 
+# Where uploaded product photos are kept (Zahlungs.Catalog.Photos). Dev keeps
+# them in uploads/ at the project root (gitignored); prod reads UPLOADS_DIR.
+config :zahlungs, :uploads_dir, Path.expand("../uploads", __DIR__)
+
 # Configures the endpoint
 config :zahlungs, ZahlungsWeb.Endpoint,
   url: [host: "localhost"],
@@ -70,6 +74,30 @@ config :logger, :console,
 config :phoenix, :json_library, Jason
 
 config :zahlungs, :env, Mix.env()
+
+# Kept out of the logs: provider credentials too, whatever their names.
+config :phoenix, :filter_parameters, ["password", "credentials"]
+
+# PPOB providers an account may pick (Zahlungs.Services.Provider). The fake
+# one is for trying the flow; prod.exs leaves only real vendors.
+config :zahlungs, :provider_adapters, %{
+  "sbi" => Zahlungs.Services.Provider.Sbi,
+  "fake" => Zahlungs.Services.Provider.Fake
+}
+
+# Smart Biller Indonesia (HTTPS JSON API with signed requests).
+config :zahlungs, Zahlungs.Services.Provider.Sbi,
+  base_url: "https://apisbi.mesinr1.com/V1",
+  client: Zahlungs.Services.Provider.Sbi.Client,
+  callback_ips: ["183.91.82.154"],
+  # SBI's public price list (moved in 2026-10 from api.billerindonesia.com).
+  pricelist_url: "https://bo.smartbiller.co.id/v1/public/h2h-umum/json"
+
+# Where the landing page (`/`) tells visitors to reach us. `whatsapp` is the
+# number in international form without the plus sign.
+config :zahlungs, :contact,
+  email: "riszkhy@gmail.com",
+  whatsapp: "628978844555"
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

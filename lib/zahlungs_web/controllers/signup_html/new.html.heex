@@ -8,6 +8,34 @@
     <small>{@error_message}</small>
   </div>
 
+  <fieldset class="mt-2">
+    <legend class="block text-sm font-semibold leading-6 text-zinc-800">Jenis usaha</legend>
+    <div class="mt-2 grid grid-cols-2 gap-3">
+      <label
+        :for={{value, title, hint} <- [
+          {"retail", "Toko", "Barang berstok, scan barcode"},
+          {"coffee", "Kedai kopi", "Menu racikan, bayar di kasir"}
+        ]}
+        class="flex cursor-pointer gap-2 rounded-lg border border-zinc-300 p-3 has-[:checked]:border-zinc-900 has-[:checked]:bg-zinc-50"
+      >
+        <input
+          type="radio"
+          name="signup[business_type]"
+          value={value}
+          checked={(f[:business_type].value || "retail") == value}
+          class="mt-1"
+        />
+        <span>
+          <span class="block text-sm font-semibold">{title}</span>
+          <span class="block text-xs text-zinc-500">{hint}</span>
+        </span>
+      </label>
+    </div>
+    <p class="mt-1 text-xs text-zinc-500">
+      Berlaku untuk semua cabang. Bisa diubah per cabang nanti.
+    </p>
+  </fieldset>
+
   <.input field={f[:business_name]} type="text" label="Nama bisnis / toko" required />
   <.input field={f[:phone]} type="text" label="Nomor telepon" />
   <.input field={f[:name]} type="text" label="Nama Anda" required />

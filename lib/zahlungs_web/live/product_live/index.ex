@@ -14,7 +14,8 @@ defmodule ZahlungsWeb.ProductLive.Index do
   def mount(_params, _session, socket) do
     {:ok,
      socket
-     |> assign(search: "", category_id: "", active_filter: "", scanning: false)
+     |> assign(search: "", category_id: "", active_filter: "", kind_filter: "", scanning: false)
+     |> assign(:menu_options?, Zahlungs.Stores.any_coffee?())
      |> assign(page: 1, per_page: @per_page)
      |> assign(:category_options, Catalog.category_options())
      |> load_products()}
@@ -34,7 +35,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
   defp apply_action(socket, :new, _params) do
     socket
     |> assign(:page_title, "New Product")
-    |> assign(:product, %Product{})
+    |> assign(:product, %Product{kind: default_kind(socket.assigns.current_user)})
   end
 
   defp apply_action(socket, :edit, %{"id" => id}) do
@@ -51,6 +52,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
        search: search,
        category_id: params["category_id"] || "",
        active_filter: params["active"] || "",
+       kind_filter: params["kind"] || "",
        page: 1
      )
      |> load_products()}
@@ -130,7 +132,8 @@ defmodule ZahlungsWeb.ProductLive.Index do
     filters = [
       search: socket.assigns.search,
       category_id: parse_category(socket.assigns.category_id),
-      active: parse_active(socket.assigns.active_filter)
+      active: parse_active(socket.assigns.active_filter),
+      kind: socket.assigns.kind_filter
     ]
 
     total = Catalog.count_products(scope, filters)
@@ -145,6 +148,17 @@ defmodule ZahlungsWeb.ProductLive.Index do
 
     assign(socket, products: products, total: total, total_pages: total_pages, page: page)
   end
+
+  # A coffee shop mostly adds menu items, a shop goods.
+  defp default_kind(user) do
+    if Zahlungs.Organizations.business_type(user.organization_id) == "coffee",
+      do: "menu",
+      else: "goods"
+  end
+
+  # A menu product has no stock: its "stock" is only the cap on a sale line.
+  defp stock_text(%Product{kind: "menu"}), do: "Menu · —"
+  defp stock_text(product), do: "Stock #{product.stock}"
 
   # The page buttons use JS.push, which sends the page as a JSON number.
   defp to_int(n) when is_integer(n), do: n
@@ -171,6 +185,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
       <:subtitle>Kelola produk (khusus admin)</:subtitle>
       <:actions>
         <.link patch={~p"/categories"} class="btn btn-sm btn-link">Categories</.link>
+        <.link :if={@menu_options?} navigate={~p"/products/options"} class="btn btn-sm btn-link">Pilihan menu</.link>
         <.link patch={~p"/products/new"}>
           <.button>New Product</.button>
         </.link>
@@ -179,7 +194,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
 
     <div id="products-beeper" phx-hook="Beeper" class="hidden"></div>
 
-    <form phx-change="filter" phx-submit="scan" class="mt-6 flex flex-wrap gap-3 items-end">
+    <form phx-change="filter" phx-submit="scan" class="mt-6 flex flex-wrap gap-3 items-center">
       <input
         type="text"
         name="search"
@@ -200,6 +215,11 @@ defmodule ZahlungsWeb.ProductLive.Index do
         <option value="true" selected={@active_filter == "true"}>Active</option>
         <option value="false" selected={@active_filter == "false"}>Inactive</option>
       </select>
+      <select name="kind" class="form-control max-w-[10rem]">
+        <option value="" selected={@kind_filter == ""}>Barang dan menu</option>
+        <option value="goods" selected={@kind_filter == "goods"}>Barang</option>
+        <option value="menu" selected={@kind_filter == "menu"}>Menu</option>
+      </select>
       <button type="button" phx-click="toggle_scan" class="text-sm text-blue-600 hover:underline">
         {if @scanning, do: "■ Stop camera", else: "📷 Scan barcode"}
       </button>
@@ -218,17 +238,46 @@ defmodule ZahlungsWeb.ProductLive.Index do
       <p data-scan-status class="mt-1 text-xs text-gray-400">Point the camera at a barcode.</p>
     </div>
 
+    <%!-- Below landscape-tablet width a row doesn't fit: one card per product, its actions in reach. --%>
+    <div class="mt-4 space-y-2 lg:hidden">
+      <div :for={product <- @products} id={"product-card-#{product.id}"} class="list-card flex-wrap">
+        <span class="min-w-0 flex-1">
+          <span class="block font-medium">{product.name}</span>
+          <span class="block text-xs text-gray-500">
+            {product.sku}
+            <span :if={product.category}>· {product.category.name}</span>
+            · {stock_text(product)}
+          </span>
+        </span>
+        <span class="text-right">
+          <span class="block font-semibold">{format_money(product.price)}</span>
+          <.active_status product={product} />
+        </span>
+        <span class="flex w-full flex-wrap gap-2">
+          <.link patch={~p"/products/#{product}/edit"} class="chip">Edit</.link>
+          <.link phx-click={JS.push("toggle_active", value: %{id: product.id})} class="chip">
+            {if product.active, do: "Deactivate", else: "Activate"}
+          </.link>
+          <.link
+            phx-click={JS.push("delete", value: %{id: product.id})}
+            data-confirm="Delete this product? It will be hidden but kept for history."
+            class="chip"
+          >
+            Delete
+          </.link>
+        </span>
+      </div>
+      <p :if={@products == []} class="text-sm text-gray-500">Tidak ada produk.</p>
+    </div>
+
+    <div class="hidden lg:block">
     <.table id="products" rows={@products}>
       <:col :let={product} label="SKU">{product.sku}</:col>
       <:col :let={product} label="Name">{product.name}</:col>
       <:col :let={product} label="Category">{product.category && product.category.name}</:col>
       <:col :let={product} label="Price">{format_money(product.price)}</:col>
-      <:col :let={product} label="Stock">{product.stock}</:col>
-      <:col :let={product} label="Status">
-        <span class={if product.active, do: "text-green-600", else: "text-gray-400"}>
-          {if product.active, do: "Active", else: "Inactive"}
-        </span>
-      </:col>
+      <:col :let={product} label="Stock">{if product.kind == "menu", do: stock_text(product), else: product.stock}</:col>
+      <:col :let={product} label="Status"><.active_status product={product} /></:col>
       <:action :let={product}>
         <.link patch={~p"/products/#{product}/edit"}>Edit</.link>
       </:action>
@@ -246,6 +295,7 @@ defmodule ZahlungsWeb.ProductLive.Index do
         </.link>
       </:action>
     </.table>
+    </div>
 
     <.pagination page={@page} per_page={@per_page} total={@total} noun="produk" />
 
@@ -265,6 +315,14 @@ defmodule ZahlungsWeb.ProductLive.Index do
         patch={~p"/products"}
       />
     </.modal>
+    """
+  end
+
+  defp active_status(assigns) do
+    ~H"""
+    <span class={if @product.active, do: "text-green-600", else: "text-gray-400"}>
+      {if @product.active, do: "Active", else: "Inactive"}
+    </span>
     """
   end
 end

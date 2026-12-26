@@ -28,7 +28,7 @@ Status: diimplementasikan di branch `feat/saas-multi-owner`.
 
 | Role | Milik | Bisa apa |
 | --- | --- | --- |
-| `superadmin` | tidak ada organisasi | Hanya `/platform`: meninjau organisasi, mencatat tagihan |
+| `superadmin` | tidak ada organisasi | Hanya `/platform`: meninjau organisasi, mencatat tagihan, memantau keadaan toko, mengisi saldo usaha, menyusun layanan pusat |
 | `admin` | satu organisasi | Semua toko organisasinya (pendaftar pertama = pemilik) |
 | `cashier` | satu toko | Berjualan di tokonya |
 
@@ -60,6 +60,65 @@ login pemilik saat pending/rejected/suspended → ditolak dengan pesan yang sesu
            pendaftar baru (halaman tidak perlu dimuat ulang)
 penangguhan → sesi yang sedang terbuka berakhir pada request berikutnya
 ```
+
+## Monitoring
+
+`/platform/monitoring` (hanya super admin) membaca semua organisasi lewat
+`Zahlungs.Monitoring`, dihitung saat halaman dibuka, tanpa menulis apa pun dan
+tanpa memanggil provider. Yang terlihat oleh operator: keaktifan, total omzet dan
+jumlah transaksi tiap toko, keadaan tagihan, jumlah layanan bermasalah, dan saldo
+perkiraan akun deposit. Isi transaksi, data pelanggan, kredensial, nama kasir, dan
+rincian login tidak dibaca.
+
+Halaman publik belum punya ketentuan atau kebijakan privasi yang menyebutkan bahwa
+operator melihat omzet toko. Sebaiknya pemilik toko diberi tahu sebelum fitur ini
+dipakai di produksi.
+
+## Saldo usaha
+
+Setiap usaha punya saldo layanan yang dibayar di muka ke pengelola
+(`Zahlungs.ServiceWallets`). Super admin menambah dan mengoreksinya di
+`/platform/balances`; admin usaha hanya melihat saldo dan mutasi usahanya sendiri
+di `/admin/service-balance`. Mutasi tidak bisa diubah atau dihapus; kesalahan
+dibetulkan dengan koreksi beralasan. Penjualan layanan memotong saldo ini
+hanya untuk usaha yang memakai layanan pusat (di bawah); usaha lain tetap
+memakai akun depositnya sendiri.
+
+Akun deposit milik usaha hanya diubah super admin, di
+`/platform/balances/:id/deposits` (`Zahlungs.Deposits.Desk`), termasuk akun yang
+dipakai tiap toko. Akun baru tidak bisa dibuat lagi: usaha yang tidak punya akun
+baru bisa menjual layanan setelah dipindahkan ke layanan pusat. Admin usaha tetap
+mencatat isi ulang, mencocokkan saldo, dan meninjau transaksi di akun yang ada.
+
+Admin usaha bisa mengajukan isi saldo dengan foto bukti transfer
+(`Zahlungs.TopupRequests`); saldo baru bertambah setelah super admin menyetujui.
+Pengajuan tertutup selama tidak ada rekening aktif di `/platform/balances/account`.
+Bukti hanya bisa dibuka admin usaha itu dan super admin.
+
+**Layanan pusat** (`/platform/services`, `Zahlungs.CentralServices`) adalah akun
+SBI dan daftar produk milik pengelola untuk semua usaha. Tabelnya tanpa
+`organization_id`, jadi setiap fungsinya memeriksa peran superadmin di database.
+
+
+Super admin memindahkan usaha satu per satu ke layanan pusat di
+`/platform/balances/:id` (`organizations.service_source`), dan bisa
+mengembalikannya; produk dan akun deposit milik usaha tetap tersimpan. Setelah
+pindah, admin usaha mengatur untungnya sendiri di `/admin/services/central`, dan
+tiap layanan memotong Saldo usaha sebesar harga usaha, dikembalikan sekali bila
+gagal. Layanan yang masih diproses selesai lewat akun yang mengirimnya.
+
+Yang tidak pernah terlihat oleh usaha: modal dan biaya sebenarnya dari SBI,
+untung pengelola, dan pesan asli SBI (bisa memuat saldo akun pusat).
+
+Koreksi, tinjauan, penandaan manual, dan rekonsiliasi layanan pusat dilakukan
+super admin di `/platform/services/transactions` dan
+`/platform/services/reconcile` (`Zahlungs.Services.CentralDesk`), dan Saldo usaha
+mengikuti setiap perubahan status. Usaha membaca alasannya dengan sebutan
+"pengelola Zahlungs". Untung pengelola dibaca di `/platform/services/profit`
+(`Zahlungs.Services.CentralProfit`), dan usaha yang saldonya menipis ditandai di
+`/platform/balances` menurut batasnya sendiri
+(`organizations.low_balance_limit`). **Jangan pindahkan usaha sungguhan sebelum SBI memastikan**
+penjualan ulang lewat satu akun boleh.
 
 ## Menjalankan
 

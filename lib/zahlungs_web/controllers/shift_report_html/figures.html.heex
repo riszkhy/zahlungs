@@ -1,0 +1,73 @@
+  <h2>Penjualan</h2>
+  <div class="row"><span>Transaksi</span><span>{@report.transactions}</span></div>
+  <div class="row"><span>Penjualan kotor</span><span>{format_money(@report.gross)}</span></div>
+  <div class="row"><span>Promo</span><span>-{format_money(@report.promo_discount)}</span></div>
+  <div class="row"><span>Diskon</span><span>-{format_money(@report.manual_discount)}</span></div>
+  <div class="row"><span>Pajak</span><span>+{format_money(@report.tax)}</span></div>
+  <div class="row b"><span>Penjualan bersih</span><span>{format_money(@report.net)}</span></div>
+
+  <h2 :if={@report.by_method != []}>Per metode bayar</h2>
+  <div :for={{method, total} <- @report.by_method} class="row">
+    <span>{payment_method_label(method)}</span><span>{format_money(total)}</span>
+  </div>
+  <div :if={Decimal.gt?(@report.credit_total, 0)} class="row sub">
+    <span>uang muka tunai</span><span>{format_money(@report.credit_down_payment)}</span>
+  </div>
+
+  <h2 :if={@report.transfers != []}>Transfer per rekening</h2>
+  <p :if={@report.transfers != []} class="sub">penjualan, layanan, pelunasan</p>
+  <div :for={{account, total} <- @report.transfers}>
+    <div>{account}</div>
+    <div class="row"><span></span><span>{format_money(total)}</span></div>
+  </div>
+
+  <h2 :if={@report.returns.count > 0 or @report.voids.count > 0}>Retur / void</h2>
+  <div :if={@report.returns.count > 0} class="row">
+    <span>Retur ({@report.returns.count}x)</span><span>{format_money(@report.returns.total)}</span>
+  </div>
+  <div :if={@report.returns.after_close > 0} class="sub">
+    {@report.returns.after_close}x sesudah tutup shift (tetap dihitung di penjualan)
+  </div>
+  <div :if={@report.voids.count > 0} class="row">
+    <span>Void ({@report.voids.count}x)</span><span>{format_money(@report.voids.total)}</span>
+  </div>
+  <div :if={@report.voids.after_close > 0} class="sub">
+    {@report.voids.after_close}x sesudah tutup shift (tetap dihitung di penjualan)
+  </div>
+
+  <h2 :if={Decimal.gt?(Decimal.add(@report.payments_cash, @report.payments_noncash), 0)}>
+    Pelunasan piutang
+  </h2>
+  <div :if={Decimal.gt?(@report.payments_cash, 0)} class="row">
+    <span>Tunai</span><span>{format_money(@report.payments_cash)}</span>
+  </div>
+  <div :if={Decimal.gt?(@report.payments_noncash, 0)} class="row">
+    <span>Non-tunai</span><span>{format_money(@report.payments_noncash)}</span>
+  </div>
+
+  <h2 :if={@report.service_count > 0}>Layanan</h2>
+  <div :if={@report.service_count > 0} class="row">
+    <span>{@report.service_count} layanan</span><span>{format_money(@report.service_total)}</span>
+  </div>
+  <div :if={@report.service_count > 0} class="row sub">
+    <span>tunai</span><span>{format_money(@report.service_cash_total)}</span>
+  </div>
+
+  <h2>Kas</h2>
+  <div class="row"><span>Modal awal</span><span>{format_money(@report.opening_cash)}</span></div>
+  <div class="row"><span>+ Penjualan tunai</span><span>{format_money(@report.cash_total)}</span></div>
+  <div :if={Decimal.gt?(@report.credit_down_payment, 0)} class="row">
+    <span>+ Uang muka piutang</span><span>{format_money(@report.credit_down_payment)}</span>
+  </div>
+  <div :if={Decimal.gt?(@report.payments_cash, 0)} class="row">
+    <span>+ Pelunasan tunai</span><span>{format_money(@report.payments_cash)}</span>
+  </div>
+  <div :if={Decimal.gt?(@report.service_cash_total, 0)} class="row">
+    <span>+ Layanan tunai</span><span>{format_money(@report.service_cash_total)}</span>
+  </div>
+  <div :if={Decimal.gt?(@report.cash_in, 0)} class="row">
+    <span>+ Kas masuk</span><span>{format_money(@report.cash_in)}</span>
+  </div>
+  <div :for={{category, total} <- @report.cash_out_by_category} class="row">
+    <span>- {cash_out_label(category)}</span><span>{format_money(total)}</span>
+  </div>

@@ -33,6 +33,20 @@ defmodule ZahlungsWeb.HomeLiveTest do
     tag
   end
 
+  # The markup of the `<section>` with this id.
+  defp section(response, id) do
+    case Regex.run(~r{<section[^>]*id="#{id}".*?</section>}s, response) do
+      [section] -> section
+      nil -> flunk("no section #{id}")
+    end
+  end
+
+  defp open_since(shift, at) do
+    Zahlungs.Repo.update_all(from(s in Zahlungs.Shifts.Shift, where: s.id == ^shift.id),
+      set: [opened_at: at]
+    )
+  end
+
   defp sell(user, product, quantity) do
     {:ok, sale} =
       Sales.create_sale(user, [%{product_id: product.id, quantity: quantity}], %{
@@ -53,10 +67,8 @@ defmodule ZahlungsWeb.HomeLiveTest do
       response = conn |> log_in_user(user) |> get("/home") |> html_response(200)
 
       assert response =~ "Budi Santoso"
-      assert response =~ "Produk aktif"
-      assert response =~ "Stok menipis"
-      assert response =~ "Kategori"
       assert response =~ "Penjualan toko hari ini"
+      assert response =~ ~r/<title[^>]*>\s*Beranda/
 
       # The screen is in Indonesian throughout.
       refute response =~ "Active Products"
@@ -72,25 +84,137 @@ defmodule ZahlungsWeb.HomeLiveTest do
       assert response =~ user.email
     end
 
-    test "the summary cards lead to the screens behind them", %{conn: conn} do
-      cashier = conn |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
-
-      assert card_tag(cashier, "card-products") =~ ~s(href="/catalog")
-      assert card_tag(cashier, "card-sales") =~ ~s(href="/sales")
-
-      # Reports and category management are for admins: plain cards.
-      for id <- ["card-low-stock", "card-categories"] do
-        tag = card_tag(cashier, id)
-        assert String.starts_with?(tag, "<div")
-        refute tag =~ "href"
-      end
-
-      admin = build_conn() |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+    test "an admin's small cards lead to the screens behind them", %{conn: conn} do
+      admin = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
 
       assert card_tag(admin, "card-products") =~ ~s(href="/products")
-      assert card_tag(admin, "card-low-stock") =~ ~s(href="/reports/stock")
       assert card_tag(admin, "card-categories") =~ ~s(href="/categories")
-      assert card_tag(admin, "card-sales") =~ ~s(href="/sales")
+    end
+
+    test "the low stock card counts every product, the list shows the lowest five",
+         %{conn: conn} do
+      for stock <- [0, 1, 2, 3, 4, 5, 5] do
+        product_fixture(
+          name: "Barang tipis #{stock}-#{System.unique_integer([:positive])}",
+          stock: stock
+        )
+      end
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      needs = section(response, "needs-action")
+      assert needs =~ ~s(href="/reports/stock")
+      assert needs =~ ~r/>\s*7\s*</
+
+      [list] = Regex.run(~r{<div[^>]*id="low-stock-list".*?</div>}s, response)
+      assert length(Regex.scan(~r/<li/, list)) == 5
+      assert list =~ "Barang tipis 0-"
+      refute list =~ "Barang tipis 5-"
+      assert list =~ ~s(href="/reports/stock")
+      assert list =~ "Lihat semua (7)"
+    end
+
+    test "five or fewer low stock products need no 'see all' link", %{conn: conn} do
+      product_fixture(stock: 1)
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      [list] = Regex.run(~r{<div[^>]*id="low-stock-list".*?</div>}s, response)
+      refute list =~ "Lihat semua"
+    end
+
+    test "an admin's home has today's sales, what needs doing and the open shifts",
+         %{conn: conn} do
+      cashier = user_on_shift_fixture(%{name: "Sari Kasir"})
+      shift = Zahlungs.Shifts.current_shift(cashier)
+      open_since(shift, NaiveDateTime.add(NaiveDateTime.utc_now(), -2 * 86_400))
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      assert section(response, "sales-today") =~ "Penjualan hari ini"
+
+      needs = section(response, "needs-action")
+      assert needs =~ ~s(href="/shifts")
+      assert needs =~ "Shift terbuka lebih dari 24 jam"
+
+      shifts = section(response, "open-shifts")
+      assert shifts =~ ~s(href="/shifts/#{shift.id}")
+      assert shifts =~ "Sari Kasir"
+      assert shifts =~ "lebih dari 24 jam"
+    end
+
+    test "nothing to do says so", %{conn: conn} do
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      assert section(response, "needs-action") =~ "Tidak ada yang perlu diurus."
+      assert section(response, "open-shifts") =~ "Tidak ada shift yang buka."
+    end
+
+    test "all stores lists each store's sales", %{conn: conn} do
+      other = Zahlungs.StoresFixtures.store_fixture(%{name: "Toko Contoh Dua"})
+
+      response =
+        conn
+        |> log_in_user(admin_fixture())
+        |> Plug.Test.init_test_session(%{store_id: "all"})
+        |> get("/home")
+        |> html_response(200)
+
+      sales = section(response, "sales-today")
+      assert sales =~ Zahlungs.StoresFixtures.default_store().name
+      assert sales =~ other.name
+    end
+
+    test "overdue receivables link to the filtered report", %{conn: conn} do
+      cashier = user_on_shift_fixture()
+      customer = Zahlungs.CustomersFixtures.customer_fixture()
+      product = product_fixture(price: Decimal.new("5000"), stock: 10)
+      today = Zahlungs.LocalTime.today(Zahlungs.StoresFixtures.default_store())
+
+      {:ok, sale} =
+        Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+          payment_method: "credit",
+          customer_id: customer.id,
+          amount_paid: "",
+          due_date: Date.add(today, 30)
+        })
+
+      Zahlungs.Repo.update_all(from(s in Zahlungs.Sales.Sale, where: s.id == ^sale.id),
+        set: [due_date: Date.add(today, -3)]
+      )
+
+      response = conn |> log_in_user(admin_fixture()) |> get("/home") |> html_response(200)
+
+      assert section(response, "needs-action") =~ ~s(href="/reports/receivables?overdue=true")
+    end
+
+    test "a cashier gets big shortcuts and one sales line", %{conn: conn} do
+      response = conn |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
+
+      [nav] = Regex.run(~r{<nav[^>]*id="cashier-shortcuts".*?</nav>}s, response)
+
+      for path <- ~w(/cashier /sales) do
+        assert nav =~ ~s(href="#{path}")
+      end
+
+      assert nav =~ "min-h-12"
+
+      [line] = Regex.run(~r{<p[^>]*id="store-sales".*?</p>}s, response)
+      assert line =~ "Penjualan toko hari ini"
+      assert line =~ "transaksi"
+    end
+
+    test "a cashier never sees the admin sections", %{conn: conn} do
+      cashier = user_on_shift_fixture()
+      open_since(Zahlungs.Shifts.current_shift(cashier), ~N[2026-01-01 00:00:00])
+      product_fixture(stock: 1)
+
+      response = conn |> log_in_user(cashier) |> get("/home") |> html_response(200)
+
+      for id <- ~w(needs-action open-shifts sales-today card-products card-low-stock
+                   card-categories low-stock-list) do
+        refute response =~ ~s(id="#{id}"), "#{id} shown to a cashier"
+      end
     end
 
     test "shows admin shortcuts only for admins", %{conn: conn} do
@@ -103,6 +227,23 @@ defmodule ZahlungsWeb.HomeLiveTest do
 
       refute cashier_resp =~ "Kelola produk"
       refute cashier_resp =~ "Kelola kategori"
+    end
+
+    test "an admin taking only cash is pointed to the payment methods", %{conn: conn} do
+      admin = admin_fixture()
+      hint = "/admin/payment-methods"
+
+      Zahlungs.StoresFixtures.take_only([])
+      only_cash = conn |> log_in_user(admin) |> get("/home") |> html_response(200)
+      assert only_cash =~ "Baru menerima tunai"
+      assert only_cash =~ hint
+
+      cashier = build_conn() |> log_in_user(user_fixture()) |> get("/home") |> html_response(200)
+      refute cashier =~ "Baru menerima tunai"
+
+      Zahlungs.StoresFixtures.take_only(["qris"])
+      with_qris = build_conn() |> log_in_user(admin) |> get("/home") |> html_response(200)
+      refute with_qris =~ "Baru menerima tunai"
     end
   end
 

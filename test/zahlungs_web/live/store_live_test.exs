@@ -7,6 +7,7 @@ defmodule ZahlungsWeb.StoreLiveTest do
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.StoresFixtures
+  import Zahlungs.ServicesFixtures
   import ZahlungsWeb.LiveDriver
 
   alias Zahlungs.{Accounts, Stores}
@@ -15,6 +16,72 @@ defmodule ZahlungsWeb.StoreLiveTest do
   defp admin_fixture do
     {:ok, admin} = Accounts.set_user_role(user_fixture(), "admin")
     admin
+  end
+
+  describe "the business type" do
+    import Zahlungs.ShiftsFixtures
+
+    test "the store form has the type, following the organization by default" do
+      store = store_fixture()
+
+      html =
+        StoreLive.Index
+        |> mount_live(admin_fixture(), action: :edit, params: %{"id" => "#{store.id}"})
+        |> html()
+
+      [select] = Regex.run(~r/<select[^>]*name="store\[business_type\]".*?<\/select>/s, html)
+      assert select =~ ~r/<option[^>]*value=""[^>]*>Ikut organisasi \(Toko\)<\/option>/
+      assert select =~ ~r/<option[^>]*value="retail"[^>]*>Toko<\/option>/
+      assert select =~ ~r/<option[^>]*value="coffee"[^>]*>Kedai kopi<\/option>/
+    end
+
+    test "the branch wizard has it too" do
+      html = StoreLive.Register |> mount_live(admin_fixture(), action: :new) |> html()
+      assert html =~ ~s(name="store[business_type]")
+    end
+
+    test "saving a store's type, and each row shows its effective type" do
+      store = store_fixture(name: "Cabang Kopi")
+      admin = admin_fixture()
+
+      socket =
+        StoreLive.Index
+        |> mount_live(admin, action: :edit, params: %{"id" => "#{store.id}"})
+        |> event("save", %{
+          "store" => %{"name" => "Cabang Kopi", "code" => store.code, "business_type" => "coffee"}
+        })
+
+      assert Stores.business_type(Stores.get_store!(store.id)) == "coffee"
+      assert socket |> html() |> String.contains?("Kedai kopi")
+    end
+
+    test "the organization's default type is set from the page" do
+      admin = admin_fixture()
+      socket = StoreLive.Index |> mount_live(admin)
+      html = html(socket)
+
+      assert html =~ "Jenis usaha bawaan"
+      assert html =~ ~s(name="business_type")
+
+      socket = event(socket, "save_business_type", %{"business_type" => "coffee"})
+      assert Zahlungs.Organizations.business_type(admin.organization_id) == "coffee"
+      assert flash(socket, :info)
+    end
+
+    test "the default type can't change while a following store has an open shift" do
+      admin = admin_fixture()
+      user_on_shift_fixture()
+
+      socket =
+        StoreLive.Index
+        |> mount_live(admin)
+        |> event("save_business_type", %{"business_type" => "coffee"})
+
+      assert flash(socket, :error) ==
+               "Tidak bisa diubah selama ada shift yang masih buka di cabang ini."
+
+      assert Zahlungs.Organizations.business_type(admin.organization_id) == "retail"
+    end
   end
 
   describe "/admin/stores access control" do
@@ -77,6 +144,27 @@ defmodule ZahlungsWeb.StoreLiveTest do
 
       assert flash(socket, :info) == "Toko disimpan."
       assert Stores.get_store!(store.id).name == "Nama Baru"
+    end
+
+    test "the deposit account is not the admin's to pick", %{admin: admin} do
+      store = store_fixture()
+      [own, other] = [deposit_account_fixture(), deposit_account_fixture()]
+      assign_account(store, own)
+
+      socket = mount_live(StoreLive.Index, admin, action: :edit, params: %{"id" => "#{store.id}"})
+      refute html(socket) =~ "Akun deposit"
+      refute html(socket) =~ own.name
+
+      # A crafted field is ignored, and the rest of the save keeps the account.
+      params = %{"name" => "Nama Baru", "code" => store.code, "deposit_account_id" => other.id}
+      socket = event(socket, "save", %{"store" => params})
+
+      assert flash(socket, :info) == "Toko disimpan."
+
+      assert %{name: "Nama Baru", deposit_account_id: account_id} = Stores.get_store!(store.id)
+      assert account_id == own.id
+
+      refute StoreLive.Register |> mount_live(admin) |> html() =~ "Akun deposit"
     end
 
     test "deactivates and reactivates a store", %{admin: admin} do

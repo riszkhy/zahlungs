@@ -33,6 +33,22 @@ defmodule ZahlungsWeb.CatalogLiveTest do
     end
   end
 
+  describe "menu products" do
+    test "show Menu instead of a stock badge and stay with In stock only" do
+      menu = product_fixture(%{kind: "menu", name: unique_name("Es kopi")})
+
+      socket =
+        CatalogLive
+        |> mount_live(user_fixture())
+        |> event("filter", %{"search" => menu.name, "in_stock" => "true"})
+
+      assert ids(socket) == [menu.id]
+      html = html(socket)
+      assert html =~ "Menu"
+      refute html =~ "Stock: 999"
+    end
+  end
+
   describe "search and filters" do
     test "search finds active products by name and renders them" do
       product = product_fixture(name: unique_name("Visible Widget"), stock: 10)

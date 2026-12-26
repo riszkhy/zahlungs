@@ -255,6 +255,13 @@ defmodule Zahlungs.Accounts do
     |> Repo.insert()
   end
 
+  @doc "Is this user a platform operator, by the role in the database? A session may hold an old one."
+  def platform_admin?(%User{id: id}) do
+    Repo.exists?(from(u in User, where: u.id == ^id and u.role == "superadmin"),
+      skip_org_id: true
+    )
+  end
+
   @doc """
   Creates a platform operator (role `superadmin`): confirmed, and belonging to
   no organization. For seeds and the console - there is no screen for it.
@@ -437,6 +444,11 @@ defmodule Zahlungs.Accounts do
   end
 
   ## Session
+
+  @doc "The tokens of everyone signed in as this user, to end what they have open."
+  def list_session_tokens(user) do
+    Repo.all(from t in UserToken.user_and_contexts_query(user, ["session"]), select: t.token)
+  end
 
   @doc """
   Generates a session token.

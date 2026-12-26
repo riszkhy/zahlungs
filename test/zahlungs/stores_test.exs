@@ -11,12 +11,60 @@ defmodule Zahlungs.StoresTest do
     admin
   end
 
+  describe "business_type/1" do
+    test "a store follows its organization's type until it has its own" do
+      store = store_fixture()
+      assert Stores.business_type(store) == "retail"
+
+      {:ok, store} = Stores.update_store(store, %{business_type: "coffee"})
+      assert Stores.business_type(store) == "coffee"
+
+      assert {:error, changeset} = Stores.update_store(store, %{business_type: "bar"})
+      assert errors_on(changeset)[:business_type]
+    end
+  end
+
+  describe "the business type and open shifts" do
+    import Zahlungs.ShiftsFixtures
+
+    test "a store's type can't change while it has an open shift" do
+      store = store_fixture()
+      user_on_shift_fixture(%{store_id: store.id})
+
+      assert {:error, changeset} = Stores.update_store(store, %{business_type: "coffee"})
+
+      assert errors_on(changeset).business_type == [
+               "Tidak bisa diubah selama ada shift yang masih buka di cabang ini."
+             ]
+
+      # Other fields still save, and so does naming the type it already has.
+      assert {:ok, store} = Stores.update_store(store, %{name: "Cabang Baru"})
+      assert {:ok, store} = Stores.update_store(store, %{business_type: "retail"})
+      assert Stores.business_type(store) == "retail"
+    end
+  end
+
   describe "create_store/1" do
     test "upcases the code and defaults to WIB and active" do
       assert {:ok, store} = Stores.create_store(%{name: "Cabang Bandung", code: " bdg1 "})
       assert store.code == "BDG1"
       assert store.utc_offset_hours == 7
       assert store.active
+    end
+
+    test "a deposit account from the caller is ignored, here and for a branch" do
+      account = Zahlungs.ServicesFixtures.deposit_account_fixture()
+
+      attrs = fn ->
+        code = "T#{rem(System.unique_integer([:positive]), 999_999)}"
+        %{"name" => "Cabang Contoh", "code" => code, "deposit_account_id" => account.id}
+      end
+
+      assert {:ok, %{deposit_account_id: nil} = store} = Stores.create_store(attrs.())
+      assert {:ok, %{store: %{deposit_account_id: nil}}} = Stores.register_branch(attrs.())
+
+      assert {:ok, %{deposit_account_id: nil}} =
+               Stores.update_store(store, %{"deposit_account_id" => account.id})
     end
 
     test "requires a name and a well-formed, unique code" do

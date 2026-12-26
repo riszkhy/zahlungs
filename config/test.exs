@@ -44,7 +44,33 @@ config :phoenix, :plug_init_mode, :runtime
 # The login-log pruner would touch the database outside the test sandbox.
 config :zahlungs, :prune_login_log, false
 
+# PPOB services are sent to the (fake) provider in the test's own process.
+config :zahlungs, :service_dispatch, :inline
+config :zahlungs, :service_status_checker, false
+config :zahlungs, :provider_balance_checker, false
+
+# Tests confirm a balance change right after its review.
+config :zahlungs, :confirm_pause_ms, 0
+
+# A provider whose status check raises, beside the fake one (test/support),
+# and SBI on a stub client: no test ever calls Smart Biller Indonesia.
+config :zahlungs, :provider_adapters, %{
+  "fake" => Zahlungs.Services.Provider.Fake,
+  "broken" => Zahlungs.Services.Provider.Broken,
+  "sbi" => Zahlungs.Services.Provider.Sbi
+}
+
+config :zahlungs, Zahlungs.Services.Provider.Sbi,
+  client: Zahlungs.Services.Provider.Sbi.StubClient,
+  allow_http: true
+
+# Catalogs aren't kept between calls: async tests would see each other's.
+config :zahlungs, Zahlungs.Services.CatalogCache, ttl: 0
+
 # Import local, gitignored credentials (real DB username/password/host/etc) if present.
+# Tests never write photos into the dev uploads folder.
+config :zahlungs, :uploads_dir, Path.join(System.tmp_dir!(), "zahlungs_test_uploads")
+
 if File.exists?(Path.expand("local.secret.exs", __DIR__)) do
   import_config "local.secret.exs"
 end

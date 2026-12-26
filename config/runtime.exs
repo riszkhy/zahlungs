@@ -33,6 +33,29 @@ if config_env() == :prod do
       """
 
   # Shop time zone as a fixed UTC offset in hours (default 7 = WIB).
+  # Reverse proxies whose X-Forwarded-For is believed (comma-separated
+  # addresses), e.g. "127.0.0.1" for nginx on the same machine. PPOB callbacks
+  # are checked against the caller's address (ZahlungsWeb.ClientIp).
+  config :zahlungs,
+         :trusted_proxies,
+         (System.get_env("TRUSTED_PROXIES") || "")
+         |> String.split(",", trim: true)
+         |> Enum.map(&String.trim/1)
+
+  # Product photos (Zahlungs.Catalog.Photos): a folder that outlives the
+  # release, e.g. a Docker volume. See docs/DEPLOYMENT.md.
+  if uploads_dir = System.get_env("UPLOADS_DIR") do
+    config :zahlungs, :uploads_dir, uploads_dir
+  end
+
+  # Uploaded files in a private S3 bucket (Zahlungs.Uploads), the folder above
+  # keeping copies. Without any S3_* variable they stay in that folder.
+  case Zahlungs.Uploads.settings(System.get_env()) do
+    {:ok, nil} -> :ok
+    {:ok, s3} -> config :zahlungs, Zahlungs.Uploads, s3: s3
+    {:error, message} -> raise message
+  end
+
   if utc_offset = System.get_env("UTC_OFFSET_HOURS") do
     config :zahlungs, :utc_offset_hours, String.to_integer(utc_offset)
   end

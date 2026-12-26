@@ -20,6 +20,28 @@ defmodule Zahlungs.Organizations.Organization do
     # Billing is manual: what the operator agreed with the owner.
     field :paid_until, :date
     field :billing_note, :string
+    # The most a cashier may take off a sale by hand, in percent of its
+    # subtotal; nil = no limit. Set by the organization's admin.
+    field :max_cashier_discount_percent, :decimal
+    # "retail" (Toko) or "coffee" (Kedai kopi); a store without its own type
+    # follows this one (Stores.business_type/1).
+    field :business_type, :string, default: "retail"
+    # The payment methods taken besides cash, which is always on
+    # (Organizations.payment_methods/1).
+    field :accepts_qris, :boolean, default: false
+    field :accepts_card, :boolean, default: false
+    field :accepts_transfer, :boolean, default: false
+    field :accepts_credit, :boolean, default: false
+
+    # Whose services it sells: "own" (its deposit accounts) or "central" (the
+    # platform operator's, against its prepaid balance); who switched it last,
+    # and when. Only CentralServices.set_source/3 writes these.
+    field :service_source, :string, default: "own"
+    field :service_source_at, :naive_datetime
+    belongs_to :service_source_by, Zahlungs.Accounts.User
+    # Below this its admin is warned that the prepaid balance runs low; it
+    # refuses no sale. 0 = only once the balance is gone.
+    field :low_balance_limit, :decimal, default: Decimal.new(100_000)
 
     belongs_to :reviewed_by, Zahlungs.Accounts.User
 
@@ -28,11 +50,37 @@ defmodule Zahlungs.Organizations.Organization do
 
   def statuses, do: @statuses
 
+  @doc "Changeset for the limit on a cashier's manual discount (admin)."
+  def discount_limit_changeset(organization, attrs) do
+    organization
+    |> cast(attrs, [:max_cashier_discount_percent])
+    |> validate_number(:max_cashier_discount_percent,
+      greater_than_or_equal_to: 0,
+      less_than_or_equal_to: 100
+    )
+  end
+
+  @doc "Changeset for the balance below which the admin is warned: whole rupiah."
+  defdelegate low_balance_limit_changeset(organization, attrs),
+    to: Zahlungs.LowBalanceLimit,
+    as: :changeset
+
+  @business_types ["retail", "coffee"]
+
+  @doc "Changeset for the organization's business type (admin)."
+  def business_type_changeset(organization, attrs) do
+    organization
+    |> cast(attrs, [:business_type])
+    |> validate_required([:business_type])
+    |> validate_inclusion(:business_type, @business_types)
+  end
+
   @doc "Changeset for the business details given at sign-up."
   def registration_changeset(organization, attrs) do
     organization
-    |> cast(attrs, [:name, :phone])
-    |> validate_required([:name])
+    |> cast(attrs, [:name, :phone, :business_type])
+    |> validate_required([:name, :business_type])
+    |> validate_inclusion(:business_type, @business_types)
     |> validate_length(:name, max: 160)
     |> validate_length(:phone, max: 40)
   end

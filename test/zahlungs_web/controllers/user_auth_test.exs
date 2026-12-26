@@ -103,6 +103,15 @@ defmodule ZahlungsWeb.UserAuthTest do
 
       assert get_session(conn, :user_token) == user_token
       assert conn.assigns.current_user.id == user.id
+
+      assert get_session(conn, :live_socket_id) ==
+               "users_sessions:#{Base.url_encode64(user_token)}"
+    end
+
+    test "names the live socket of a session that has none yet", %{conn: conn, user: user} do
+      token = Accounts.generate_user_session_token(user)
+      conn = conn |> put_session(:user_token, token) |> UserAuth.fetch_current_user([])
+      assert get_session(conn, :live_socket_id) == "users_sessions:#{Base.url_encode64(token)}"
     end
 
     test "does not authenticate if data is missing", %{conn: conn, user: user} do

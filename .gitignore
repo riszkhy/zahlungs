@@ -57,3 +57,6 @@ npm-debug.log
 Thumbs.db
 *~
 *.swp
+
+# Uploaded product photos (dev).
+/uploads/

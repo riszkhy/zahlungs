@@ -7,6 +7,7 @@ defmodule Zahlungs.ShiftsTest do
   import Zahlungs.StoresFixtures
   import Zahlungs.CatalogFixtures
   import Zahlungs.ShiftsFixtures
+  import Zahlungs.ServicesFixtures
 
   test "open_shift/2 opens a shift and current_shift/1 finds it" do
     user = user_fixture()
@@ -270,6 +271,109 @@ defmodule Zahlungs.ShiftsTest do
 
       assert_cash(closed, "102000")
       assert Shifts.list_cash_movements(admin_shift) == []
+    end
+  end
+
+  describe "services in the drawer" do
+    setup do
+      assign_account(default_store(), deposit_account_fixture())
+      cashier = user_fixture()
+      %{cashier: cashier, shift: shift_fixture(cashier, "50000")}
+    end
+
+    defp priced(cost, margin),
+      do: service_product_fixture(%{cost: cost, margin_type: "amount", margin_value: margin})
+
+    defp money(value), do: Decimal.new(value)
+
+    test "processing and successful cash services count; failed and non-cash ones do not", ctx do
+      done = service_fixture(ctx.cashier, priced("10150", "1850"))
+      {:ok, _} = Zahlungs.Services.mark_success(done, ctx.cashier, nil)
+
+      _processing = service_fixture(ctx.cashier, priced("50150", "2350"))
+
+      failed = service_fixture(ctx.cashier, priced("25000", "1500"))
+      {:ok, _} = Zahlungs.Services.mark_failed(failed, ctx.cashier, "gagal di penyedia")
+
+      qris = service_fixture(ctx.cashier, priced("10000", "1800"), %{"payment_method" => "qris"})
+      {:ok, _} = Zahlungs.Services.mark_success(qris, ctx.cashier, nil)
+
+      # 50.000 float + 12.000 (done) + 52.500 (processing)
+      assert Decimal.equal?(Shifts.expected_cash(ctx.shift), money("114500"))
+
+      summary = Shifts.shift_summary(ctx.shift)
+      assert summary.service_count == 3
+      assert Decimal.equal?(summary.service_total, money("76300"))
+      assert Decimal.equal?(summary.service_cash_total, money("64500"))
+      assert Decimal.equal?(summary.expected_cash, money("114500"))
+    end
+
+    test "a shift with a service still processing cannot be closed", ctx do
+      tx = service_fixture(ctx.cashier, priced("10150", "1850"))
+
+      assert Shifts.close_shift(ctx.shift, "62000") == {:error, :services_processing}
+      assert Zahlungs.Repo.get!(Shifts.Shift, ctx.shift.id).status == "open"
+
+      {:ok, _} = Zahlungs.Services.mark_success(tx, ctx.cashier, nil)
+
+      assert {:ok, closed} = Shifts.close_shift(ctx.shift, "62000")
+      assert Decimal.equal?(closed.expected_cash, money("62000"))
+      assert Decimal.equal?(closed.variance, money("0"))
+    end
+  end
+
+  describe "transfer_totals/1" do
+    test "adds sales, services and repayments per account" do
+      assign_account(default_store(), deposit_account_fixture())
+      cashier = user_on_shift_fixture()
+      shift = Shifts.current_shift(cashier)
+      product = product_fixture(price: Decimal.new("10000"), stock: 10)
+      a = transfer_account_fixture(%{account_number: "1234567890"})
+      b = transfer_account_fixture(%{bank_name: "Bank Lain", account_number: "9876543210"})
+
+      sell = fn account ->
+        {:ok, sale} =
+          Zahlungs.Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+            payment_method: "transfer",
+            transfer_account_id: account.id
+          })
+
+        sale
+      end
+
+      sell.(a)
+      sell.(b)
+
+      paid = %{"payment_method" => "transfer", "transfer_account_id" => "#{a.id}"}
+      done = service_fixture(cashier, service_product_fixture(), paid)
+      {:ok, _} = Zahlungs.Services.mark_success(done, cashier, nil)
+      failed = service_fixture(cashier, service_product_fixture(), paid)
+      {:ok, _} = Zahlungs.Services.mark_failed(failed, cashier, "gagal")
+
+      customer = Zahlungs.CustomersFixtures.customer_fixture(%{credit_limit: "50000"})
+
+      {:ok, _} =
+        Zahlungs.Sales.create_sale(cashier, [%{product_id: product.id, quantity: 1}], %{
+          payment_method: "credit",
+          customer_id: customer.id,
+          due_date: Date.add(Zahlungs.LocalTime.today(default_store()), 30)
+        })
+
+      {:ok, _} =
+        Zahlungs.Customers.receive_payment(cashier, customer.id, %{
+          "amount" => "3000",
+          "payment_method" => "transfer",
+          "transfer_account_id" => b.id
+        })
+
+      assert [
+               {"Bank Contoh 1234567890 a.n. Toko Contoh", a_total},
+               {"Bank Lain 9876543210 a.n. Toko Contoh", b_total}
+             ] =
+               Shifts.transfer_totals(shift)
+
+      assert Decimal.equal?(a_total, Decimal.add(Decimal.new("10000"), done.price))
+      assert Decimal.equal?(b_total, Decimal.new("13000"))
     end
   end
 end

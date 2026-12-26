@@ -202,6 +202,265 @@ defmodule Zahlungs.SalesTest do
     end
   end
 
+  describe "menu items" do
+    # A cashier on shift in a coffee store, and goods with stock there.
+    defp coffee_setup do
+      store = store_fixture(%{business_type: "coffee"})
+      cashier = user_on_shift_fixture(%{store_id: store.id})
+      goods = product_fixture(%{price: Decimal.new("1000"), stock: 0})
+      {:ok, _} = Zahlungs.Catalog.update_product(store_scope(store), goods, %{stock: 5})
+      %{store: store, cashier: cashier, goods: goods}
+    end
+
+    defp no_stock_rows?(product),
+      do: is_nil(Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: product.id))
+
+    test "a menu item sells in a coffee store without touching stock" do
+      %{cashier: cashier} = coffee_setup()
+      menu = product_fixture(%{kind: "menu", price: Decimal.new("1000")})
+
+      assert {:ok, sale} =
+               Sales.create_sale(cashier, [%{product_id: menu.id, quantity: 3}], %{
+                 amount_paid: "3000"
+               })
+
+      assert [%{stocked: false, quantity: 3}] = sale.items
+      assert no_stock_rows?(menu)
+    end
+
+    test "goods still need stock in a coffee store" do
+      %{cashier: cashier, goods: goods, store: store} = coffee_setup()
+
+      assert {:error, {:insufficient_stock, _}} =
+               Sales.create_sale(cashier, [%{product_id: goods.id, quantity: 6}], %{
+                 amount_paid: "6000"
+               })
+
+      assert {:ok, sale} =
+               Sales.create_sale(cashier, [%{product_id: goods.id, quantity: 2}], %{
+                 amount_paid: "2000"
+               })
+
+      assert [%{stocked: true}] = sale.items
+      assert stock_of(goods, store) == 3
+    end
+
+    test "a menu item is refused in a retail store" do
+      name = "Es kopi susu #{System.unique_integer([:positive])}"
+      menu = product_fixture(%{kind: "menu", name: name})
+
+      assert {:error, {:not_sold_here, ^name}} =
+               Sales.create_sale(
+                 user_on_shift_fixture(),
+                 [%{product_id: menu.id, quantity: 1}],
+                 %{
+                   amount_paid: "1000"
+                 }
+               )
+    end
+
+    test "more than 999 of a menu item is refused" do
+      %{cashier: cashier} = coffee_setup()
+      menu = product_fixture(%{kind: "menu", price: Decimal.new("1")})
+
+      assert {:error, :quantity_too_large} =
+               Sales.create_sale(cashier, [%{product_id: menu.id, quantity: 1000}], %{
+                 amount_paid: "1000"
+               })
+
+      assert {:ok, _} =
+               Sales.create_sale(cashier, [%{product_id: menu.id, quantity: 999}], %{
+                 amount_paid: "999"
+               })
+    end
+
+    test "returning and voiding put back only stocked items" do
+      %{cashier: cashier, goods: goods, store: store} = coffee_setup()
+      menu = product_fixture(%{kind: "menu", price: Decimal.new("1000")})
+      cart = [%{product_id: menu.id, quantity: 1}, %{product_id: goods.id, quantity: 2}]
+
+      {:ok, sale} = Sales.create_sale(cashier, cart, %{amount_paid: "3000"})
+      assert stock_of(goods, store) == 3
+      assert {:ok, _} = Sales.return_sale(sale)
+      assert stock_of(goods, store) == 5
+      assert no_stock_rows?(menu)
+
+      {:ok, sale} = Sales.create_sale(cashier, cart, %{amount_paid: "3000"})
+      assert {:ok, _} = Sales.void_sale(sale, cashier, "salah input")
+      assert stock_of(goods, store) == 5
+      assert no_stock_rows?(menu)
+    end
+
+    test "goods turned menu after the sale still come back on return" do
+      user = user_on_shift_fixture()
+      goods = product_fixture(%{price: Decimal.new("1000"), stock: 10})
+
+      {:ok, sale} =
+        Sales.create_sale(user, [%{product_id: goods.id, quantity: 2}], %{amount_paid: "2000"})
+
+      {:ok, _menu} = Zahlungs.Catalog.update_product(store_scope(), goods, %{kind: "menu"})
+      assert {:ok, _} = Sales.return_sale(sale)
+
+      row = Zahlungs.Repo.get_by(Zahlungs.Catalog.ProductStock, product_id: goods.id)
+      assert row.stock == 10
+    end
+  end
+
+  describe "payment methods the organization doesn't take" do
+    setup do
+      %{
+        user: user_on_shift_fixture(),
+        product: product_fixture(price: Decimal.new("1000"), stock: 10)
+      }
+    end
+
+    defp sell(ctx, payment),
+      do: Sales.create_sale(ctx.user, [%{product_id: ctx.product.id, quantity: 2}], payment)
+
+    test "are refused, and nothing is sold", ctx do
+      take_only(["card"])
+      count = length(Sales.list_sales(store_scope()))
+
+      for method <- ["qris", "transfer", "credit", "gopay"] do
+        assert sell(ctx, %{payment_method: method}) == {:error, :payment_method_off}
+        assert sell(ctx, %{"payment_method" => method}) == {:error, :payment_method_off}
+      end
+
+      assert stock_of(ctx.product) == 10
+      assert length(Sales.list_sales(store_scope())) == count
+    end
+
+    test "a transfer sale copies its account", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+
+      assert {:ok, sale} =
+               sell(ctx, %{payment_method: "transfer", transfer_account_id: account.id})
+
+      assert sale.transfer_account_id == account.id
+      assert sale.transfer_to == "Bank Contoh 1234567890 a.n. Toko Contoh"
+    end
+
+    test "a transfer without an account is refused", ctx do
+      transfer_account_fixture()
+      count = length(Sales.list_sales(store_scope()))
+
+      assert sell(ctx, %{payment_method: "transfer"}) == {:error, :transfer_account_required}
+
+      assert sell(ctx, %{"payment_method" => "transfer", "transfer_account_id" => ""}) ==
+               {:error, :transfer_account_required}
+
+      assert stock_of(ctx.product) == 10
+      assert length(Sales.list_sales(store_scope())) == count
+    end
+
+    test "an inactive account, or another organization's, is refused", ctx do
+      transfer_account_fixture()
+      off = transfer_account_fixture()
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.set_active(admin, off, false)
+
+      theirs =
+        in_org(organization_fixture(), fn ->
+          {:ok, other_admin} =
+            Zahlungs.Accounts.set_user_role(user_fixture(store_id: store_fixture().id), "admin")
+
+          {:ok, account} =
+            Zahlungs.TransferAccounts.create(other_admin, %{
+              bank_name: "Bank Lain",
+              account_number: "9876543210",
+              account_holder: "Toko Contoh"
+            })
+
+          account
+        end)
+
+      for account <- [off, theirs] do
+        assert sell(ctx, %{
+                 "payment_method" => "transfer",
+                 "transfer_account_id" => "#{account.id}"
+               }) ==
+                 {:error, :transfer_account_off}
+      end
+    end
+
+    test "an account changed since the screen showed it is refused", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      shown = Zahlungs.TransferAccounts.label(account)
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{account_number: "1234567899"})
+
+      assert sell(ctx, %{
+               payment_method: "transfer",
+               transfer_account_id: account.id,
+               transfer_expected: shown
+             }) == {:error, :transfer_account_changed}
+
+      assert {:ok, _} =
+               sell(ctx, %{
+                 payment_method: "transfer",
+                 transfer_account_id: account.id,
+                 transfer_expected: "Bank Contoh 1234567899 a.n. Toko Contoh"
+               })
+    end
+
+    test "a cash sale ignores an account sent along", ctx do
+      account = transfer_account_fixture()
+
+      assert {:ok, sale} = sell(ctx, %{amount_paid: "2000", transfer_account_id: account.id})
+      assert {sale.transfer_account_id, sale.transfer_to} == {nil, nil}
+    end
+
+    test "changing the account later leaves the sale as it was", ctx do
+      account = transfer_account_fixture(%{account_number: "1234567890"})
+      {:ok, sale} = sell(ctx, %{payment_method: "transfer", transfer_account_id: account.id})
+
+      {:ok, admin} = Zahlungs.Accounts.set_user_role(user_fixture(), "admin")
+      {:ok, _} = Zahlungs.TransferAccounts.update(admin, account, %{bank_name: "Bank Lain"})
+
+      assert Zahlungs.Repo.get!(Zahlungs.Sales.Sale, sale.id).transfer_to ==
+               "Bank Contoh 1234567890 a.n. Toko Contoh"
+    end
+
+    test "the ones it takes are recorded; no method means cash", ctx do
+      take_only(["card"])
+
+      assert {:ok, %{payment_method: "card"} = sale} = sell(ctx, %{payment_method: "card"})
+      assert Decimal.equal?(sale.amount_paid, Decimal.new("2000"))
+      assert {:ok, %{payment_method: "cash"}} = sell(ctx, %{amount_paid: "2000"})
+    end
+
+    test "a sale made before can still be returned, without the drawer", ctx do
+      {:ok, sale} = sell(ctx, %{payment_method: "qris"})
+      shift = Zahlungs.Shifts.current_shift(ctx.user)
+      before = Zahlungs.Shifts.expected_cash(shift)
+      take_only([])
+
+      assert {:ok, %{status: "returned"}} = Sales.return_sale(sale, ctx.user)
+      assert Decimal.equal?(Zahlungs.Shifts.expected_cash(shift), before)
+      assert stock_of(ctx.product) == 10
+    end
+  end
+
+  describe "sales_by_cashier/3" do
+    test "names the cashier, and falls back to the email" do
+      product = product_fixture(price: Decimal.new("1000"), stock: 10)
+      named = user_on_shift_fixture(%{name: "Contoh Kasir"})
+      unnamed = user_on_shift_fixture()
+      Zahlungs.Repo.update!(Ecto.Changeset.change(unnamed, name: nil))
+
+      for user <- [named, unnamed],
+          do:
+            {:ok, _} =
+              Sales.create_sale(user, [%{product_id: product.id, quantity: 1}], %{
+                amount_paid: "1000"
+              })
+
+      today = Zahlungs.LocalTime.today(default_store())
+      cashiers = Enum.map(Sales.sales_by_cashier(store_scope(), today, today), & &1.cashier)
+      assert Enum.sort(cashiers) == Enum.sort(["Contoh Kasir", unnamed.email])
+    end
+  end
+
   describe "return_sale/1" do
     test "restores stock and marks the sale returned" do
       user = user_on_shift_fixture()

@@ -17,7 +17,7 @@ defmodule Zahlungs.Catalog do
   import Ecto.Query, warn: false
   alias Zahlungs.Repo
 
-  alias Zahlungs.Catalog.{Category, Product, ProductStock, Supplier}
+  alias Zahlungs.Catalog.{Category, Photos, Product, ProductStock, Supplier}
   alias Zahlungs.Scope
 
   ## Products
@@ -31,7 +31,9 @@ defmodule Zahlungs.Catalog do
     * `:category_id` - filters by category
     * `:active` - filters by active flag (`true`/`false`); omit for all
     * `:in_stock` - when `true`, only products with stock > 0
+    * `:ids` - only these product ids
     * `:order_by` - column to order by (defaults to `:name`)
+    * `:sold_out_last` - when `true`, goods with nothing left come after the rest
     * `:limit` / `:offset` - pagination
 
   Results preload the associated category.
@@ -39,6 +41,7 @@ defmodule Zahlungs.Catalog do
   def list_products(%Scope{} = scope, opts \\ []) do
     scope
     |> base_query(opts)
+    |> sold_out_last(opts[:sold_out_last])
     |> order_by(^(opts[:order_by] || :name))
     |> maybe_limit(opts[:limit])
     |> maybe_offset(opts[:offset])
@@ -47,6 +50,19 @@ defmodule Zahlungs.Catalog do
     |> Repo.all()
   end
 
+  defp sold_out_last(query, true) do
+    order_by(query, [p, stock: st],
+      asc:
+        fragment(
+          "CASE WHEN ? = 'goods' AND COALESCE(?, 0) <= 0 THEN 1 ELSE 0 END",
+          p.kind,
+          st.stock
+        )
+    )
+  end
+
+  defp sold_out_last(query, _), do: query
+
   defp base_query(scope, opts) do
     scope
     |> products_query()
@@ -54,7 +70,14 @@ defmodule Zahlungs.Catalog do
     |> filter_category(opts[:category_id])
     |> filter_active(opts[:active])
     |> filter_in_stock(opts[:in_stock])
+    |> filter_ids(opts[:ids])
+    |> filter_kind(opts[:kind])
   end
+
+  defp filter_kind(query, kind) when kind in ["goods", "menu"],
+    do: where(query, [p], p.kind == ^kind)
+
+  defp filter_kind(query, _), do: query
 
   # Non-deleted products joined with their stock in the scope's store, as the
   # named binding `:stock` (nil when the store has no row for the product).
@@ -80,10 +103,28 @@ defmodule Zahlungs.Catalog do
     end
   end
 
-  # Fills the virtual `stock` field from the joined stock.
+  # Fills the virtual `stock` field from the joined stock. A menu product has
+  # no stock units: it is always available, up to the most one sale line may
+  # hold (Product.menu_max_quantity/0), whatever rows product_stocks still has.
   defp with_stock(query) do
-    select_merge(query, [stock: st], %{stock: type(coalesce(st.stock, 0), :integer)})
+    menu_units = Product.menu_max_quantity()
+
+    select_merge(query, [p, stock: st], %{
+      stock:
+        type(
+          fragment(
+            "CASE WHEN ? = 'menu' THEN ? ELSE COALESCE(?, 0) END",
+            p.kind,
+            ^menu_units,
+            st.stock
+          ),
+          :integer
+        )
+    })
   end
+
+  # Only goods have stock: every stock figure leaves menu products out.
+  defp goods_only(query), do: where(query, [p], p.kind == "goods")
 
   defp maybe_limit(query, nil), do: query
   defp maybe_limit(query, n), do: limit(query, ^n)
@@ -92,7 +133,9 @@ defmodule Zahlungs.Catalog do
   defp maybe_offset(query, 0), do: query
   defp maybe_offset(query, n), do: offset(query, ^n)
 
-  defp filter_in_stock(query, true), do: where(query, [stock: st], coalesce(st.stock, 0) > 0)
+  defp filter_in_stock(query, true),
+    do: where(query, [p, stock: st], p.kind == "menu" or coalesce(st.stock, 0) > 0)
+
   defp filter_in_stock(query, _), do: query
 
   defp filter_search(query, term) when is_binary(term) do
@@ -125,6 +168,10 @@ defmodule Zahlungs.Catalog do
   end
 
   defp filter_active(query, _), do: query
+
+  # Only these products (e.g. the ones in a cart).
+  defp filter_ids(query, ids) when is_list(ids), do: where(query, [p], p.id in ^ids)
+  defp filter_ids(query, _), do: query
 
   @doc "Gets a single (non-deleted) product (raises if not found). Preloads category."
   def get_product!(%Scope{} = scope, id) do
@@ -169,14 +216,33 @@ defmodule Zahlungs.Catalog do
     |> Repo.aggregate(:count)
   end
 
-  @doc "Lists products whose stock is at or below the given threshold."
-  def list_low_stock_products(%Scope{} = scope, threshold \\ 5) do
+  @doc """
+  Lists products whose stock is at or below the given threshold, lowest first.
+  `limit:` cuts the list to that many.
+  """
+  def list_low_stock_products(%Scope{} = scope, threshold \\ 5, opts \\ []) do
+    query =
+      scope
+      |> low_stock_query(threshold)
+      |> order_by([p, stock: st], asc: coalesce(st.stock, 0), asc: p.id)
+      |> with_stock()
+
+    case Keyword.get(opts, :limit) do
+      nil -> Repo.all(query)
+      limit -> query |> limit(^limit) |> Repo.all()
+    end
+  end
+
+  @doc "Counts the products `list_low_stock_products/3` would list."
+  def count_low_stock_products(%Scope{} = scope, threshold \\ 5) do
+    scope |> low_stock_query(threshold) |> Repo.aggregate(:count)
+  end
+
+  defp low_stock_query(scope, threshold) do
     scope
     |> products_query()
+    |> goods_only()
     |> where([p, stock: st], p.active == true and coalesce(st.stock, 0) <= ^threshold)
-    |> order_by([stock: st], asc: coalesce(st.stock, 0))
-    |> with_stock()
-    |> Repo.all()
   end
 
   @doc """
@@ -184,7 +250,7 @@ defmodule Zahlungs.Catalog do
   retail (potential profit), plus low-stock and out-of-stock product lists.
   """
   def stock_report(%Scope{} = scope, threshold \\ 5) do
-    base = scope |> products_query() |> where([p], p.active == true)
+    base = scope |> products_query() |> goods_only() |> where([p], p.active == true)
 
     summary =
       Repo.one(
@@ -230,19 +296,24 @@ defmodule Zahlungs.Catalog do
   @doc """
   Creates a product. A `stock` attribute becomes the stock in the scope's
   store; the product starts at zero everywhere else.
+
+  `opts`: `photo:` (see `Zahlungs.Catalog.Photos`) and `option_group_ids:`, the
+  option groups of a menu product (nil = as they are; goods have none).
   """
-  def create_product(%Scope{} = scope, attrs \\ %{}) do
+  def create_product(%Scope{} = scope, attrs \\ %{}, opts \\ []) do
     %Product{}
     |> Product.changeset(maybe_put_sku(attrs))
-    |> save_with_stock(scope, &Repo.insert/1)
+    |> save_with_photo(scope, &Repo.insert/1, opts, nil)
   end
 
   # Saves the product and, when the changeset sets `stock`, writes it for the
-  # scope's store — both or neither.
-  defp save_with_stock(changeset, scope, save) do
+  # scope's store, with its option groups — all or nothing.
+  defp save_with_stock(changeset, scope, save, group_ids) do
     Repo.transaction(fn ->
       with {:ok, product} <- save.(changeset),
-           :ok <- put_stock(scope, product, changeset) do
+           :ok <- reset_stock_back_to_goods(product, changeset),
+           :ok <- put_stock(scope, product, changeset),
+           :ok <- put_option_groups(product, changeset, group_ids) do
         product
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -250,9 +321,34 @@ defmodule Zahlungs.Catalog do
     end)
   end
 
+  defp put_option_groups(product, changeset, group_ids) do
+    with {:error, message} <- Zahlungs.MenuOptions.attach(product, group_ids),
+         do:
+           {:error,
+            changeset
+            |> Ecto.Changeset.add_error(:option_group_ids, message)
+            |> Map.put(:action, :validate)}
+  end
+
+  # A menu product turned goods again starts at zero in every store: the rows
+  # it had as goods before are months old by now (they were never read as menu).
+  defp reset_stock_back_to_goods(product, changeset) do
+    if changeset.data.kind == "menu" and product.kind == "goods" do
+      Repo.update_all(from(ps in ProductStock, where: ps.product_id == ^product.id),
+        set: [stock: 0, updated_at: now()]
+      )
+    end
+
+    :ok
+  end
+
   defp put_stock(scope, product, changeset) do
     case {Ecto.Changeset.fetch_change(changeset, :stock), scope.store} do
       {:error, _store} ->
+        :ok
+
+      # A menu product has no stock units.
+      {_stock, _store} when product.kind == "menu" ->
         :ok
 
       # Stock belongs to a store; an admin looking at all stores must pick one.
@@ -293,11 +389,72 @@ defmodule Zahlungs.Catalog do
   Updates a product. Changing `stock` sets the stock in the scope's store, so
   `product` must have been loaded with the same scope.
   """
-  def update_product(%Scope{} = scope, %Product{} = product, attrs) do
+  def update_product(%Scope{} = scope, %Product{} = product, attrs, opts \\ []) do
     product
     |> Product.changeset(attrs)
-    |> save_with_stock(scope, &Repo.update/1)
+    |> save_with_photo(scope, &Repo.update/1, opts, product.image_url)
   end
+
+  # The product's photo (`opts[:photo]`): `{:upload, bytes}` stores a new file
+  # and points image_url at it, `:remove` empties it, nil leaves it to the
+  # attrs (a typed link, or nothing). The new file is written before the save
+  # and removed again if the save fails; the old one goes only after the save,
+  # so a failure never leaves a file behind or loses the photo it had.
+  defp save_with_photo(changeset, scope, save, opts, old) do
+    org_id = Ecto.Changeset.get_field(changeset, :organization_id) || Repo.get_org_id()
+
+    with {:ok, changeset, new} <- apply_photo(changeset, opts[:photo], org_id) do
+      changeset
+      |> save_or_discard(scope, save, opts[:option_group_ids], new, org_id)
+      |> tidy_photos(old, new, org_id)
+    end
+  end
+
+  # A save that crashes takes the new file with it, like one that is refused.
+  defp save_or_discard(changeset, scope, save, group_ids, new, org_id) do
+    save_with_stock(changeset, scope, save, group_ids)
+  rescue
+    error ->
+      Photos.delete(new, org_id)
+      reraise error, __STACKTRACE__
+  end
+
+  # After the save: the old photo goes once replaced; a failed save takes the
+  # new file with it.
+  defp tidy_photos({:ok, product} = saved, old, _new, _org_id) do
+    if product.image_url != old, do: Photos.delete(old, product.organization_id)
+    saved
+  end
+
+  defp tidy_photos({:error, _reason} = error, _old, new, org_id) do
+    Photos.delete(new, org_id)
+    error
+  end
+
+  defp apply_photo(changeset, nil, _org_id), do: {:ok, changeset, nil}
+
+  defp apply_photo(changeset, :remove, _org_id),
+    do: {:ok, Ecto.Changeset.put_change(changeset, :image_url, nil), nil}
+
+  # The save will refuse it anyway: don't upload for nothing.
+  defp apply_photo(%{valid?: false} = changeset, {:upload, _bytes}, _org_id),
+    do: {:ok, changeset, nil}
+
+  defp apply_photo(changeset, {:upload, bytes}, org_id) do
+    case Photos.store(org_id, bytes) do
+      {:ok, address} ->
+        {:ok, Ecto.Changeset.put_change(changeset, :image_url, address), address}
+
+      {:error, reason} ->
+        changeset
+        |> Ecto.Changeset.add_error(:image_url, photo_error(reason))
+        |> Ecto.Changeset.apply_action(if changeset.data.id, do: :update, else: :insert)
+    end
+  end
+
+  defp photo_error(:too_large), do: "Foto terlalu besar (maks. 1 MB)."
+  defp photo_error(:invalid_image), do: "Foto harus JPG, PNG atau WebP."
+  defp photo_error(:storage), do: "Foto belum bisa disimpan. Coba lagi."
 
   @doc "Soft-deletes a product (sets `deleted_at`); the row is kept for history."
   def delete_product(%Product{} = product) do
@@ -448,6 +605,9 @@ defmodule Zahlungs.Catalog do
   def list_categories do
     categories_query() |> order_by(:name) |> Repo.all()
   end
+
+  @doc "Counts the (non-deleted) categories, in the database."
+  def count_categories, do: Repo.aggregate(categories_query(), :count)
 
   @doc "Returns `{name, id}` tuples for use in select inputs."
   def category_options do

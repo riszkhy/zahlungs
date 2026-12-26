@@ -14,7 +14,9 @@ defmodule ZahlungsWeb.Layouts do
 
   @doc """
   The store the user is working in. An admin gets a switcher (any active store,
-  or all of them); a cashier just sees the name of their store.
+  or all of them); a cashier just sees the name of their store. Either one
+  shrinks when the bar runs out of room, so the Menu button beside it stays on
+  screen.
   """
   attr :scope, :map, required: true
 
@@ -22,15 +24,15 @@ defmodule ZahlungsWeb.Layouts do
     assigns = assign(assigns, :admin?, Zahlungs.Scope.admin?(assigns.scope))
 
     ~H"""
-    <.form :if={@admin?} for={%{}} action={~p"/stores/select"} method="post" class="inline">
+    <.form :if={@admin?} for={%{}} action={~p"/stores/select"} method="post" class="min-w-0">
       <input type="hidden" name="return_to" value="" />
       <select
         name="store_id"
         aria-label="Toko aktif"
         onchange="this.form.return_to.value = window.location.pathname; this.form.submit()"
-        class="rounded border-0 bg-white/15 py-1 pl-2 pr-7 text-sm text-white focus:ring-1 focus:ring-white"
+        class="max-w-full rounded-md3-xs border-0 bg-surface-container-highest py-1 pl-2 pr-7 text-body-md text-on-surface focus:ring-1 focus:ring-primary"
       >
-        <option value="all" selected={is_nil(@scope.store)} class="text-gray-800">Semua toko</option>
+        <option value="all" selected={is_nil(@scope.store)} class="text-on-surface">Semua toko</option>
         <option
           :for={store <- Zahlungs.Stores.list_active_stores()}
           value={store.id}
@@ -41,7 +43,11 @@ defmodule ZahlungsWeb.Layouts do
         </option>
       </select>
     </.form>
-    <span :if={not @admin? and @scope.store} class="rounded bg-white/15 px-2 py-1 text-white">
+    <span
+      :if={not @admin? and @scope.store}
+      title={@scope.store.name}
+      class="min-w-0 truncate rounded-md3-sm bg-secondary-container px-2 py-1 text-body-md text-on-secondary-container"
+    >
       {@scope.store.name}
     </span>
     """
@@ -52,20 +58,44 @@ defmodule ZahlungsWeb.Layouts do
   Admin and account links are in `menu_drawer/1`.
   """
   attr :current_user, :map, required: true
+  attr :path, :string, default: nil, doc: "the page's path, to mark its link as the current one"
 
   def primary_nav(assigns) do
     ~H"""
     <nav id="primary-nav" class="hidden items-center gap-1 md:flex" aria-label="Utama">
-      <.link :for={{label, path} <- primary_links(@current_user)} href={path} class="nav-tap">{label}</.link>
+      <.link
+        :for={{label, path} <- primary_links(@current_user)}
+        href={path}
+        class="nav-tap"
+        aria-current={current?(path, @path) && "page"}
+      >
+        {label}
+      </.link>
     </nav>
     """
   end
 
-  # The platform operator has no point of sale, only the organizations page.
+  # A link is current on its own page and the pages below it (/services/history
+  # is still Layanan). app.js does the same after a live navigation, which
+  # doesn't render this layout again.
+  defp current?(_link, nil), do: false
+  defp current?(link, path), do: path == link or String.starts_with?(path, link <> "/")
+
+  # The platform operator has no point of sale, only the platform pages.
   defp primary_links(%{role: "superadmin"}), do: platform_links()
   defp primary_links(_user), do: cashier_links()
 
-  defp platform_links, do: [{"Organisasi", ~p"/platform/organizations"}]
+  defp profile_path(%{role: "superadmin"}), do: ~p"/platform/profile"
+  defp profile_path(_user), do: ~p"/users/settings"
+
+  defp platform_links,
+    do: [
+      {"Organisasi", ~p"/platform/organizations"},
+      {"Saldo usaha", ~p"/platform/balances"},
+      {"Layanan pusat", ~p"/platform/services"},
+      {"Monitoring", ~p"/platform/monitoring"},
+      {"Awalan nomor", ~p"/platform/brands"}
+    ]
 
   @doc """
   The full menu, grouped, in a drawer that slides in from the right. Opened by
@@ -93,18 +123,21 @@ defmodule ZahlungsWeb.Layouts do
       <.menu_group
         :if={@current_user.role != "superadmin"}
         title="Kasir"
-        links={[{"Home", ~p"/home"} | cashier_links()]}
+        links={
+          [{"Beranda", ~p"/home"} | cashier_links()] ++
+            [{"Riwayat layanan", ~p"/services/history"}] ++ commission_link(@current_user)
+        }
       />
       <.menu_group :if={@current_user.role == "admin"} title="Admin" links={admin_links()} />
 
       <div class="mt-auto border-t border-gray-200 px-2 py-3">
         <p class="px-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Akun</p>
         <p class="truncate px-3 py-1 text-sm text-gray-500">{@current_user.email}</p>
-        <.link :if={@current_user.role != "superadmin"} href={~p"/users/settings"} class="drawer-link">
-          Profile
+        <.link href={profile_path(@current_user)} class="drawer-link">
+          Profil
         </.link>
         <.form for={%{}} action={~p"/users/log_out"} method="delete">
-          <button type="submit" class="drawer-link text-left text-red-700">Log out</button>
+          <button type="submit" class="drawer-link text-left text-red-700">Keluar</button>
         </.form>
       </div>
     </aside>
@@ -125,25 +158,39 @@ defmodule ZahlungsWeb.Layouts do
 
   defp cashier_links do
     [
-      {"Cashier", ~p"/cashier"},
-      {"Sales", ~p"/sales"},
-      {"Shifts", ~p"/shifts"},
-      {"Catalog", ~p"/catalog"}
+      {"Kasir", ~p"/cashier"},
+      {"Layanan", ~p"/services"},
+      {"Penjualan", ~p"/sales"},
+      {"Shift", ~p"/shifts"},
+      {"Katalog", ~p"/catalog"}
     ]
   end
 
+  # Only a cashier earns commission (an admin has the report instead).
+  defp commission_link(%{role: "cashier"}), do: [{"Komisi saya", ~p"/commissions"}]
+  defp commission_link(_user), do: []
+
   defp admin_links do
     [
-      {"Products", ~p"/products"},
-      {"Categories", ~p"/categories"},
-      {"Users", ~p"/admin/users"},
-      {"Stores", ~p"/admin/stores"},
+      {"Produk", ~p"/products"},
+      {"Kategori", ~p"/categories"},
+      {"Pengguna", ~p"/admin/users"},
+      {"Toko", ~p"/admin/stores"},
       {"Daftar Cabang", ~p"/admin/stores/register"},
       {"Riwayat login", ~p"/admin/logins"},
-      {"Suppliers", ~p"/admin/suppliers"},
-      {"Reports", ~p"/reports/sales"},
-      {"Stock", ~p"/reports/stock"},
-      {"Consignment", ~p"/reports/consignment"}
+      {"Pemasok", ~p"/admin/suppliers"},
+      {"Pelanggan", ~p"/admin/customers"},
+      {"Metode pembayaran", ~p"/admin/payment-methods"},
+      {"Promo", ~p"/admin/promotions"},
+      {"Produk layanan", ~p"/admin/services"},
+      {"Saldo layanan", ~p"/admin/service-balance"},
+      {"Laporan penjualan", ~p"/reports/sales"},
+      {"Laporan stok", ~p"/reports/stock"},
+      {"Laporan titipan", ~p"/reports/consignment"},
+      {"Laporan layanan", ~p"/reports/services"},
+      {"Komisi kasir", ~p"/reports/commissions"},
+      {"Laporan piutang", ~p"/reports/receivables"},
+      {"Rekap harian", ~p"/reports/daily-z"}
     ]
   end
 end

@@ -14,6 +14,7 @@ defmodule Zahlungs.Organizations do
 
   alias Zahlungs.Accounts
   alias Zahlungs.Accounts.User
+  alias Zahlungs.CentralServices.ProviderBalance
   alias Zahlungs.Organizations.{Organization, Signup}
   alias Zahlungs.Stores
   alias Zahlungs.Stores.Store
@@ -64,12 +65,16 @@ defmodule Zahlungs.Organizations do
   defp insert_all(signup, changeset) do
     organization =
       %Organization{}
-      |> Organization.registration_changeset(%{name: signup.business_name, phone: signup.phone})
+      |> Organization.registration_changeset(%{
+        name: signup.business_name,
+        phone: signup.phone,
+        business_type: signup.business_type
+      })
       |> Repo.insert!()
 
     Repo.put_org_id(organization.id)
 
-    {:ok, store} = Stores.create_store(%{name: "Toko Utama", code: "TU"})
+    {:ok, store} = Stores.create_store(first_store(signup.business_type))
 
     case Accounts.create_user(%{
            "name" => signup.name,
@@ -84,6 +89,156 @@ defmodule Zahlungs.Organizations do
       {:error, user_changeset} ->
         Repo.rollback(Signup.copy_errors(changeset, user_changeset))
     end
+  end
+
+  # The first store follows the organization's type (business_type nil).
+  defp first_store("coffee"), do: %{name: "Kedai Utama", code: "KU"}
+  defp first_store(_retail), do: %{name: "Toko Utama", code: "TU"}
+
+  ## Business type
+
+  @doc "The organization's business type: `\"retail\"` or `\"coffee\"`."
+  def business_type(organization_id) do
+    Repo.one(from o in Organization, where: o.id == ^organization_id, select: o.business_type) ||
+      "retail"
+  end
+
+  @doc """
+  Sets the organization's business type, the one its stores without their own
+  follow. Admin only, by the role in the database. Refused with `:open_shift`
+  while any store that follows it has an open shift, so a cashier screen never
+  changes under a cashier; the organization row is locked while checking.
+
+  Returns `{:ok, organization}`, `{:error, :not_admin}`, `{:error, :open_shift}`
+  or `{:error, changeset}`.
+  """
+  def set_business_type(%User{} = user, type) do
+    Repo.put_org_id(user.organization_id)
+
+    Repo.transaction(fn ->
+      organization =
+        Repo.one!(
+          from o in Organization, where: o.id == ^user.organization_id, lock: "FOR UPDATE"
+        )
+
+      cond do
+        not admin_in_db?(user) ->
+          Repo.rollback(:not_admin)
+
+        following_store_open?(organization.id) ->
+          Repo.rollback(:open_shift)
+
+        true ->
+          update_business_type(organization, type)
+      end
+    end)
+  end
+
+  defp update_business_type(organization, type) do
+    organization
+    |> Organization.business_type_changeset(%{business_type: type})
+    |> Repo.update()
+    |> case do
+      {:ok, organization} -> organization
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
+  end
+
+  ## Payment methods
+
+  @payment_methods [
+    {"cash", "Tunai"},
+    {"qris", "QRIS"},
+    {"card", "Kartu"},
+    {"transfer", "Transfer"},
+    {"credit", "Piutang"}
+  ]
+
+  # The column that turns each method on; cash has none, it is always on.
+  @method_fields %{
+    "qris" => :accepts_qris,
+    "card" => :accepts_card,
+    "transfer" => :accepts_transfer,
+    "credit" => :accepts_credit
+  }
+
+  @doc "Every payment method there is, as `{value, label}`, in the order they are shown."
+  def all_payment_methods, do: @payment_methods
+
+  @doc """
+  The payment methods the organization takes, cash first. `"credit"` (Piutang)
+  is for goods sales only. Transfer counts only while the organization has an
+  active transfer account (`Zahlungs.TransferAccounts`).
+  """
+  def payment_methods(organization_id) do
+    methods = chosen_payment_methods(organization_id)
+
+    if "transfer" in methods and not Zahlungs.TransferAccounts.any_active?(organization_id),
+      do: methods -- ["transfer"],
+      else: methods
+  end
+
+  @doc """
+  The methods the admin has ticked, cash first, whether or not they can be
+  used yet (Transfer without an active account): what the settings page shows.
+  """
+  def chosen_payment_methods(organization_id) do
+    organization = Repo.get!(Organization, organization_id)
+
+    for {method, _label} <- @payment_methods, takes?(organization, method), do: method
+  end
+
+  defp takes?(_organization, "cash"), do: true
+  defp takes?(organization, method), do: Map.fetch!(organization, @method_fields[method])
+
+  @doc """
+  The methods that settle an amount in full: for services and repayments,
+  which are never themselves on credit.
+  """
+  def paid_methods(organization_id), do: payment_methods(organization_id) -- ["credit"]
+
+  @doc """
+  `:ok` when `method` is one of `methods`, else `{:error, :payment_method_off}`,
+  for a name that isn't a method too. No method (nil or blank) is cash.
+  """
+  def check_payment_method(method, _methods) when method in [nil, "", "cash"], do: :ok
+
+  def check_payment_method(method, methods),
+    do: if(method in methods, do: :ok, else: {:error, :payment_method_off})
+
+  @doc """
+  Sets the payment methods the organization takes: those in the list are on,
+  the rest off. Cash stays on whatever the list says, and a name that isn't a
+  method is ignored. Admin only, by the role in the database. Records made
+  with a method turned off later stay as they are.
+  """
+  def set_payment_methods(%User{} = user, methods) when is_list(methods) do
+    Repo.put_org_id(user.organization_id)
+
+    if admin_in_db?(user) do
+      Organization
+      |> Repo.get!(user.organization_id)
+      |> Ecto.Changeset.change(
+        for {method, field} <- @method_fields, do: {field, method in methods}
+      )
+      |> Repo.update()
+    else
+      {:error, :not_admin}
+    end
+  end
+
+  defp admin_in_db?(user),
+    do: Repo.exists?(from u in User, where: u.id == ^user.id and u.role == "admin")
+
+  defp following_store_open?(organization_id) do
+    Repo.exists?(
+      from s in Zahlungs.Shifts.Shift,
+        join: st in Store,
+        on: st.id == s.store_id,
+        where:
+          st.organization_id == ^organization_id and is_nil(st.business_type) and
+            s.status == "open"
+    )
   end
 
   ## Announcing changes
@@ -201,6 +356,11 @@ defmodule Zahlungs.Organizations do
       |> Organization.review_changeset(status, reviewer.id, note)
       |> Repo.update()
       |> announce(& &1)
+      |> tap(fn
+        # Whether anybody sells central services may have changed with it.
+        {:ok, _organization} -> ProviderBalance.announce()
+        _error -> :ok
+      end)
     else
       {:error, :invalid_transition}
     end

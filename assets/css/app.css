@@ -2,6 +2,95 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---- Material Design 3 -------------------------------------------------- */
+/* Colour roles from the Zahlungs green (#15803d); see
+   docs/superpowers/specs/2026-11-13-kasir-md3-design.md. Tailwind maps each
+   role to a colour of the same name (bg-primary, text-on-surface, ...). */
+:root {
+  --md-primary: #016D30;
+  --md-on-primary: #FFFFFF;
+  --md-primary-container: #ABF3B8;
+  --md-on-primary-container: #002106;
+  --md-secondary: #4C6450;
+  --md-on-secondary: #FFFFFF;
+  --md-secondary-container: #CEEAD2;
+  --md-on-secondary-container: #0A200E;
+  --md-tertiary: #006971;
+  --md-on-tertiary: #FFFFFF;
+  --md-tertiary-container: #96F1FA;
+  --md-on-tertiary-container: #002023;
+  --md-error: #BA1A1A;
+  --md-on-error: #FFFFFF;
+  --md-error-container: #FFDAD6;
+  --md-on-error-container: #410002;
+  --md-warning: #914D00;
+  --md-on-warning: #FFFFFF;
+  --md-warning-container: #FFDCC2;
+  --md-on-warning-container: #2B1700;
+  --md-surface: #F4FBF5;
+  --md-on-surface: #181D19;
+  --md-surface-container-lowest: #FFFFFF;
+  --md-on-surface-variant: #3E4A40;
+  --md-surface-container-low: #EEF5EF;
+  --md-outline: #6E7A6F;
+  --md-surface-container: #E9F0E9;
+  --md-outline-variant: #BDCABE;
+  --md-surface-container-high: #E3EAE4;
+  --md-inverse-surface: #2C322D;
+  --md-surface-container-highest: #DDE4DE;
+  --md-inverse-on-surface: #ECF2EC;
+}
+
+.md3 {
+  font-family: Roboto, system-ui, sans-serif;
+}
+
+/* MD3 state layer: the element's own colour over it, faint on hover, a
+   little more on focus and press. */
+.md-state {
+  position: relative;
+  overflow: hidden;
+}
+.md-state::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+}
+.md-state:hover::before {
+  opacity: 0.08;
+}
+.md-state:focus-visible::before,
+.md-state:active::before {
+  opacity: 0.1;
+}
+.md-state:disabled {
+  opacity: 0.38;
+}
+.md-state:disabled::before {
+  opacity: 0;
+}
+
+/* A submit button while its form's photo is being shrunk (PhotoResize hook):
+   its own words give way to the attribute's. */
+button[data-preparing] {
+  /* .btn.btn-primary sets its own size, more specifically. */
+  font-size: 0 !important;
+  gap: 0;
+  opacity: 0.38;
+  pointer-events: none;
+}
+button[data-preparing] > * {
+  display: none;
+}
+button[data-preparing]::after {
+  content: attr(data-preparing);
+  font-size: 0.875rem;
+}
+
 /* For Phoenix Live reload script */
 [hidden] {
   display: none;
@@ -9,7 +98,12 @@
 
 /* FORMS */
 .form-control {
-  @apply w-full bg-white rounded border border-gray-300 focus:border-green-600 focus:ring-2 focus:ring-green-200 text-base outline-none text-gray-700 py-1 px-3 leading-8 transition-colors duration-200 ease-in-out;
+  @apply w-full min-h-[2.625rem] bg-white rounded border border-gray-300 focus:border-green-600 focus:ring-2 focus:ring-green-200 text-base outline-none text-gray-700 py-1 px-3 leading-8 transition-colors duration-200 ease-in-out;
+}
+
+/* A date field's own controls would make it taller than the others. */
+.form-control[type="date"] {
+  @apply h-[2.625rem] py-0;
 }
 
 /* BUTTONS */
@@ -144,6 +238,17 @@
   @apply border-green-700 bg-green-700 text-white;
 }
 
+/* A second row of chips under a first (brands under a category): smaller,
+   and outlined when active, so the two rows don't read as one. */
+.chip-sm {
+  @apply px-3 text-xs;
+  min-height: 36px;
+}
+
+.chip-sm-active {
+  @apply border-green-700 bg-green-50 font-medium text-green-800;
+}
+
 .product-tile {
   @apply rounded-lg border border-gray-200 bg-white p-3 text-left text-sm shadow-sm;
   min-height: 88px;
@@ -202,15 +307,20 @@
   display: none !important;
 }
 
+/* MD3 top bar links (on bg-surface-container): pills with a state layer. */
 .nav-tap {
-  @apply inline-flex items-center justify-center gap-2 rounded px-3 text-sm font-medium text-white/90;
+  @apply md-state inline-flex items-center justify-center gap-2 rounded-full px-4 text-label-lg text-on-surface-variant;
   min-height: 44px;
   min-width: 44px;
 }
 
 .nav-tap:hover,
 .nav-tap:focus-visible {
-  @apply bg-white/15 text-white;
+  @apply text-on-surface;
+}
+
+.nav-tap[aria-current="page"] {
+  @apply bg-secondary-container text-on-secondary-container;
 }
 
 .drawer-link {

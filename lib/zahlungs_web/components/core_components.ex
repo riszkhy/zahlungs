@@ -328,7 +328,7 @@ defmodule ZahlungsWeb.CoreComponents do
 
   def header(assigns) do
     ~H"""
-    <header class={[@actions != [] && "flex items-center justify-between gap-6", @class]}>
+    <header class={[@actions != [] && "flex flex-wrap items-center justify-between gap-x-6 gap-y-3", @class]}>
       <div>
         <h1 class="text-lg font-semibold leading-8 text-black">
           {render_slot(@inner_block)}
@@ -337,7 +337,7 @@ defmodule ZahlungsWeb.CoreComponents do
           {render_slot(@subtitle)}
         </p>
       </div>
-      <div :if={@actions != []} class="flex-none">{render_slot(@actions)}</div>
+      <div :if={@actions != []} class="flex flex-wrap items-center gap-2">{render_slot(@actions)}</div>
     </header>
     """
   end
@@ -596,6 +596,7 @@ defmodule ZahlungsWeb.CoreComponents do
   identical.
   """
   attr :sale, :any, required: true
+  attr :customer_balance, :any, default: nil, doc: "what a credit sale's customer owes in all"
 
   def sale_receipt(assigns) do
     ~H"""
@@ -615,7 +616,13 @@ defmodule ZahlungsWeb.CoreComponents do
       </thead>
       <tbody>
         <tr :for={item <- @sale.items} class="border-t border-gray-100">
-          <td class="py-1">{(item.product && item.product.name) || "(deleted)"}</td>
+          <td class="py-1">
+            {(item.product && item.product.name) || "(deleted)"}
+            <small :for={line <- item_choice(item)} class="block text-xs text-gray-500">{line}</small>
+            <span :if={item.promotion_name} class="block text-xs text-amber-700">
+              {item.promotion_name} −{format_money(item.discount)}
+            </span>
+          </td>
           <td class="py-1 text-center">{item.quantity}</td>
           <td class="py-1 text-right">{format_money(item.unit_price)}</td>
           <td class="py-1 text-right">{format_money(item.line_total)}</td>
@@ -624,15 +631,65 @@ defmodule ZahlungsWeb.CoreComponents do
     </table>
 
     <dl class="mt-4 space-y-1 text-sm border-t border-gray-200 pt-3">
+      <div :if={promo_saving(@sale)} class="flex justify-between text-amber-700">
+        <dt>Hemat promo</dt><dd>−{format_money(promo_saving(@sale))}</dd>
+      </div>
       <div class="flex justify-between"><dt>Subtotal</dt><dd>{format_money(@sale.subtotal)}</dd></div>
       <div class="flex justify-between"><dt>Discount</dt><dd>{format_money(@sale.discount)}</dd></div>
       <div class="flex justify-between"><dt>Tax</dt><dd>{format_money(@sale.tax)}</dd></div>
       <div class="flex justify-between font-semibold"><dt>Total</dt><dd>{format_money(@sale.total)}</dd></div>
-      <div class="flex justify-between"><dt>Paid</dt><dd>{format_money(@sale.amount_paid)}</dd></div>
-      <div class="flex justify-between"><dt>Change</dt><dd>{format_money(@sale.change_due)}</dd></div>
+      <div :if={@sale.table_number} class="flex justify-between gap-4">
+        <dt>Meja</dt>
+        <dd class="text-right">Meja {@sale.table_number} · {@sale.order_name}</dd>
+      </div>
+      <div class="flex justify-between"><dt>Cara bayar</dt><dd>{payment_method_label(@sale.payment_method)}</dd></div>
+      <div :if={@sale.transfer_to} class="flex justify-between gap-4">
+        <dt>Ke</dt>
+        <dd class="text-right">{@sale.transfer_to}</dd>
+      </div>
+      <%= if @sale.payment_method == "credit" do %>
+        <div :if={match?(%{name: _}, @sale.customer)} class="flex justify-between">
+          <dt>Pelanggan</dt><dd>{@sale.customer.name}</dd>
+        </div>
+        <div class="flex justify-between"><dt>Uang muka</dt><dd>{format_money(@sale.amount_paid)}</dd></div>
+        <div class="flex justify-between font-semibold">
+          <dt>Sisa utang nota ini</dt><dd>{format_money(Decimal.sub(@sale.total, @sale.amount_paid))}</dd>
+        </div>
+        <div :if={@sale.due_date} class="flex justify-between">
+          <dt>Jatuh tempo</dt><dd>{Calendar.strftime(@sale.due_date, "%d/%m/%Y")}</dd>
+        </div>
+        <div :if={@customer_balance} class="flex justify-between">
+          <dt>Total utang</dt><dd>{format_money(@customer_balance)}</dd>
+        </div>
+      <% else %>
+        <div class="flex justify-between"><dt>Paid</dt><dd>{format_money(@sale.amount_paid)}</dd></div>
+        <div class="flex justify-between"><dt>Change</dt><dd>{format_money(@sale.change_due)}</dd></div>
+      <% end %>
     </dl>
     """
   end
+
+  @doc "What was chosen with a sold menu item and its note, a line each; the price is in the total."
+  def item_choice(item) do
+    options = if item.options != [], do: Zahlungs.MenuOptions.label(item.options)
+    note = if item.note, do: "Catatan: #{item.note}"
+    Enum.reject([options, note], &is_nil/1)
+  end
+
+  @doc "A payment method's label (\"QRIS\", \"Piutang\", ...), or the value itself if unknown."
+  def payment_method_label(method) do
+    Enum.find_value(Zahlungs.Organizations.all_payment_methods(), method, fn {value, label} ->
+      value == method && label
+    end)
+  end
+
+  @doc "What a sale's promotions took off, or nil when nothing."
+  def promo_saving(%{items: items}) when is_list(items) do
+    saving = Enum.reduce(items, Decimal.new(0), &Decimal.add(&2, &1.discount || Decimal.new(0)))
+    if Decimal.gt?(saving, 0), do: saving
+  end
+
+  def promo_saving(_sale), do: nil
 
   @doc ~S"""
   Formats a money amount as Indonesian Rupiah, e.g. `Rp 12.500,00`
@@ -667,6 +724,12 @@ defmodule ZahlungsWeb.CoreComponents do
   end
 
   def format_money(_), do: "Rp 0,00"
+
+  @doc ~S"""
+  Like `format_money/1`, without the cents when they are zero (`Rp 11.659`,
+  `Rp 12.000,50`): prices a cashier reads out, on the Layanan screen.
+  """
+  def format_price(amount), do: String.replace_suffix(format_money(amount), ",00", "")
 
   defp group_thousands(int_string) do
     int_string

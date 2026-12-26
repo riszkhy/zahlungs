@@ -24,9 +24,14 @@ defmodule ZahlungsWeb.Router do
   end
 
   # Other scopes may use custom stacks.
-  # scope "/api", ZahlungsWeb do
-  #   pipe_through :api
-  # end
+  # PPOB providers report results here; the token picks the deposit account
+  # and the adapter checks the signature (no session, no CSRF token).
+  scope "/api", ZahlungsWeb do
+    pipe_through :api
+
+    post "/ppob/callback", PpobCallbackController, :create_by_ref
+    post "/ppob/callback/:token", PpobCallbackController, :create
+  end
 
   # Enables LiveDashboard only for development
   #
@@ -71,6 +76,9 @@ defmodule ZahlungsWeb.Router do
       live "/home", HomeLive, :index
       live "/catalog", CatalogLive, :index
       live "/cashier", CashierLive, :index
+      live "/services", ServiceLive.Index, :index
+      live "/services/history", ServiceLive.History, :index
+      live "/commissions", CommissionLive, :index
       live "/sales", SalesLive.Index, :index
       live "/sales/:id", SalesLive.Index, :show
       live "/shifts", ShiftLive.Index, :index
@@ -78,6 +86,9 @@ defmodule ZahlungsWeb.Router do
     end
 
     get "/sales/:id/receipt", ReceiptController, :show
+    get "/shifts/:id/print", ShiftReportController, :show
+    get "/services/:id/receipt", ServiceReceiptController, :show
+    get "/customer_payments/:id/receipt", CustomerPaymentReceiptController, :show
 
     get "/users/settings", UserSettingsController, :edit
     put "/users/settings", UserSettingsController, :update
@@ -89,9 +100,32 @@ defmodule ZahlungsWeb.Router do
   scope "/platform", ZahlungsWeb do
     pipe_through [:browser, :require_platform_admin]
 
+    get "/balance-requests/:id/proof", TopupProofController, :show
+    put "/profile/password", PlatformPasswordController, :update
+
     live_session :require_platform_admin,
-      on_mount: [{ZahlungsWeb.UserAuth, :ensure_platform_admin}] do
+      on_mount: [
+        {ZahlungsWeb.UserAuth, :ensure_platform_admin},
+        ZahlungsWeb.ProviderBalanceBar
+      ] do
       live "/organizations", PlatformLive.Organizations, :index
+      live "/balances", PlatformLive.Balances, :index
+      live "/balances/account", PlatformLive.TopupAccounts, :index
+      live "/balances/:id", PlatformLive.Balances, :show
+      live "/balances/:id/deposits", PlatformLive.Deposits, :index
+      live "/balances/:id/deposits/:account_id", PlatformLive.Deposits, :edit
+      live "/services", PlatformLive.CentralServices, :index
+      live "/services/new", PlatformLive.CentralServices, :new
+      live "/services/account", PlatformLive.CentralAccount, :index
+      live "/services/transactions", PlatformLive.CentralTransactions, :index
+      live "/services/reconcile", PlatformLive.CentralReconcile, :index
+      live "/services/profit", PlatformLive.CentralProfit, :index
+      live "/services/copy", PlatformLive.CentralCopy, :index
+      live "/services/copy/:id", PlatformLive.CentralCopy, :show
+      live "/services/:id/edit", PlatformLive.CentralServices, :edit
+      live "/monitoring", PlatformLive.Monitoring, :index
+      live "/brands", PlatformLive.Brands, :index
+      live "/profile", PlatformLive.Profile, :index
     end
   end
 
@@ -101,11 +135,20 @@ defmodule ZahlungsWeb.Router do
     pipe_through [:browser, :require_authenticated_user, :require_admin_user]
 
     post "/stores/select", StoreSelectionController, :update
+    get "/admin/services/export.xlsx", ServiceProductExportController, :show
+    get "/admin/stores/:id/tables/print", TablePrintController, :show
+    get "/admin/stores/:id/tables/pdf", TablePrintController, :pdf
+    get "/reports/daily-z/print", DailyZReportController, :show
+
+    get "/admin/service-balance/requests/:id/proof", TopupProofController, :show
 
     live_session :require_admin_user,
       on_mount: [{ZahlungsWeb.UserAuth, :ensure_admin}] do
       live "/products", ProductLive.Index, :index
       live "/products/new", ProductLive.Index, :new
+      live "/products/options", OptionGroupLive.Index, :index
+      live "/products/options/new", OptionGroupLive.Index, :new
+      live "/products/options/:id/edit", OptionGroupLive.Index, :edit
       live "/products/:id/edit", ProductLive.Index, :edit
 
       live "/categories", CategoryLive.Index, :index
@@ -118,16 +161,50 @@ defmodule ZahlungsWeb.Router do
       live "/admin/stores", StoreLive.Index, :index
       live "/admin/stores/register", StoreLive.Register, :new
       live "/admin/stores/:id/edit", StoreLive.Index, :edit
+      live "/admin/stores/:id/tables", TableLive.Index, :index
       live "/admin/logins", LoginLive.Index, :index
 
       live "/admin/suppliers", SupplierLive.Index, :index
       live "/admin/suppliers/new", SupplierLive.Index, :new
       live "/admin/suppliers/:id/edit", SupplierLive.Index, :edit
 
+      live "/admin/customers", CustomerLive.Index, :index
+      live "/admin/customers/new", CustomerLive.Index, :new
+      live "/admin/customers/:id/edit", CustomerLive.Index, :edit
+      live "/admin/customers/:id", CustomerLive.Show, :show
+
+      live "/admin/payment-methods", PaymentMethodLive, :index
+
+      live "/admin/promotions", PromotionLive.Index, :index
+      live "/admin/promotions/new", PromotionLive.Index, :new
+      live "/admin/promotions/:id/edit", PromotionLive.Index, :edit
+
+      live "/admin/services", ServiceProductLive.Index, :index
+      live "/admin/services/central", ServiceProductLive.Central, :index
+      live "/admin/services/commission", ServiceCommissionLive, :index
+      live "/admin/services/new", ServiceProductLive.Index, :new
+      live "/admin/services/:id/edit", ServiceProductLive.Index, :edit
+      live "/admin/deposits", DepositLive.Index, :index
+      live "/admin/deposits/:id", DepositLive.Index, :show
+      live "/admin/deposits/:id/reconcile", DepositLive.Reconcile, :index
+      live "/admin/service-balance", ServiceWalletLive, :index
+
       live "/reports/sales", ReportLive.Index, :index
       live "/reports/stock", ReportLive.Stock, :index
       live "/reports/consignment", ReportLive.Consignment, :index
+      live "/reports/services", ReportLive.Services, :index
+      live "/reports/commissions", ReportLive.Commissions, :index
+      live "/reports/receivables", ReportLive.Receivables, :index
+      live "/reports/daily-z", ReportLive.DailyZ, :index
     end
+  end
+
+  # A table's order page, opened from its QR code: no login.
+  scope "/m", ZahlungsWeb do
+    pipe_through [:browser]
+
+    get "/:token", TableOrderController, :show
+    post "/:token", TableOrderController, :create
   end
 
   scope "/", ZahlungsWeb do

@@ -14,11 +14,14 @@ defmodule Zahlungs.Organizations.Signup do
     field :name, :string
     field :email, :string
     field :password, :string, redact: true
+    # "retail" (Toko) or "coffee" (Kedai kopi): the organization's type.
+    field :business_type, :string, default: "retail"
   end
 
   def changeset(signup, attrs) do
     signup
-    |> cast(attrs, [:business_name, :phone, :name, :email, :password])
+    |> cast(attrs, [:business_name, :phone, :name, :email, :password, :business_type])
+    |> validate_inclusion(:business_type, ["retail", "coffee"])
     |> validate_required([:business_name, :name, :email, :password])
     |> validate_length(:business_name, max: 160)
     |> validate_length(:phone, max: 40)

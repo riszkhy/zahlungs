@@ -31,12 +31,17 @@
       {Calendar.strftime(Zahlungs.LocalTime.to_local(@sale.inserted_at, @sale.store), "%d %b %Y %H:%M")}<br />
       Cashier: {@sale.user && @sale.user.email}
     </p>
+    <p :if={@sale.table_number} class="c b">Meja {@sale.table_number} · {@sale.order_name}</p>
 
     <div class="line"></div>
 
     <table>
       <tr :for={item <- @sale.items}>
-        <td>{(item.product && item.product.name) || "(deleted)"}</td>
+        <td>
+          {(item.product && item.product.name) || "(deleted)"}
+          <%= for line <- item_choice(item) do %><br /><small>{line}</small><% end %>
+          <br :if={item.promotion_name} /><small :if={item.promotion_name}>{item.promotion_name} -{format_money(item.discount)}</small>
+        </td>
         <td class="c">{item.quantity}x</td>
         <td class="r">{format_money(item.line_total)}</td>
       </tr>
@@ -44,12 +49,30 @@
 
     <div class="line"></div>
 
+    <div :if={promo_saving(@sale)} class="row"><span>Hemat promo</span><span>-{format_money(promo_saving(@sale))}</span></div>
     <div class="row"><span>Subtotal</span><span>{format_money(@sale.subtotal)}</span></div>
     <div class="row"><span>Discount</span><span>{format_money(@sale.discount)}</span></div>
     <div class="row"><span>Tax</span><span>{format_money(@sale.tax)}</span></div>
     <div class="row b"><span>Total</span><span>{format_money(@sale.total)}</span></div>
-    <div class="row"><span>Paid</span><span>{format_money(@sale.amount_paid)}</span></div>
-    <div class="row"><span>Change</span><span>{format_money(@sale.change_due)}</span></div>
+    <%= if @sale.payment_method == "credit" do %>
+      <div class="line"></div>
+      <div :if={@sale.customer} class="row"><span>Pelanggan</span><span>{@sale.customer.name}</span></div>
+      <div class="row"><span>Uang muka</span><span>{format_money(@sale.amount_paid)}</span></div>
+      <div class="row b">
+        <span>Sisa utang nota ini</span><span>{format_money(Decimal.sub(@sale.total, @sale.amount_paid))}</span>
+      </div>
+      <div :if={@sale.due_date} class="row">
+        <span>Jatuh tempo</span><span>{Calendar.strftime(@sale.due_date, "%d/%m/%Y")}</span>
+      </div>
+      <div :if={@customer_balance} class="row">
+        <span>Total utang</span><span>{format_money(@customer_balance)}</span>
+      </div>
+    <% else %>
+      <div class="row"><span>Cara bayar</span><span>{payment_method_label(@sale.payment_method)}</span></div>
+      <div :if={@sale.transfer_to} class="row"><span>Ke</span><span>{@sale.transfer_to}</span></div>
+      <div class="row"><span>Paid</span><span>{format_money(@sale.amount_paid)}</span></div>
+      <div class="row"><span>Change</span><span>{format_money(@sale.change_due)}</span></div>
+    <% end %>
 
     <p :if={@sale.status == "returned"} class="returned">*** RETURNED / REFUNDED ***</p>
 

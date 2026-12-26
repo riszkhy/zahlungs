@@ -181,10 +181,19 @@ defmodule ZahlungsWeb.CatalogLive do
       >
         <div class="flex items-start justify-between gap-2">
           <h3 class="font-semibold text-gray-800">{product.name}</h3>
-          <span class={[
-            "text-xs px-2 py-0.5 rounded-full whitespace-nowrap",
-            (product.stock > 0 && "bg-green-100 text-green-700") || "bg-red-100 text-red-700"
-          ]}>
+          <span
+            :if={product.kind == "menu"}
+            class="text-xs px-2 py-0.5 rounded-full whitespace-nowrap bg-amber-100 text-amber-800"
+          >
+            Menu
+          </span>
+          <span
+            :if={product.kind != "menu"}
+            class={[
+              "text-xs px-2 py-0.5 rounded-full whitespace-nowrap",
+              (product.stock > 0 && "bg-green-100 text-green-700") || "bg-red-100 text-red-700"
+            ]}
+          >
             {if product.stock > 0, do: "Stock: #{product.stock}", else: "Out of stock"}
           </span>
         </div>

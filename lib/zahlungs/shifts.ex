@@ -54,14 +54,21 @@ defmodule Zahlungs.Shifts do
 
   @doc """
   Closes an open shift: computes expected cash and variance vs the counted cash.
-  Returns `{:error, :not_open}` if the shift is already closed.
+  Returns `{:error, :not_open}` if the shift is already closed, and
+  `{:error, :services_processing}` while a service of the shift is still
+  processing.
 
   The shift row is locked first, so the expected cash includes every sale and
   cash movement recorded on the shift and none can be added afterwards.
   """
   def close_shift(%Shift{} = shift, counted_cash, note \\ nil) do
     Repo.transaction(fn ->
+      # First, before any plain read: closings of one store take turns, so the
+      # last one sees the others closed and cancels the table orders.
+      lock_store(shift.store_id)
+
       with_open_shift(shift, fn ->
+        refuse_while_services_processing(shift)
         expected = expected_cash(shift)
         counted = to_decimal(counted_cash)
 
@@ -76,9 +83,20 @@ defmodule Zahlungs.Shifts do
         })
         |> Repo.update()
         |> unwrap_or_rollback()
+        |> free_table_orders()
       end)
     end)
+    |> tap(&announce_table_orders/1)
   end
+
+  # Table orders follow the till: see Zahlungs.TableOrders.after_shift_closed/1.
+  defp free_table_orders(closed) do
+    Zahlungs.TableOrders.after_shift_closed(closed)
+    closed
+  end
+
+  defp announce_table_orders({:ok, closed}), do: Zahlungs.TableOrders.changed(closed.store_id)
+  defp announce_table_orders(_result), do: :ok
 
   @doc """
   Records a cash movement (drawer in/out) against an open shift. The shift and
@@ -120,6 +138,13 @@ defmodule Zahlungs.Shifts do
     end
   end
 
+  # A service still processing may yet be handed back: its result decides what
+  # the drawer should hold. Called under the shift's lock.
+  defp refuse_while_services_processing(shift) do
+    if Zahlungs.Services.count_blocking_close(shift) > 0,
+      do: Repo.rollback(:services_processing)
+  end
+
   # Runs `fun` only if the shift is still open in the database (not just in the
   # possibly stale struct), holding its row lock.
   defp with_open_shift(%Shift{id: id}, fun) do
@@ -127,6 +152,13 @@ defmodule Zahlungs.Shifts do
       %Shift{status: "open"} -> fun.()
       _ -> Repo.rollback(:not_open)
     end
+  end
+
+  defp lock_store(store_id) do
+    Repo.one!(
+      from(s in Zahlungs.Stores.Store, where: s.id == ^store_id, lock: "FOR UPDATE"),
+      skip_org_id: true
+    )
   end
 
   defp unwrap_or_rollback({:ok, value}), do: value
@@ -196,7 +228,10 @@ defmodule Zahlungs.Shifts do
   @doc """
   Expected cash in the drawer for a shift:
 
-      opening float + completed cash sales + cash-in movements − cash-out movements
+      opening float + completed cash sales + cash services + cash-in movements − cash-out movements
+
+  Cash services count while processing or successful (see
+  `Zahlungs.Services.shift_totals/1`).
 
   Non-cash sales (QRIS/card/transfer) never enter the drawer, so they are
   excluded. Cash movements (setoran, pengeluaran, bayar konsinyasi, refund)
@@ -212,6 +247,8 @@ defmodule Zahlungs.Shifts do
 
     to_decimal(shift.opening_cash)
     |> Decimal.add(cash_sales_total(shift.id))
+    |> Decimal.add(Zahlungs.Customers.payments_totals(shift.id).cash)
+    |> Decimal.add(Zahlungs.Services.shift_totals(shift).cash_total)
     |> Decimal.add(cash_in)
     |> Decimal.sub(cash_out)
   end
@@ -234,15 +271,38 @@ defmodule Zahlungs.Shifts do
                   fragment("CASE WHEN ? = 'cash' THEN ? ELSE 0 END", s.payment_method, s.total)
                 ),
                 0
+              ),
+            credit_total:
+              coalesce(
+                sum(
+                  fragment("CASE WHEN ? = 'credit' THEN ? ELSE 0 END", s.payment_method, s.total)
+                ),
+                0
+              ),
+            credit_down_payment:
+              coalesce(
+                sum(
+                  fragment(
+                    "CASE WHEN ? = 'credit' THEN ? ELSE 0 END",
+                    s.payment_method,
+                    s.amount_paid
+                  )
+                ),
+                0
               )
           }
       )
 
     sales_total = to_decimal(row.sales_total)
     cash_total = to_decimal(row.cash_total)
-    noncash_total = Decimal.sub(sales_total, cash_total)
+    credit_total = to_decimal(row.credit_total)
+    credit_down_payment = to_decimal(row.credit_down_payment)
+    # Credit sales are neither cash nor non-cash: only their down payment is in the drawer.
+    noncash_total = sales_total |> Decimal.sub(cash_total) |> Decimal.sub(credit_total)
+    payments = Zahlungs.Customers.payments_totals(shift.id)
     opening = to_decimal(shift.opening_cash)
     %{cash_in: cash_in, cash_out: cash_out} = movement_totals(shift.id)
+    services = Zahlungs.Services.shift_totals(shift)
 
     %{
       opening_cash: opening,
@@ -250,15 +310,249 @@ defmodule Zahlungs.Shifts do
       sales_total: sales_total,
       cash_total: cash_total,
       noncash_total: noncash_total,
+      credit_total: credit_total,
+      credit_down_payment: credit_down_payment,
+      payments_cash: payments.cash,
+      payments_noncash: payments.noncash,
       cash_in: cash_in,
       cash_out: cash_out,
+      service_count: services.count,
+      service_total: services.total,
+      service_cash_total: services.cash_total,
       expected_cash:
-        opening |> Decimal.add(cash_total) |> Decimal.add(cash_in) |> Decimal.sub(cash_out)
+        opening
+        |> Decimal.add(cash_total)
+        |> Decimal.add(credit_down_payment)
+        |> Decimal.add(payments.cash)
+        |> Decimal.add(services.cash_total)
+        |> Decimal.add(cash_in)
+        |> Decimal.sub(cash_out)
     }
   end
 
   # The sales that count toward a shift's figures: completed ones, plus those
   # returned or voided only after the shift had been closed.
+  @doc """
+  What the shift took by transfer, per account (the copied `transfer_to`),
+  ordered by it: sales that count toward the shift, successful services and
+  repayments not cancelled. `[{transfer_to, Decimal}]`.
+  """
+  def transfer_totals(%Shift{id: shift_id}) do
+    sales =
+      Repo.all(
+        from s in counted_sales(shift_id),
+          where: not is_nil(s.transfer_to),
+          group_by: s.transfer_to,
+          select: {s.transfer_to, sum(s.total)}
+      )
+
+    services =
+      Repo.all(
+        from t in Zahlungs.Services.Transaction,
+          where: t.shift_id == ^shift_id and t.status == "success" and not is_nil(t.transfer_to),
+          group_by: t.transfer_to,
+          select: {t.transfer_to, sum(t.price)}
+      )
+
+    payments =
+      Repo.all(
+        from p in Zahlungs.Customers.Payment,
+          where: p.shift_id == ^shift_id and is_nil(p.cancelled_at) and not is_nil(p.transfer_to),
+          group_by: p.transfer_to,
+          select: {p.transfer_to, sum(p.amount)}
+      )
+
+    (sales ++ services ++ payments)
+    |> Enum.reduce(%{}, fn {to, amount}, acc ->
+      Map.update(acc, to, amount, &Decimal.add(&1, amount))
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+  end
+
+  @methods ~w(cash qris card transfer credit)
+  @cash_out_order ~w(cash_drop expense consignment_payment refund deposit_topup customer_refund)
+
+  @doc """
+  The X/Z report of a shift: everything `shift_summary/1` gives, plus the money
+  of its counted sales (`gross` before promotions and discounts,
+  `promo_discount`, `manual_discount`, `tax`, `net`), `by_method`
+  (`[{method, total}]`, non-zero, in a fixed order), `transfers`
+  (`transfer_totals/1`), `returns` (`%{count, total, after_close}`) and
+  `voids` (`%{count, total, after_close}`) of the shift's sales, and `cash_out_by_category`
+  (`[{category, total}]`, non-zero). Read only.
+  """
+  def shift_report(%Shift{} = shift) do
+    money =
+      Repo.one(
+        from s in counted_sales(shift.id),
+          select: %{
+            subtotal: coalesce(sum(s.subtotal), 0),
+            discount: coalesce(sum(s.discount), 0),
+            tax: coalesce(sum(s.tax), 0)
+          }
+      )
+
+    promo =
+      Repo.one(
+        from i in Zahlungs.Sales.SaleItem,
+          join: s in subquery(counted_sales(shift.id)),
+          on: s.id == i.sale_id,
+          select: coalesce(sum(i.discount), 0)
+      )
+      |> to_decimal()
+
+    methods =
+      Repo.all(
+        from s in counted_sales(shift.id),
+          group_by: s.payment_method,
+          select: {s.payment_method, sum(s.total)}
+      )
+      |> Map.new(fn {method, total} -> {method, to_decimal(total)} end)
+
+    shift
+    |> shift_summary()
+    |> Map.merge(%{
+      gross: money.subtotal |> to_decimal() |> Decimal.add(promo),
+      promo_discount: promo,
+      manual_discount: to_decimal(money.discount),
+      tax: to_decimal(money.tax),
+      by_method: for(m <- @methods, total = methods[m], not zero?(total), do: {m, total}),
+      transfers: transfer_totals(shift),
+      returns: status_totals(shift.id, "returned"),
+      voids: status_totals(shift.id, "void"),
+      cash_out_by_category: cash_out_by_category(shift.id)
+    })
+    |> then(&Map.put(&1, :net, &1.sales_total))
+  end
+
+  @daily_money ~w(opening_cash sales_total cash_total noncash_total credit_total
+                  credit_down_payment payments_cash payments_noncash cash_in cash_out
+                  service_total service_cash_total expected_cash gross promo_discount
+                  manual_discount tax net)a
+
+  @doc """
+  The daily Z report of the scope's store: every shift opened on the store-local
+  `date` (a night shift stays wholly on the day it was opened), each with its
+  `shift_report/1`, and their `totals` — the sum of those reports, so the day
+  always equals its shift slips. `counted_cash`, `variance` and
+  `closed_expected_cash` sum the closed shifts only (nil when none is closed);
+  `final?` is false while a shift of the day is still open (`open_shifts`).
+  `{:error, :no_store}` for an admin looking at all stores. Read only.
+  """
+  def daily_report(%Scope{} = scope, %Date{} = date) do
+    case Scope.store_id(scope) do
+      nil ->
+        {:error, :no_store}
+
+      store_id ->
+        {from, to} = Zahlungs.LocalTime.day_range(date, date, scope.store)
+
+        shifts =
+          Repo.all(
+            from s in Shift,
+              where: s.store_id == ^store_id and s.opened_at >= ^from and s.opened_at <= ^to,
+              order_by: [asc: s.opened_at, asc: s.id],
+              preload: [:user, :store]
+          )
+
+        rows = Enum.map(shifts, &%{shift: &1, report: shift_report(&1)})
+        open = Enum.filter(shifts, &(&1.status == "open"))
+
+        {:ok,
+         %{
+           store: scope.store,
+           date: date,
+           shifts: rows,
+           open_shifts: open,
+           final?: open == [],
+           totals: daily_totals(rows)
+         }}
+    end
+  end
+
+  defp daily_totals(rows) do
+    reports = Enum.map(rows, & &1.report)
+    closed = Enum.filter(rows, &(&1.shift.status == "closed"))
+    sum = fn values -> Enum.reduce(values, Decimal.new(0), &Decimal.add(to_decimal(&1), &2)) end
+    closed_sum = fn fun -> if closed == [], do: nil, else: sum.(Enum.map(closed, fun)) end
+
+    @daily_money
+    |> Map.new(fn key -> {key, sum.(Enum.map(reports, & &1[key]))} end)
+    |> Map.merge(%{
+      transactions: reports |> Enum.map(& &1.transactions) |> Enum.sum(),
+      service_count: reports |> Enum.map(& &1.service_count) |> Enum.sum(),
+      returns: sum_status(reports, :returns),
+      voids: sum_status(reports, :voids),
+      by_method: merge_pairs(reports, :by_method, @methods),
+      cash_out_by_category: merge_pairs(reports, :cash_out_by_category, @cash_out_order),
+      transfers: merge_pairs(reports, :transfers, nil),
+      counted_cash: closed_sum.(& &1.shift.counted_cash),
+      variance: closed_sum.(& &1.shift.variance),
+      closed_expected_cash: closed_sum.(& &1.report.expected_cash)
+    })
+  end
+
+  defp sum_status(reports, key) do
+    Enum.reduce(reports, %{count: 0, total: Decimal.new(0), after_close: 0}, fn report, acc ->
+      %{count: c, total: t, after_close: a} = report[key]
+
+      %{
+        count: acc.count + c,
+        total: Decimal.add(acc.total, to_decimal(t)),
+        after_close: acc.after_close + a
+      }
+    end)
+  end
+
+  # Merges `[{key, amount}]` lists; `order` fixes the order (nil = by key).
+  defp merge_pairs(reports, field, order) do
+    merged =
+      reports
+      |> Enum.flat_map(& &1[field])
+      |> Enum.reduce(%{}, fn {k, v}, acc ->
+        Map.update(acc, k, to_decimal(v), &Decimal.add(&1, to_decimal(v)))
+      end)
+
+    keys = order || merged |> Map.keys() |> Enum.sort()
+    for k <- keys, total = merged[k], not zero?(total), do: {k, total}
+  end
+
+  defp status_totals(shift_id, status) do
+    Repo.one(
+      from s in Sale,
+        where: s.shift_id == ^shift_id and s.status == ^status,
+        select: %{
+          count: count(s.id),
+          total: coalesce(sum(s.total), 0),
+          after_close:
+            coalesce(
+              sum(fragment("CASE WHEN ? THEN 1 ELSE 0 END", s.adjusted_after_shift_close)),
+              0
+            )
+        }
+    )
+    |> Map.update!(:total, &to_decimal/1)
+    |> Map.update!(:after_close, &to_integer/1)
+  end
+
+  defp cash_out_by_category(shift_id) do
+    totals =
+      Repo.all(
+        from m in CashMovement,
+          where: m.shift_id == ^shift_id and m.direction == "out",
+          group_by: m.category,
+          select: {m.category, sum(m.amount)}
+      )
+      |> Map.new(fn {category, total} -> {category, to_decimal(total)} end)
+
+    for c <- @cash_out_order, total = totals[c], not zero?(total), do: {c, total}
+  end
+
+  defp zero?(%Decimal{} = d), do: Decimal.equal?(d, 0)
+
+  defp to_integer(%Decimal{} = d), do: Decimal.to_integer(d)
+  defp to_integer(n) when is_integer(n), do: n
+
   defp counted_sales(shift_id) do
     from s in Sale,
       where:
@@ -266,12 +560,24 @@ defmodule Zahlungs.Shifts do
           (s.status == "completed" or s.adjusted_after_shift_close == true)
   end
 
-  # Total of the cash sales that count toward the shift.
+  # Cash from the sales that count toward the shift: cash sales in full, credit
+  # sales only their down payment.
   defp cash_sales_total(shift_id) do
     Repo.one(
       from s in counted_sales(shift_id),
-        where: s.payment_method == "cash",
-        select: coalesce(sum(s.total), 0)
+        where: s.payment_method in ["cash", "credit"],
+        select:
+          coalesce(
+            sum(
+              fragment(
+                "CASE WHEN ? = 'cash' THEN ? ELSE ? END",
+                s.payment_method,
+                s.total,
+                s.amount_paid
+              )
+            ),
+            0
+          )
     )
     |> to_decimal()
   end
@@ -297,6 +603,18 @@ defmodule Zahlungs.Shifts do
       )
 
     %{cash_in: to_decimal(row.cash_in), cash_out: to_decimal(row.cash_out)}
+  end
+
+  @doc """
+  The open shifts of the scope's store(s), oldest first, with cashier and store.
+  """
+  def list_open_shifts(%Scope{} = scope) do
+    Shift
+    |> for_store(scope)
+    |> where([s], s.status == "open")
+    |> order_by(asc: :opened_at, asc: :id)
+    |> preload([:user, :store])
+    |> Repo.all()
   end
 
   @doc """
