@@ -1,3 +1,5 @@
+const plugin = require('tailwindcss/plugin')
+
 module.exports = {
   mode: 'jit',
   // The app is light only (data-theme="light" on every layout). Without this,
@@ -72,6 +74,11 @@ module.exports = {
     },
   },
   plugins: [
+    // A screen seen from across the shop (the customers' queue page). By shape, not
+    // by `lg`: an Android TV stick calls its 1080p screen 960x540.
+    plugin(({ addVariant }) =>
+      addVariant('tv', '@media (min-width: 900px) and (min-height: 500px) and (orientation: landscape)')
+    ),
     require('@tailwindcss/typography'),
     require('daisyui')
   ],
