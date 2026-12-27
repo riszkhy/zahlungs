@@ -91,6 +91,7 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       assert text(popup) =~ "Pakai layanan pusat untuk Toko Contoh?"
       assert text(popup) =~ "setiap layanan memotong saldo usahanya"
       refute text(popup) =~ "Pastikan SBI"
+      assert text(popup) =~ "Adminnya perlu mengatur harga jual dulu."
       refute text(popup) =~ "belum tersedia"
       assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
 
@@ -102,6 +103,14 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
       socket = socket |> event("ask_source", %{"to" => "own"}) |> event("confirm_source")
       assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
       assert text(socket) =~ "Layanan: akun sendiri"
+    end
+
+    test "sells at the default margin at once, where there is one", ctx do
+      central_account_fixture(ctx.operator)
+      {:ok, _} = Zahlungs.CentralServices.set_default_margin(ctx.operator, "1000")
+      popup = ctx.org |> show(ctx.operator) |> event("ask_source", %{"to" => "central"})
+      assert text(popup) =~ "Produknya langsung dijual dengan untung bawaan Rp 1.000"
+      refute text(popup) =~ "perlu mengatur harga jual dulu"
     end
 
     test "links to the accounts, and warns before going back, by whether it has any", ctx do

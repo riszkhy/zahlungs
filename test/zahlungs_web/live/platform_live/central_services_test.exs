@@ -272,4 +272,90 @@ defmodule ZahlungsWeb.PlatformLive.CentralServicesTest do
     assert flash(crashed, :error) == "Harga SBI tidak bisa diambil. Coba lagi."
     refute html(crashed) =~ "Mengambil harga dari SBI"
   end
+
+  describe "the default margin" do
+    setup %{operator: operator} do
+      central_account_fixture(operator)
+      :ok
+    end
+
+    defp line(socket) do
+      [_, line] = Regex.run(~r/<p id="default-margin"[^>]*>(.*?)<\/p>/s, html(socket))
+      line |> String.replace(~r/<[^>]*>/, " ") |> String.replace(~r/\s+/, " ") |> String.trim()
+    end
+
+    defp review(socket, amount) do
+      socket
+      |> event("open_default")
+      |> event("review_default", %{"default" => %{"amount" => amount}})
+    end
+
+    test "is seen, reviewed, then saved", %{operator: operator} do
+      socket = mount_live(Page, operator, action: :index)
+      assert line(socket) =~ "Untung bawaan usaha: belum diisi"
+
+      popup = review(socket, "1.000")
+      assert html(popup) =~ "Dari belum diisi menjadi Rp 1.000."
+      assert html(popup) =~ "Berlaku untuk 0 usaha di layanan pusat"
+      assert CentralServices.default_margin() == nil
+
+      saved = event(popup, "save_default")
+      assert flash(saved, :info) == "Untung bawaan usaha disimpan."
+      assert line(saved) =~ "Untung bawaan usaha: Rp 1.000"
+      assert saved.assigns.default_popup == nil
+
+      {:ok, _} =
+        CentralServices.set_source(operator, Zahlungs.StoresFixtures.default_org().id, "central")
+
+      popup = review(saved, "2.000")
+      assert html(popup) =~ "Dari Rp 1.000 menjadi Rp 2.000."
+      assert html(popup) =~ "Berlaku untuk 1 usaha"
+      closed = event(popup, "cancel_default")
+      assert event(closed, "save_default").assigns.default_popup == nil
+      assert Decimal.equal?(CentralServices.default_margin(), 1000)
+    end
+
+    test "saves only what was reviewed", %{operator: operator} do
+      socket = mount_live(Page, operator, action: :index)
+      event(socket, "save_default")
+      socket |> event("open_default") |> event("save_default")
+      assert CentralServices.default_margin() == nil
+    end
+
+    test "says what 0 and empty mean", %{operator: operator} do
+      {:ok, _} = CentralServices.set_default_margin(operator, "1000")
+      socket = mount_live(Page, operator, action: :index)
+
+      zero = review(socket, "0")
+      assert html(zero) =~ "Dijual persis seharga harga usaha: untung usaha Rp 0."
+      socket = event(zero, "save_default")
+      assert line(socket) =~ "Untung bawaan usaha: Rp 0"
+
+      blank = review(socket, "")
+      assert html(blank) =~ "Dari Rp 0 menjadi belum diisi."
+      assert html(blank) =~ "Produk yang belum diatur berhenti dijual di 0 usaha."
+      assert blank |> event("save_default") |> line() =~ "belum diisi"
+      assert CentralServices.default_margin() == nil
+    end
+
+    test "a wrong amount stays as typed", %{operator: operator} do
+      socket = mount_live(Page, operator, action: :index)
+
+      for wrong <- ["1500000.00", "100.001", "10,50", "abc", "-5"] do
+        popup = review(socket, wrong)
+        assert popup.assigns.default_popup.step == :form
+        assert html(popup) =~ ~s(value="#{wrong}")
+        assert popup.assigns.default_popup.error
+      end
+
+      assert CentralServices.default_margin() == nil
+    end
+  end
+
+  test "without an account there is no default margin to set", %{operator: operator} do
+    socket = mount_live(Page, operator, action: :index)
+    refute html(socket) =~ "Untung bawaan usaha"
+    socket = socket |> event("open_default") |> event("save_default")
+    assert socket.assigns.default_popup == nil
+  end
 end
