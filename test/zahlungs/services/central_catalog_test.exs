@@ -356,4 +356,163 @@ defmodule Zahlungs.Services.CentralCatalogTest do
     {:ok, copyable} = CentralServices.copyable(ctx.operator, ctx.org.id)
     assert {copyable.products, copyable.without_code, copyable.already} == {[], 0, 0}
   end
+
+  describe "the operator's default margin" do
+    # Harga usaha of the fixture: 10.400; a bill's fee: 500 per month.
+    defp default(ctx, amount),
+      do: {:ok, _} = CentralServices.set_default_margin(ctx.operator, amount)
+
+    defp selling, do: Services.list_products(active: true)
+    defp sold_at(product), do: product |> price() |> Decimal.new() |> Decimal.to_integer()
+
+    test "sells what the admin hasn't set, at harga usaha and that margin", ctx do
+      central = central_product_fixture(ctx.operator)
+      key = "pusat-#{central.id}"
+      assert selling() == []
+
+      for {amount, price} <- [{"0", 10_400}, {"1000", 11_400}, {"500", 10_900}] do
+        default(ctx, amount)
+        assert [%{id: ^key, default_margin: true} = product] = selling()
+        assert sold_at(product) == price
+        assert %{id: ^key} = CentralCatalog.get_sellable(key, "central")
+      end
+
+      default(ctx, "")
+      assert Services.list_products() == []
+      assert CentralCatalog.get_sellable(key, "central") == nil
+    end
+
+    test "follows harga usaha, and what the operator turns off", ctx do
+      central = central_product_fixture(ctx.operator)
+      default(ctx, "1000")
+      {:ok, _} = CentralServices.update_product(ctx.operator, central, %{"cost" => "20150"})
+      assert [product] = selling()
+      assert sold_at(product) == 21_400
+
+      {:ok, _} = CentralServices.update_product(ctx.operator, central, %{"active" => "false"})
+      assert selling() == []
+      assert CentralCatalog.get_sellable("pusat-#{central.id}", "central") == nil
+    end
+
+    test "is per month on a bill", ctx do
+      central_bill_fixture(ctx.operator)
+      default(ctx, "1000")
+      assert Services.list_products(category: "pulsa") == []
+      assert [product] = Services.list_products(category: "tagihan")
+
+      assert %{price: price, cost: cost} =
+               CentralCatalog.bill_price(product, Decimal.new(100_000), 3)
+
+      assert same(cost, "101500")
+      assert same(price, "104500")
+    end
+
+    test "never touches the admin's own margin, until given back", ctx do
+      central = central_product_fixture(ctx.operator)
+      default(ctx, "1000")
+      rounded = margins(%{"price_rounding" => "1000"})
+      {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], rounded)
+      default(ctx, "3000")
+      assert [%{default_margin: false} = product] = selling()
+      assert sold_at(product) == 12_000
+
+      assert CentralCatalog.use_default(ctx.admin, [central.id, central.id]) == {:ok, 1}
+      assert [%{default_margin: true} = product] = selling()
+      assert sold_at(product) == 13_400
+
+      {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [central.id], margins())
+      assert [%{default_margin: false}] = selling()
+    end
+
+    test "never sells what the admin stopped", ctx do
+      central = central_product_fixture(ctx.operator)
+      default(ctx, "1000")
+      assert CentralCatalog.set_selling(ctx.admin, central.id, false) == :ok
+      default(ctx, "2000")
+      assert CentralCatalog.use_default(ctx.admin, [central.id]) == {:ok, 1}
+      assert selling() == []
+      assert {:ok, [%{product: %{active: false}}]} = CentralCatalog.offers(ctx.admin)
+
+      assert CentralCatalog.set_selling(ctx.admin, central.id, true) == :ok
+      assert [product] = selling()
+      assert sold_at(product) == 12_400
+    end
+
+    test "counts for nothing on own accounts", ctx do
+      central = central_product_fixture(ctx.operator)
+      default(ctx, "1000")
+      :ok = CentralCatalog.set_selling(ctx.admin, central.id, false)
+      :ok = CentralCatalog.set_selling(ctx.admin, central.id, true)
+      assert [%{id: id}] = selling()
+
+      switch(ctx, "own")
+      assert Services.list_products() == []
+
+      for key <- [id, "pusat-#{central.id}"],
+          do: assert(CentralCatalog.get_sellable(key, "own") == nil)
+
+      assert {:ok, [%{product: nil}]} = CentralCatalog.offers(ctx.admin)
+      assert CentralCatalog.set_selling(ctx.admin, central.id, false) == {:error, :unavailable}
+      assert CentralCatalog.use_default(ctx.admin, [central.id]) == {:error, :unavailable}
+
+      switch(ctx, "central")
+      assert [_] = selling()
+    end
+
+    test "is offered to the admin without the operator's cost or margin", ctx do
+      central_product_fixture(ctx.operator, %{"name" => "Contoh A"})
+      central_bill_fixture(ctx.operator, %{"name" => "Contoh B"})
+      default(ctx, "1000")
+
+      assert {:ok, [pulsa, bill] = offers} = CentralCatalog.offers(ctx.admin)
+      assert %{default_margin: true, active: true} = pulsa.product
+      assert sold_at(pulsa.product) == 11_400
+      assert same(bill.product.api_extra_fee, "1000")
+      refute inspect(offers) =~ "10150"
+      refute inspect(offers) =~ ~s("250)
+    end
+
+    test "is given back all or nothing, by an admin", ctx do
+      a = central_product_fixture(ctx.operator)
+      off = central_product_fixture(ctx.operator, %{"active" => "false"})
+      {:ok, 1} = CentralCatalog.set_margins(ctx.admin, [a.id], margins())
+      assert CentralCatalog.use_default(ctx.admin, [a.id]) == {:error, :unavailable}
+
+      default(ctx, "1000")
+      assert CentralCatalog.use_default(ctx.admin, []) == {:error, :none_chosen}
+      assert CentralCatalog.use_default(ctx.admin, [a.id, off.id]) == {:error, :unavailable}
+
+      cashier = user_fixture()
+
+      for user <- [cashier, %{cashier | role: "admin"}],
+          do: assert(CentralCatalog.use_default(user, [a.id]) == {:error, :not_admin})
+
+      assert [%{default_margin: false}] = selling()
+    end
+
+    test "leaves another organization's choices alone", ctx do
+      central = central_product_fixture(ctx.operator)
+      default(ctx, "1000")
+      other = organization_fixture()
+      {:ok, _} = CentralServices.set_source(ctx.operator, other.id, "central")
+      :ok = CentralCatalog.set_selling(ctx.admin, central.id, false)
+
+      in_org(other, fn ->
+        assert [%{default_margin: true}] = selling()
+        {:ok, theirs} = Accounts.set_user_role(user_fixture(store_id: nil), "admin")
+        {:ok, 1} = CentralCatalog.set_margins(theirs, [central.id], margins())
+      end)
+
+      assert {:ok, 1} = CentralCatalog.use_default(ctx.admin, [central.id])
+      in_org(other, fn -> assert [%{default_margin: false}] = selling() end)
+      assert selling() == []
+    end
+
+    test "a product nobody used can still be deleted", ctx do
+      central = central_product_fixture(ctx.operator)
+      default(ctx, "1000")
+      assert [_] = selling()
+      assert {:ok, _} = CentralServices.delete_product(ctx.operator, central)
+    end
+  end
 end

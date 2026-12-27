@@ -15,7 +15,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   """
   use ZahlungsWeb, :live_view
 
-  alias Zahlungs.{Organizations, Services, Shifts, Stores}
+  alias Zahlungs.{CentralServices, Organizations, Services, Shifts, Stores}
   alias Zahlungs.Services.{Brand, Product}
   alias ZahlungsWeb.{AmountInput, ServiceCorrection, TransferRefusal}
 
@@ -479,7 +479,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   # What was checked with the provider carries the old price: check it again.
   defp price_changed(%{assigns: %{inquiry: %Services.Inquiry{}}} = socket, product) do
     socket = load_products(socket)
-    fresh = Enum.find(socket.assigns.products, &(&1.id == product.id))
+    fresh = Enum.find(socket.assigns.products, &same_product?(&1, product))
     check = if Product.bill?(product), do: "Cek tagihan", else: "Cek pelanggan"
 
     socket
@@ -489,7 +489,7 @@ defmodule ZahlungsWeb.ServiceLive.Index do
 
   defp price_changed(socket, product) do
     socket = load_products(socket)
-    fresh = Enum.find(socket.assigns.products, &(&1.id == product.id))
+    fresh = Enum.find(socket.assigns.products, &same_product?(&1, product))
     socket = socket |> assign(:selected, fresh) |> preview()
 
     message =
@@ -504,6 +504,14 @@ defmodule ZahlungsWeb.ServiceLive.Index do
     put_flash(socket, :error, message)
   end
 
+  # A central product has another id once its first sale gave it a row.
+  defp same_product?(nil, _product), do: false
+
+  defp same_product?(%{central_product_id: id}, %{central_product_id: id}) when id != nil,
+    do: true
+
+  defp same_product?(one, other), do: one.id == other.id
+
   defp after_marking({:ok, transaction}, socket, message) do
     {:noreply, socket |> put_flash(:info, message.(transaction)) |> load_transactions()}
   end
@@ -517,16 +525,20 @@ defmodule ZahlungsWeb.ServiceLive.Index do
   # A transaction of the shift's store only; another store's raises (404).
   defp transaction!(socket, id), do: Services.get_transaction!(shift_scope(socket), id)
 
-  defp load_products(%{assigns: %{sellable: false}} = socket), do: assign(socket, :products, [])
+  defp load_products(%{assigns: %{sellable: false}} = socket),
+    do: assign(socket, products: [], default?: false)
 
   defp load_products(socket) do
-    assign(
-      socket,
-      :products,
+    products =
       [category: socket.assigns.category, active: true]
       |> Services.list_products()
       |> Enum.sort_by(&tile_order/1)
-    )
+
+    # With a default margin an empty list isn't for want of an admin's margin.
+    default? =
+      socket.assigns.selling.source == "central" and CentralServices.default_margin() != nil
+
+    assign(socket, products: products, default?: default?)
   end
 
   # Tiles by brand as the chips go (no brand last), then the cheapest first
@@ -873,11 +885,11 @@ defmodule ZahlungsWeb.ServiceLive.Index do
           <button
             :for={product <- shown_products(@products, @brand)}
             type="button"
-            aria-pressed={to_string(@selected != nil and @selected.id == product.id)}
+            aria-pressed={to_string(same_product?(@selected, product))}
             phx-click={JS.push("select", value: %{id: product.id})}
             class={[
               "md-state min-h-[88px] rounded-md3-md p-3 text-left",
-              (@selected && @selected.id == product.id &&
+              (same_product?(@selected, product) &&
                  "bg-secondary-container text-on-secondary-container") ||
                 "bg-surface-container-low"
             ]}
@@ -887,7 +899,11 @@ defmodule ZahlungsWeb.ServiceLive.Index do
           </button>
         </div>
         <p :if={@products == []} class="mt-3 text-body-md text-on-surface-variant">
-          Belum ada produk {category_label(@category)}. Admin mengatur untungnya di menu Produk layanan.
+          <%= if @default? do %>
+            Belum ada produk {category_label(@category)} yang dijual.
+          <% else %>
+            Belum ada produk {category_label(@category)}. Admin mengatur untungnya di menu Produk layanan.
+          <% end %>
         </p>
         <p
           :if={@products != [] and shown_products(@products, @brand) == []}

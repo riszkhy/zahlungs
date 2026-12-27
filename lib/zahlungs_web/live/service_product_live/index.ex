@@ -80,6 +80,26 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
     end
   end
 
+  def handle_event("use_default", _params, socket) do
+    case CentralCatalog.use_default(
+           socket.assigns.current_user,
+           MapSet.to_list(socket.assigns.ticked)
+         ) do
+      {:ok, count} ->
+        {:noreply,
+         socket
+         |> assign(:ticked, MapSet.new())
+         |> put_flash(:info, "#{count} produk mengikuti untung bawaan.")
+         |> load()}
+
+      {:error, :none_chosen} ->
+        {:noreply, put_flash(socket, :error, "Centang produk yang mau dikembalikan dulu.")}
+
+      {:error, reason} ->
+        {:noreply, reload(socket, {:error, reason})}
+    end
+  end
+
   def handle_event("cancel", _params, socket), do: {:noreply, assign(socket, :popup, nil)}
 
   # An event of a popup that has just closed.
@@ -179,6 +199,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         |> assign(
           unlinked: unlinked,
           words: words(source),
+          default: if(source == "central", do: CentralServices.default_margin()),
           by_hand?: source != "central" and by_hand?()
         )
         |> put_offers(CentralCatalog.offers(admin, filters))
@@ -325,6 +346,9 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   defp margin_label(%{margin_value: value}), do: format_price(value)
 
+  defp default_tag(%{product: %{default_margin: true}}), do: " (bawaan)"
+  defp default_tag(_offer), do: nil
+
   # The fee of a bill entered by hand, where that happens and it isn't the api
   # fee (a product from before both were set here); else nil.
   defp other_fee(%{product: %{} = product} = offer, true),
@@ -384,7 +408,13 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         <div>
           <h1 class="text-title-lg">Produk layanan</h1>
           <p :if={@account?} class="mt-1 max-w-xl text-body-md text-on-surface-variant">
-            {@words.intro} Atur untung Anda di atasnya; produk yang belum diatur tidak muncul di kasir.
+            {@words.intro}
+            <%= if @default do %>
+              Produk yang belum Anda atur dijual dengan untung bawaan {format_price(@default)} dari
+              pengelola Zahlungs. Anda bisa mengubahnya kapan saja.
+            <% else %>
+              Atur untung Anda di atasnya; produk yang belum diatur tidak muncul di kasir.
+            <% end %>
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -438,6 +468,16 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         <div class="flex flex-wrap items-center gap-2">
           <.md_button type="button" phx-click="open_ticked" disabled={MapSet.size(@ticked) == 0}>
             Atur untung ({MapSet.size(@ticked)})
+          </.md_button>
+          <.md_button
+            :if={@default}
+            variant="outlined"
+            type="button"
+            phx-click="use_default"
+            disabled={MapSet.size(@ticked) == 0}
+            data-confirm={"Untung #{MapSet.size(@ticked)} produk diganti untung bawaan #{format_price(@default)}?"}
+          >
+            Kembalikan ke bawaan ({MapSet.size(@ticked)})
           </.md_button>
           <.md_button variant="text" type="button" phx-click="tick_all" phx-value-on="true">
             Pilih semua
@@ -564,7 +604,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         Harga jual {format_price(price(@offer))}
       </p>
       <p :if={@offer.product && bill?(@offer)} class="text-title-sm">
-        {@words.bill} + {format_price(@offer.product.api_extra_fee)} per bulan
+        {@words.bill} + {format_price(@offer.product.api_extra_fee)} per bulan{default_tag(@offer)}
       </p>
       <p :if={other_fee(@offer, @by_hand?)} class="text-body-sm text-on-surface-variant">
         Dicatat manual: + {other_fee(@offer, @by_hand?)}
@@ -575,7 +615,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         </span>
         <span :if={bill?(@offer)}>{@words.cost} mengikuti tagihan</span>
         <span :if={@offer.product && not bill?(@offer)} class="whitespace-nowrap">
-          · Untung {margin_label(@offer.product)}
+          · Untung {margin_label(@offer.product)}{default_tag(@offer)}
         </span>
       </p>
     </div>

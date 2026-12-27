@@ -45,6 +45,8 @@ defmodule Zahlungs.Services.Product do
     field :provider_status, :string
     field :provider_checked_at, :naive_datetime
     field :active, :boolean, default: true
+    # Follows the platform operator's default margin instead of its own.
+    field :default_margin, :boolean, default: false
     field :deleted_at, :naive_datetime
 
     # The platform operator's product it sells; nil on one the organization

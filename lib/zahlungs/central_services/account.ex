@@ -19,6 +19,9 @@ defmodule Zahlungs.CentralServices.Account do
     field :balance_checked_at, :naive_datetime
     field :balance_failing_since, :naive_datetime
     field :balance_error, :string
+    # What an organization adds to harga usaha on products its admin hasn't set;
+    # nil: those aren't sold.
+    field :default_margin, :decimal
 
     timestamps()
   end
@@ -37,6 +40,24 @@ defmodule Zahlungs.CentralServices.Account do
       {:ok, adapter} -> put_credentials(changeset, adapter, kept(stored, changeset), attrs)
       :error -> add_provider_error(changeset)
     end
+  end
+
+  @max_default_margin 100_000
+
+  @doc "Changes only the default margin: whole rupiah, or blank for none."
+  def default_margin_changeset(%__MODULE__{} = account, attrs) do
+    account
+    |> cast(attrs, [:default_margin],
+      message: fn _field, _meta -> "isi jumlahnya, atau kosongkan" end
+    )
+    |> validate_number(:default_margin,
+      greater_than_or_equal_to: 0,
+      less_than_or_equal_to: @max_default_margin,
+      message: "harus 0 sampai 100.000"
+    )
+    |> validate_change(:default_margin, fn field, margin ->
+      if Decimal.integer?(margin), do: [], else: [{field, "harus rupiah bulat, tanpa sen"}]
+    end)
   end
 
   defp add_provider_error(%{valid?: false} = changeset), do: changeset

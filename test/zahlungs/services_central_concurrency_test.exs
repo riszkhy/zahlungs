@@ -37,6 +37,7 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
     central_account_fixture(operator)
     {:ok, _} = CentralServices.set_source(operator, org.id, "central")
     central = central_product_fixture(operator)
+    unset = central_product_fixture(operator)
 
     margins = %{
       "margin_type" => "amount",
@@ -47,7 +48,15 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
     {:ok, 1} = CentralCatalog.set_margins(admin, [central.id], margins)
     [product] = Services.list_products()
     cashiers = [user_on_shift_fixture(), user_on_shift_fixture()]
-    %{org: org, operator: operator, central: central, product: product, cashiers: cashiers}
+
+    %{
+      org: org,
+      operator: operator,
+      central: central,
+      unset: unset,
+      product: product,
+      cashiers: cashiers
+    }
   end
 
   defp clean_up(%{org: org} = ctx) do
@@ -60,7 +69,11 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
     Repo.delete_all(from t in "service_transactions", where: t.store_id in ^stores)
     Repo.delete_all(from s in "cashier_shifts", where: s.store_id in ^stores)
     Repo.delete_all(from p in "service_products", where: p.organization_id == ^org.id)
-    Repo.delete_all(from p in "central_service_products", where: p.id == ^ctx.central.id)
+
+    Repo.delete_all(
+      from p in "central_service_products", where: p.id in ^[ctx.central.id, ctx.unset.id]
+    )
+
     Repo.delete_all("central_service_accounts")
 
     Repo.update_all(from(o in "organizations", where: o.id == ^org.id),
@@ -129,6 +142,50 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
 
     assert balance(ctx) == 10_400
     assert committed(fn -> ServiceWallets.count_entries(ctx.org.id) end) == 3
+  end
+
+  test "the first sale of a product at the default margin, twice at once: one row", ctx do
+    StubClient.respond("topup", fn _body -> {:error, :timeout} end)
+
+    committed(fn ->
+      {:ok, _} = top_up(ctx, 20_800)
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "1000")
+    end)
+
+    unset = %{ctx | product: %{id: "pusat-#{ctx.unset.id}"}}
+    results = together(for cashier <- ctx.cashiers, do: fn -> sell(unset, cashier) end)
+
+    assert [{:ok, one}, {:ok, two}] = results
+    assert one.service_product_id == two.service_product_id
+    assert balance(ctx) == 0
+
+    rows =
+      committed(fn ->
+        Repo.all(
+          from p in "service_products", where: p.central_product_id == ^ctx.unset.id, select: p.id
+        )
+      end)
+
+    assert rows == [one.service_product_id]
+  end
+
+  test "one product's margin saved twice at once: both are answered", ctx do
+    admin =
+      committed(fn ->
+        {:ok, admin} = Accounts.set_user_role(hd(ctx.cashiers), "admin")
+        admin
+      end)
+
+    save = fn value ->
+      margins = %{"margin_type" => "amount", "margin_value" => value, "price_rounding" => "0"}
+
+      fn ->
+        Repo.put_org_id(ctx.org.id)
+        CentralCatalog.set_margins(admin, [ctx.unset.id], margins)
+      end
+    end
+
+    assert together(Enum.map(~w(1000 2000 3000 4000), save)) == List.duplicate({:ok, 1}, 4)
   end
 
   test "a top-up beside two sales: nothing is lost", ctx do

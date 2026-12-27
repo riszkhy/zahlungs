@@ -483,6 +483,21 @@ mereka sebelum atau saat upgrade.
   menjadi nonaktif. Tanpa itu layar kasir versi lama gagal dibuka selama ada promo
   jenis itu yang berjalan.
 
+- **Untung bawaan** (migrasi `20261228090000`): jalankan migrasinya **sebelum**
+  aplikasi di-restart. Versi baru membaca dua kolom baru di layar Layanan dan
+  Produk layanan. Tidak ada harga yang berubah sampai super admin mengisi "Untung
+  bawaan usaha" di Layanan pusat. Sesudah diisi, semua produk pusat yang belum
+  diatur admin langsung dijual di **semua usaha layanan pusat** dengan harga usaha
+  ditambah angka itu. Komisi kasir dalam rupiah yang lebih besar dari angka itu
+  membuat usahanya rugi, jadi periksa dulu komisinya. Usaha yang sudah mengatur
+  semua produknya sendiri tidak ikut, sampai adminnya mencentang produknya di
+  Produk layanan dan menekan "Kembalikan ke bawaan". Server yang belum menjalankan
+  migrasi `20261227120000` naik dulu ke commit `9685070`: pratinjaunya
+  (`Release.preview_service_products()`) di versi ini memerlukan kolom baru.
+  Bila kembali ke versi lama, produk bawaan yang belum pernah dijual atau dicek
+  berhenti dijual, dan yang sudah pernah memakai untung bawaan saat pertama
+  dijual, dicek, atau dihentikan sampai admin mengaturnya.
+
 ## 12. Rollback
 
 ```bash

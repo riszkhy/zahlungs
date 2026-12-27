@@ -403,7 +403,9 @@ Kelola user (admin):
 - **Produk layanan bagi usaha** (`/admin/services`): satu halaman untuk semua
   usaha, berisi produk pengelola. Admin mengatur untungnya, satu per satu atau
   beberapa sekaligus, dan bisa berhenti menjualnya; tanpa untung, produk belum
-  dijual. Modalnya harga SBI di daftar pusat untuk usaha yang memakai akun
+  dijual. Di layanan pusat, produk yang belum diatur dijual dengan untung bawaan
+  pengelola (bila diisi, bertanda "(bawaan)"); yang sudah diatur bisa dicentang
+  lalu "Kembalikan ke bawaan". Modalnya harga SBI di daftar pusat untuk usaha yang memakai akun
   depositnya sendiri, dan harga usaha untuk usaha di layanan pusat. Produk lama
   usaha yang kodenya tidak ada di pusat tampil di bagian "Belum ada di daftar
   pusat": tetap dijual dengan harga terakhirnya, hanya bisa dihentikan atau
@@ -420,7 +422,8 @@ Kelola user (admin):
   `/platform/balances/account`; tanpa yang aktif, pengajuan tertutup.
 - **/platform/services** (hanya `superadmin`): "Layanan pusat", daftar produk
   layanan untuk semua usaha dengan modal, untung pengelola dan harga usaha;
-  Perbarui harga menampilkan perubahan dari SBI sebelum disimpan.
+  Perbarui harga menampilkan perubahan dari SBI sebelum disimpan. "Untung bawaan
+  usaha" mengatur untung produk yang belum diatur admin usaha, dengan konfirmasi.
   `/platform/services/account`: akun SBI pengelola, saldo terakhirnya di SBI,
   Cek sekarang, dan batas pengingatnya. Bila saldo itu menipis, habis, atau
   tidak bisa dicek satu jam, bilah peringatan tampil di atas semua halaman

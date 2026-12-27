@@ -317,4 +317,76 @@ defmodule ZahlungsWeb.ServiceLiveCentralTest do
 
     for {_name, content} <- files, secret <- @secrets, do: refute(content =~ secret)
   end
+
+  describe "at the operator's default margin" do
+    setup ctx do
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "1000")
+      :ok
+    end
+
+    defp choose_unset(socket) do
+      product = Enum.find(socket.assigns.products, &(&1.name == "Pulsa Tanpa Margin"))
+      event(socket, "select", %{"id" => product.id})
+    end
+
+    defp rows do
+      Repo.all(from p in Services.Product, where: p.default_margin, select: p.id)
+    end
+
+    # Harga usaha 10.400.
+    test "an unset product is sold twice from one screen", ctx do
+      top_up(ctx, 50_000)
+      socket = ctx.cashier |> screen() |> choose_unset()
+      assert html(socket) =~ "Rp 11.400"
+      refute html(socket) =~ "bawaan"
+
+      StubClient.expect("topup", success())
+      socket = pay(socket)
+      assert flash(socket, :info)
+      assert [_] = rows()
+
+      StubClient.expect("topup", success())
+      assert socket |> choose_unset() |> pay() |> flash(:info)
+      assert [_] = rows()
+      services = Services.list_transactions(store_scope())
+      assert Enum.map(services, &Decimal.to_integer(&1.price)) == [11_400, 11_400]
+    end
+
+    test "a new price is told, also once the product has its row", ctx do
+      top_up(ctx, 50_000)
+      StubClient.expect("topup", success())
+      socket = ctx.cashier |> screen() |> choose_unset() |> pay()
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "2000")
+
+      socket = socket |> choose_unset() |> pay()
+      assert flash(socket, :error) =~ "Harga Pulsa Tanpa Margin berubah menjadi Rp 12.400"
+      assert socket.assigns.selected.name == "Pulsa Tanpa Margin"
+
+      assert length(Regex.scan(~r/aria-pressed="true"[^>]*phx-click="[^"]*select/, html(socket))) ==
+               1
+    end
+
+    test "emptied while the popup is open, nothing is sold", ctx do
+      top_up(ctx, 50_000)
+      socket = ctx.cashier |> screen() |> choose_unset() |> event("review", %{"service" => @pay})
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "")
+      socket = event(socket, "confirm_record")
+      assert flash(socket, :error)
+      assert Services.list_transactions(store_scope()) == []
+      assert rows() == []
+    end
+
+    test "says who can fill an empty list", ctx do
+      page = html(screen(ctx.cashier, "paket_data"))
+      assert page =~ "Belum ada produk Paket data yang dijual."
+      refute page =~ "Admin mengatur untungnya"
+    end
+
+    test "the operator's cost stays hidden", %{conn: conn} = ctx do
+      for {user, path} <- [{ctx.cashier, "/services"}, {ctx.admin, "/admin/services"}] do
+        page = conn |> log_in_user(user) |> get(path) |> html_response(200)
+        for secret <- ["10.150", "10150" | @secrets], do: refute(page =~ secret)
+      end
+    end
+  end
 end

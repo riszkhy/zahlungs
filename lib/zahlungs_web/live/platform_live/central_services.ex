@@ -29,6 +29,7 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
      |> assign(page_title: "Layanan pusat", account?: account != nil, waiting: waiting)
      |> assign(category: "", search: "", page: 1, per_page: @per_page)
      |> assign(price_update: nil, asking_prices?: false)
+     |> assign(default_margin: CentralServices.default_margin(), default_popup: nil)
      |> load()}
   end
 
@@ -160,6 +161,50 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
      |> load()}
   end
 
+  ## The default margin: typed, then reviewed, as it changes prices everywhere
+
+  def handle_event("open_default", _params, %{assigns: %{account?: false}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("open_default", _params, socket) do
+    default = CentralServices.default_margin()
+
+    {:noreply,
+     assign(socket,
+       default_margin: default,
+       default_popup: %{step: :form, typed: AmountInput.show_whole(default), error: nil}
+     )}
+  end
+
+  def handle_event("cancel_default", _params, socket),
+    do: {:noreply, assign(socket, :default_popup, nil)}
+
+  def handle_event(
+        "review_default",
+        %{"default" => %{"amount" => typed}},
+        %{assigns: %{default_popup: %{step: :form}}} = socket
+      ) do
+    {:noreply, assign(socket, :default_popup, review_default(socket, typed))}
+  end
+
+  # What was reviewed is what is saved, not what the browser sends now.
+  def handle_event(
+        "save_default",
+        _params,
+        %{assigns: %{default_popup: %{step: :review, amount: amount}}} = socket
+      ) do
+    {:ok, account} = CentralServices.set_default_margin(socket.assigns.current_user, amount)
+
+    {:noreply,
+     socket
+     |> assign(default_margin: account.default_margin, default_popup: nil)
+     |> put_flash(:info, "Untung bawaan usaha disimpan.")}
+  end
+
+  # A second click, or an event of a popup that has just closed.
+  def handle_event(event, _params, socket) when event in ["review_default", "save_default"],
+    do: {:noreply, socket}
+
   def handle_event("delete", %{"id" => id}, socket) do
     operator = socket.assigns.current_user
 
@@ -197,6 +242,24 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
          put_flash(socket, :error, "Harga SBI tidak bisa diambil. Coba lagi.")
      end}
   end
+
+  defp review_default(socket, typed) do
+    with {:ok, plain} <- AmountInput.strict(typed),
+         %Changeset{valid?: true} = changeset <- CentralServices.change_default_margin(plain) do
+      {:ok, organizations} = CentralServices.count_organizations(socket.assigns.current_user)
+      amount = Changeset.apply_changes(changeset).default_margin
+      %{step: :review, amount: amount, organizations: organizations}
+    else
+      {:error, message} ->
+        %{step: :form, typed: typed, error: message}
+
+      %Changeset{errors: [{_field, {message, _}} | _]} ->
+        %{step: :form, typed: typed, error: message}
+    end
+  end
+
+  defp default_label(nil), do: "belum diisi"
+  defp default_label(amount), do: format_price(amount)
 
   defp margin_kind(%{"category" => "tagihan"}), do: "bill"
   defp margin_kind(values), do: values["margin_type"]
@@ -384,6 +447,17 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
           Salin dari usaha
         </.md_button>
       </div>
+
+      <div :if={@account?} class="mt-3 text-body-md">
+        <p id="default-margin">
+          Untung bawaan usaha: <span class="tabular-nums">{default_label(@default_margin)}</span>
+          <.md_button variant="text" type="button" phx-click="open_default">Ubah</.md_button>
+        </p>
+        <p class="text-on-surface-variant">
+          Untuk produk yang belum diatur admin usaha. Tagihan: per bulan.
+        </p>
+      </div>
+      <.default_dialog :if={@default_popup} popup={@default_popup} now={@default_margin} />
 
       <p :if={@asking_prices?} role="status" class="mt-3 text-body-md text-on-surface-variant">
         Mengambil harga dari SBI. Bisa sampai beberapa menit.
@@ -747,6 +821,63 @@ defmodule ZahlungsWeb.PlatformLive.CentralServices do
       />
       {@label}
     </label>
+    """
+  end
+
+  attr :popup, :map, required: true
+  attr :now, :any, required: true
+
+  defp default_dialog(%{popup: %{step: :form}} = assigns) do
+    ~H"""
+    <.md_dialog id="default-form-dialog" show on_cancel={JS.push("cancel_default")}>
+      <:title>Untung bawaan usaha</:title>
+      <form id="default-form" phx-submit="review_default" class="mt-4">
+        <.md_text_field
+          id="default-amount"
+          name="default[amount]"
+          value={@popup.typed}
+          label="Untung per layanan (Rp)"
+          supporting="Kosongkan supaya produk yang belum diatur tidak dijual."
+          inputmode="numeric"
+          autocomplete="off"
+          phx-hook="MoneyInput"
+          data-strict
+          errors={List.wrap(@popup.error)}
+        />
+      </form>
+      <:actions>
+        <.md_button variant="text" type="button" phx-click="cancel_default">Batal</.md_button>
+        <.md_button type="submit" form="default-form">Lanjut</.md_button>
+      </:actions>
+    </.md_dialog>
+    """
+  end
+
+  defp default_dialog(assigns) do
+    ~H"""
+    <.md_dialog id="default-review-dialog" show on_cancel={JS.push("cancel_default")}>
+      <:title>Ubah untung bawaan usaha?</:title>
+      <div class="mt-4 space-y-3 text-body-md">
+        <p class="text-title-md tabular-nums">
+          Dari {default_label(@now)} menjadi {default_label(@popup.amount)}.
+        </p>
+        <p :if={@popup.amount}>
+          Berlaku untuk {@popup.organizations} usaha di layanan pusat, pada produk yang belum diatur adminnya.
+        </p>
+        <p :if={@popup.amount && Decimal.equal?(@popup.amount, 0)}>
+          Dijual persis seharga harga usaha: untung usaha Rp 0.
+        </p>
+        <p :if={is_nil(@popup.amount)}>
+          Produk yang belum diatur berhenti dijual di {@popup.organizations} usaha.
+        </p>
+      </div>
+      <:actions>
+        <.md_button variant="text" type="button" phx-click="cancel_default">Batal</.md_button>
+        <.md_button type="button" phx-click="save_default" phx-disable-with="Menyimpan...">
+          Simpan
+        </.md_button>
+      </:actions>
+    </.md_dialog>
     """
   end
 end

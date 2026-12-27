@@ -582,7 +582,12 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
       <div class="mt-4 space-y-3 text-body-md">
         <p :if={@to == "central"}>
           Usaha ini akan menjual produk Anda lewat akun SBI pusat, dan setiap layanan memotong saldo
-          usahanya. Adminnya perlu mengatur harga jual dulu.
+          usahanya.
+          <%= if default = Zahlungs.CentralServices.default_margin() do %>
+            Produknya langsung dijual dengan untung bawaan {format_price(default)}; adminnya bisa mengubahnya.
+          <% else %>
+            Adminnya perlu mengatur harga jual dulu.
+          <% end %>
         </p>
         <p :if={@to == "own" and @accounts?}>
           Usaha ini kembali menjual produknya sendiri lewat akun depositnya sendiri.
