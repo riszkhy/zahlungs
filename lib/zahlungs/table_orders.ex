@@ -52,17 +52,19 @@ defmodule Zahlungs.TableOrders do
     |> Enum.map(fn product ->
       groups = MenuOptions.offered(groups[product.id] || [])
       price = Decimal.add(product.price, MenuOptions.cheapest(groups))
-      %{product: product, groups: groups, quantity: 1, unit_price: price}
-    end)
-    |> Promotions.apply(promotions)
-    |> Enum.map(
-      &%{
-        product: &1.product,
-        groups: &1.groups,
-        price: Decimal.sub(&1.unit_price, &1.discount),
-        from?: MenuOptions.dearer?(&1.groups)
+
+      # One by one: together the menu would count as one cart, and "buy X, get
+      # Y free" would make some of it free.
+      [%{discount: discount}] =
+        Promotions.apply([%{product: product, quantity: 1, unit_price: price}], promotions)
+
+      %{
+        product: product,
+        groups: groups,
+        price: Decimal.sub(price, discount),
+        from?: MenuOptions.dearer?(groups)
       }
-    )
+    end)
   end
 
   @doc """

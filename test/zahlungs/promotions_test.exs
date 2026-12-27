@@ -525,6 +525,48 @@ defmodule Zahlungs.PromotionsTest do
       assert Decimal.equal?(row.discount, d("2000"))
       assert Decimal.equal?(row.revenue, d("18000"))
     end
+
+    test "buy 2 get 1 over two products: sold as the screen shows it, stock and report too",
+         ctx do
+      category = category_fixture()
+      product = &product_fixture(price: d(&1), stock: 5, category_id: category.id)
+      # The cheap one is the older product, so the sale has the lines the other
+      # way round than the screen: there the dear one was added first.
+      cheap = product.("5000")
+      dear = product.("25000")
+      promotion = buy_get_fixture(2, 1, %{category_ids: [category.id]})
+
+      cart = [
+        %{product_id: dear.id, quantity: 2},
+        %{product_id: cheap.id, quantity: 1}
+      ]
+
+      pay = fn expected ->
+        Sales.create_sale(ctx.user, cart, %{amount_paid: "1000000", expected_total: expected})
+      end
+
+      assert pay.("55000") == {:error, :prices_changed}
+      assert {:ok, sale} = pay.("50000")
+
+      items = Map.new(sale.items, &{&1.product_id, &1})
+      assert Decimal.equal?(items[dear.id].discount, 0)
+      assert Decimal.equal?(items[dear.id].line_total, d("50000"))
+      assert Decimal.equal?(items[cheap.id].discount, d("5000"))
+      assert Decimal.equal?(items[cheap.id].line_total, 0)
+      assert Decimal.equal?(items[cheap.id].unit_price, d("5000"))
+      assert Decimal.equal?(sale.subtotal, d("50000"))
+      assert Decimal.equal?(sale.total, d("50000"))
+      assert {stock_of(dear), stock_of(cheap)} == {3, 4}
+
+      # All three count for the promotion, with what was paid for them.
+      assert [row] = Promotions.report(store_scope(), today(), today())
+      assert {row.promotion_id, row.items} == {promotion.id, 3}
+      assert Decimal.equal?(row.discount, d("5000"))
+      assert Decimal.equal?(row.revenue, d("50000"))
+
+      {:ok, _} = Sales.return_sale(sale, promo_admin())
+      assert {stock_of(dear), stock_of(cheap)} == {5, 5}
+    end
   end
 
   describe "saving and selling, safely" do

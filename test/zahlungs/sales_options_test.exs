@@ -96,6 +96,21 @@ defmodule Zahlungs.SalesOptionsTest do
     assert Enum.map(sale.items, &money(&1.discount)) == [4000, 2000]
   end
 
+  test "buy 2 get 1 counts every choice; the free one is free with its options", ctx do
+    promote(ctx, %{kind: "buy_get", buy_quantity: 2, free_quantity: 1})
+
+    # 18.000 plain, 24.000 with an extra shot.
+    assert {:ok, sale} =
+             sell(ctx, [line(ctx, [ctx.regular, ctx.shot], 2), line(ctx, [ctx.regular])])
+
+    assert money(sale.total) == 48_000
+
+    assert {:ok, sale} = sell(ctx, [line(ctx, [ctx.regular, ctx.shot], 3)])
+    assert [item] = sale.items
+    assert money(item.discount) == 24_000
+    assert money(sale.total) == 48_000
+  end
+
   test "the same choice is one line, another choice or note is another", ctx do
     {:ok, sale} =
       sell(ctx, [
