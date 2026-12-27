@@ -8,7 +8,7 @@ defmodule Zahlungs.Accounts.MfaTest do
   import Zahlungs.AccountsFixtures
 
   alias Zahlungs.{Accounts, Encryption, Repo}
-  alias Zahlungs.Accounts.{Mfa, UserRecoveryCode, UserToken, UserTotp}
+  alias Zahlungs.Accounts.{LoginPruner, Mfa, UserRecoveryCode, UserToken, UserTotp}
 
   @code ~r/^[2-9A-HJKMNP-Z]{5}-[2-9A-HJKMNP-Z]{5}$/
 
@@ -18,6 +18,9 @@ defmodule Zahlungs.Accounts.MfaTest do
   end
 
   defp now, do: System.os_time(:second)
+
+  defp ago(seconds),
+    do: NaiveDateTime.utc_now() |> NaiveDateTime.add(-seconds) |> NaiveDateTime.truncate(:second)
 
   defp store_secret(user, value) do
     Repo.update_all(from(t in UserTotp, where: t.user_id == ^user.id),
@@ -259,6 +262,32 @@ defmodule Zahlungs.Accounts.MfaTest do
       assert Accounts.get_user_by_session_token(session).id == user.id
       assert Mfa.finish_login(token) == :error
       refute Mfa.pending_login(token)
+    end
+
+    test "left behind, it is deleted once it is over; nothing else is" do
+      user = user_fixture()
+      kept = Accounts.generate_user_session_token(user)
+      Mfa.start_login(user)
+      old = ago(302)
+      Repo.update_all(from(t in UserToken, where: t.user_id == ^user.id), set: [inserted_at: old])
+      waiting = Mfa.start_login(user)
+
+      assert Mfa.prune_logins() >= 1
+
+      assert Mfa.pending_login(waiting).id == user.id
+      assert Accounts.get_user_by_session_token(kept).id == user.id
+      contexts = from t in UserToken, where: t.user_id == ^user.id, select: t.context
+      assert Enum.sort(Repo.all(contexts)) == ["mfa_pending", "session"]
+    end
+
+    test "is deleted by the daily clean-up" do
+      user = user_fixture()
+      Mfa.start_login(user)
+      mine = from t in UserToken, where: t.user_id == ^user.id
+      Repo.update_all(mine, set: [inserted_at: ago(302)])
+
+      assert {:noreply, nil} = LoginPruner.handle_info(:prune, nil)
+      assert Repo.all(mine) == []
     end
 
     test "can be dropped" do
