@@ -407,4 +407,91 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
 
     assert flash(socket, :error) == "Produk ini sudah dipakai usaha. Nonaktifkan saja."
   end
+
+  describe "with the operator's default margin" do
+    setup ctx do
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "1000")
+      :ok
+    end
+
+    test "what isn't set is sold at it, and says so", ctx do
+      page = Index |> mount_live(ctx.admin) |> text()
+      assert page =~ "dijual dengan untung bawaan Rp 1.000 dari pengelola Zahlungs"
+      assert page =~ "Harga jual Rp 11.400"
+      assert page =~ "Untung Rp 1.000 (bawaan)"
+      assert page =~ "Harga usaha + Rp 1.000 per bulan (bawaan)"
+      assert page =~ "Ubah untung"
+      refute page =~ "Belum diatur"
+      refute page =~ "10.150"
+      refute page =~ "tidak muncul di kasir"
+    end
+
+    test "changing it makes it the admin's own, also at the same amount", ctx do
+      popup = Index |> mount_live(ctx.admin) |> event("open", %{"id" => ctx.pulsa.id})
+      assert html(popup) =~ ~s(value="1.000")
+      socket = save(popup, %{"margin_type" => "amount", "margin_value" => "1.000"})
+
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "3000")
+      [pulsa] = Services.list_products(category: "pulsa")
+      refute pulsa.default_margin
+      assert {:ok, %{price: price}} = Services.price_for(pulsa, nil)
+      assert Decimal.equal?(price, 11_400)
+      refute socket |> event("filter", %{"category" => "pulsa"}) |> text() =~ "(bawaan)"
+    end
+
+    test "is stopped and sold again without setting a margin", ctx do
+      socket =
+        Index
+        |> mount_live(ctx.admin)
+        |> event("sell", %{"id" => ctx.pulsa.id, "on" => "false"})
+
+      assert text(socket) =~ "Tidak dijual"
+      assert Services.list_products(category: "pulsa", active: true) == []
+      event(socket, "sell", %{"id" => ctx.pulsa.id, "on" => "true"})
+      assert [%{default_margin: true}] = Services.list_products(category: "pulsa", active: true)
+    end
+
+    test "the ticked ones go back to it", ctx do
+      ids = [ctx.pulsa.id, ctx.bill.id]
+      {:ok, 2} = Services.CentralCatalog.set_margins(ctx.admin, ids, margins())
+      socket = mount_live(Index, ctx.admin)
+      refute text(socket) =~ "(bawaan)"
+      assert flash(event(socket, "use_default"), :error) =~ "Centang produk"
+
+      socket = event(socket, "tick", %{"ids" => Enum.map(ids, &to_string/1)})
+      assert text(socket) =~ "Kembalikan ke bawaan (2)"
+      socket = event(socket, "use_default")
+      assert flash(socket, :info) == "2 produk mengikuti untung bawaan."
+      assert text(socket) =~ "Untung Rp 1.000 (bawaan)"
+      assert MapSet.size(socket.assigns.ticked) == 0
+    end
+
+    test "emptied meanwhile, nothing goes back to it", ctx do
+      {:ok, 1} = Services.CentralCatalog.set_margins(ctx.admin, [ctx.pulsa.id], margins())
+      socket = Index |> mount_live(ctx.admin) |> event("tick", %{"ids" => ["#{ctx.pulsa.id}"]})
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "")
+      socket = event(socket, "use_default")
+      assert flash(socket, :error) == "Produknya sudah berubah. Periksa daftarnya lagi."
+      refute text(socket) =~ "Kembalikan ke bawaan"
+      assert [%{default_margin: false}] = Services.list_products()
+    end
+
+    test "own accounts have nothing of it", ctx do
+      {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+      api_account_fixture()
+      page = Index |> mount_live(ctx.admin) |> text()
+      assert page =~ "Belum diatur"
+      refute page =~ "bawaan"
+    end
+
+    test "the export has them, without the operator's cost", %{conn: conn} = ctx do
+      conn = conn |> log_in_user(ctx.admin) |> get("/admin/services/export.xlsx")
+      {:ok, files} = :zip.unzip(response(conn, 200), [:memory])
+      xml = Map.new(files, fn {n, c} -> {to_string(n), c} end)["xl/worksheets/sheet1.xml"]
+      assert xml =~ "Rupiah (bawaan)"
+      assert xml =~ "<v>11400.00</v>"
+      refute xml =~ "10150"
+      refute xml =~ "<v>250.00</v>"
+    end
+  end
 end

@@ -64,6 +64,8 @@ defmodule ZahlungsWeb.ServiceProductExportController do
   defp margin(product),
     do: if(fee?(product), do: product.api_extra_fee, else: product.margin_value)
 
+  defp margin_type(%{default_margin: true}), do: "Rupiah (bawaan)"
+
   defp margin_type(product),
     do: if(product.margin_type == "percent" and not fee?(product), do: "Persen", else: "Rupiah")
 
