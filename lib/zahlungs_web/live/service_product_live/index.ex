@@ -192,12 +192,27 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
     ids = MapSet.new(offers, & &1.central_id)
 
     socket
-    |> assign(offers: offers, account?: true)
+    |> assign(offers: offers, account?: true, not_sold: nil)
     |> update(:ticked, &MapSet.intersection(&1, ids))
   end
 
-  defp put_offers(socket, {:error, :no_deposit_account}),
-    do: assign(socket, offers: [], account?: false, ticked: MapSet.new())
+  defp put_offers(socket, {:error, :no_deposit_account}) do
+    assign(socket,
+      offers: [],
+      account?: false,
+      not_sold: not_sold(Deposits.any_account?()),
+      ticked: MapSet.new()
+    )
+  end
+
+  # Why nothing can be sold. No new accounts are made, so an organization that
+  # never had one reads what "Saldo layanan" says.
+  defp not_sold(true = _own_account?),
+    do:
+      "Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs."
+
+  defp not_sold(false),
+    do: "Layanan belum diaktifkan untuk usaha Anda. Hubungi pengelola Zahlungs."
 
   # Is a bill's fee ever taken from the margin, as on a bill entered by hand?
   defp by_hand?, do: Enum.any?(Deposits.list_active_accounts(), &(not Deposits.api?(&1)))
@@ -415,9 +430,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         />
       </form>
 
-      <p :if={not @account?} class="mt-6 text-body-md text-on-surface-variant">
-        Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs.
-      </p>
+      <p :if={@not_sold} class="mt-6 text-body-md text-on-surface-variant">{@not_sold}</p>
 
       <p :if={@empty} class="mt-6 text-body-md text-on-surface-variant">{@empty}</p>
 
