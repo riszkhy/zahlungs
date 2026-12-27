@@ -190,7 +190,6 @@ defmodule Zahlungs.Services do
              %Inquiry{
                store_id: store.id,
                user_id: user.id,
-               service_product_id: product.id,
                source: seller.source,
                deposit_account_id: seller.account && seller.account.id,
                ref_id: Ref.generate("Q", store.id),
@@ -205,12 +204,21 @@ defmodule Zahlungs.Services do
       changeset
       |> Inquiry.answer_changeset(answer)
       |> Ecto.Changeset.put_change(:expires_at, NaiveDateTime.add(now(), @inquiry_lifetime))
-      |> Repo.insert()
-      |> case do
-        {:ok, inquiry} -> {:ok, quoted(%{inquiry | service_product: product})}
-        error -> error
-      end
+      |> insert_inquiry(product)
     end
+  end
+
+  defp insert_inquiry(changeset, product) do
+    Repo.retry_transaction(fn ->
+      product = CentralCatalog.keep(product)
+
+      case changeset
+           |> Ecto.Changeset.put_change(:service_product_id, product.id)
+           |> Repo.insert() do
+        {:ok, inquiry} -> quoted(%{inquiry | service_product: product})
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
   end
 
   # A central bill leaves with its price instead of the provider's total: the
@@ -443,6 +451,7 @@ defmodule Zahlungs.Services do
          store = Stores.get_store!(shift.store_id),
          {:ok, seller} <- seller(store, CentralServices.lock_source(store.organization_id)),
          {:ok, product} <- sellable_product(product_id, seller.source),
+         product = CentralCatalog.keep(product),
          channel = seller.channel,
          :ok <- sellable_through(channel, product),
          {:ok, bill} <- bill_details(seller, product, store, attrs),
@@ -1862,17 +1871,29 @@ defmodule Zahlungs.Services do
   # Active and not deleted: a screen left open may still offer one that isn't.
   defp find_sellable(id, "central"), do: CentralCatalog.get_sellable(id, "central")
 
+  defp find_sellable("pusat-" <> _, _own), do: nil
+
   defp find_sellable(id, own) do
     CentralCatalog.get_sellable(id, own) ||
       [active: true] |> typed_query() |> where([p], p.id == ^id) |> Repo.one()
   end
 
   defp sellable_product(id, source) do
-    with {id, ""} <- Integer.parse(to_string(id)),
+    with id when id != nil <- product_id(to_string(id)),
          %Product{} = product <- find_sellable(id, source) do
       {:ok, product}
     else
       _ -> {:error, :product_unavailable}
+    end
+  end
+
+  # A row's number, or the text of a product that has no row yet.
+  defp product_id("pusat-" <> _ = text), do: text
+
+  defp product_id(text) do
+    case Integer.parse(text) do
+      {id, ""} -> id
+      _ -> nil
     end
   end
 

@@ -517,4 +517,146 @@ defmodule Zahlungs.ServicesCentralTest do
     assert Services.sales_channel(store) == nil
     assert Services.sales_channel(assign_account(store, deposit_account_fixture())) == "manual"
   end
+
+  describe "a product at the operator's default margin" do
+    setup ctx do
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "1000")
+      unset = central_product_fixture(ctx.operator, %{"name" => "Pulsa Bawaan"})
+      Map.merge(ctx, %{unset: unset, product: %{id: "pusat-#{unset.id}"}})
+    end
+
+    defp rows(central),
+      do: Repo.all(where(Services.Product, central_product_id: ^central.id))
+
+    defp count_services, do: Repo.aggregate(Transaction, :count)
+
+    test "is sold, its row made once", ctx do
+      top_up(ctx, 20_800)
+      StubClient.expect("topup", success())
+      assert {:ok, service} = record(ctx, %{"expected_price" => "11400"})
+      assert same(service.price, 11_400)
+      assert same(service.cost, 10_400)
+      assert balance(ctx) == 10_400
+      assert [%{id: id, default_margin: true, active: true}] = rows(ctx.unset)
+      assert service.service_product_id == id
+
+      # The screen still holds the key it had before the row was there.
+      StubClient.expect("topup", success())
+      assert {:ok, %{service_product_id: ^id}} = record(ctx)
+      assert [_] = rows(ctx.unset)
+      assert balance(ctx) == 0
+    end
+
+    test "earns the cashier commission on the default margin", ctx do
+      rates = %{"pulsa" => %{"kind" => "percent", "value" => "50"}}
+      {:ok, _} = Services.save_commission_rates(ctx.admin, rates)
+      top_up(ctx, 10_400)
+      StubClient.expect("topup", success())
+      {:ok, service} = record(ctx)
+      assert same(Services.commission(row(service)), 500)
+    end
+
+    test "is refused without leaving a row", ctx do
+      assert record(ctx) == {:error, :insufficient_balance}
+      assert rows(ctx.unset) == []
+    end
+
+    test "changed or emptied meanwhile, nothing is charged", ctx do
+      top_up(ctx, 20_800)
+      services = count_services()
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "2000")
+      assert record(ctx, %{"expected_price" => "11400"}) == {:error, :price_changed}
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "")
+      assert record(ctx, %{"expected_price" => "11400"}) == {:error, :product_unavailable}
+      assert {balance(ctx), count_services()} == {20_800, services}
+    end
+
+    test "only a real key of a product on sale is taken", ctx do
+      top_up(ctx, 20_800)
+      off = central_product_fixture(ctx.operator, %{"active" => "false"})
+
+      for id <- ["pusat-", "pusat-abc", "pusat--1", "pusat-1x", "pusat-0", "pusat-#{off.id}"] do
+        assert record(%{ctx | product: %{id: id}}) == {:error, :product_unavailable}
+        assert Services.inquire(ctx.cashier, id, "123456789012") == {:error, :product_unavailable}
+      end
+
+      switch(ctx.operator, ctx.org, "own")
+      assign_account(default_store(), api_account_fixture())
+      assert record(ctx) == {:error, :product_unavailable}
+      assert rows(ctx.unset) == []
+    end
+
+    test "a bill of 3 months is checked, then paid", ctx do
+      top_up(ctx, 400_000)
+      bill = central_bill_fixture(ctx.operator, %{"ask_months" => true})
+      ctx = %{ctx | product: %{id: "pusat-#{bill.id}"}}
+
+      StubClient.expect(
+        "inquiry",
+        ok(%{
+          "ref_2" => "S9",
+          "status" => 1,
+          "price" => "300000",
+          "admin" => "7500",
+          "total_payment" => "307500",
+          "msg" => "SUKSES",
+          "detail" => %{"data_1" => "Budi"}
+        })
+      )
+
+      assert {:ok, inquiry} =
+               Services.inquire(ctx.cashier, ctx.product.id, "123456789012", months: "3")
+
+      assert [%{id: id}] = rows(bill)
+      assert Repo.get!(Inquiry, inquiry.id).service_product_id == id
+
+      # 307.500 + 500 × 3, then + 1.000 × 3.
+      assert %{price: price, cost: cost} = Services.inquiry_price(inquiry)
+      assert same(cost, 309_000)
+      assert same(price, 312_000)
+      pay = %{"inquiry_id" => "#{inquiry.id}", "amount_paid" => "400000"}
+
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "2000")
+      dearer = Map.put(pay, "expected_price", "312000")
+      assert record(ctx, dearer) == {:error, :price_changed}
+      assert Repo.get!(Inquiry, inquiry.id).used_at == nil
+      {:ok, _} = CentralServices.set_default_margin(ctx.operator, "1000")
+
+      StubClient.expect("payment", success("307500"))
+      assert {:ok, service} = record(ctx, dearer)
+      assert same(service.price, 312_000)
+      assert balance(ctx) == 91_000
+    end
+
+    test "a refused check leaves no row, an owner check does", ctx do
+      top_up(ctx, 20_800)
+
+      token =
+        central_product_fixture(ctx.operator, %{"category" => "token_pln", "name" => "Token"})
+
+      ctx = %{ctx | product: %{id: "pusat-#{token.id}"}}
+      StubClient.expect("inquiry", refused("GAGAL, RC:16. Blokir"))
+
+      assert {:error, {:rejected, _}} =
+               Services.inquire(ctx.cashier, ctx.product.id, "123456789012")
+
+      assert rows(token) == []
+
+      StubClient.expect(
+        "inquiry",
+        ok(%{
+          "ref_2" => "S1",
+          "status" => 1,
+          "msg" => "SUKSES",
+          "detail" => %{"data_1" => "Budi"}
+        })
+      )
+
+      assert {:ok, inquiry} = Services.inquire(ctx.cashier, ctx.product.id, "123456789012")
+      StubClient.expect("topup", success())
+      assert {:ok, service} = record(ctx, %{"inquiry_id" => "#{inquiry.id}"})
+      assert same(service.price, 11_400)
+      assert [_] = rows(token)
+    end
+  end
 end
