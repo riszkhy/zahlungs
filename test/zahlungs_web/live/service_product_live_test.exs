@@ -198,7 +198,7 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
     page = Index |> mount_live(ctx.admin) |> text()
 
     assert page =~
-             "Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs."
+             "Layanan belum diaktifkan untuk usaha Anda. Hubungi pengelola Zahlungs."
 
     assert page =~ "Pulsa Lama"
     refute page =~ "Pulsa Contoh"
@@ -216,7 +216,8 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
     tools = ["Atur untung Anda", "Cari nama atau kode", "Semua kategori", "Export Excel"]
 
     empty = Index |> mount_live(ctx.admin) |> html()
-    assert empty =~ "Belum ada akun deposit yang aktif"
+    assert empty =~ "Layanan belum diaktifkan untuk usaha Anda. Hubungi pengelola Zahlungs."
+    refute empty =~ "akun deposit"
     assert empty =~ "Saldo layanan"
     for tool <- tools, do: refute(empty =~ tool)
 
@@ -236,6 +237,15 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
     with_account = Index |> mount_live(ctx.admin) |> html()
     assert with_account =~ "Tetap dijual"
     for tool <- tools, do: assert(with_account =~ tool)
+  end
+
+  test "an organization whose own account is off is told about the account", ctx do
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    change_deposit_account(deposit_account_fixture(), %{active: false})
+
+    page = Index |> mount_live(ctx.admin) |> text()
+    assert page =~ "Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual."
+    refute page =~ "Layanan belum diaktifkan"
   end
 
   test "a search that finds only typed products doesn't say nothing matches", ctx do
