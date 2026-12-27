@@ -1704,7 +1704,7 @@ defmodule ZahlungsWeb.CashierLiveTest do
     test "buy 2 get 1: the cart says when one more is free, then takes it off", ctx do
       product = product_fixture(price: Decimal.new("10000"), stock: 10)
       promotion = buy_get_fixture(2, 1, %{product_ids: [product.id]})
-      reminder = "Beli 2 gratis 1: tambah 1 lagi, gratis"
+      reminder = "Beli 2 gratis 1: tambah 1 #{product.name} lagi, gratis"
 
       socket =
         CashierLive
@@ -1727,6 +1727,27 @@ defmodule ZahlungsWeb.CashierLiveTest do
       again = event(three, "dec", %{"id" => product.id})
       assert html(again) =~ reminder
       assert Decimal.equal?(again.assigns.total, 20_000)
+    end
+
+    test "the reminder names the cheaper one: one more of the dear one isn't free", ctx do
+      category = category_fixture()
+
+      [dear, cheap] =
+        for {name, price} <- [{"Kopi Contoh", "25000"}, {"Teh Contoh", "5000"}],
+            do: product_fixture(name: name, price: Decimal.new(price), category_id: category.id)
+
+      buy_get_fixture(2, 1, %{category_ids: [category.id]})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("add", %{"id" => dear.id})
+        |> event("add", %{"id" => cheap.id})
+
+      assert html(socket) =~ "Beli 2 gratis 1: tambah 1 Teh Contoh lagi, gratis"
+
+      free = event(socket, "inc", %{"id" => cheap.id})
+      assert Decimal.equal?(free.assigns.total, socket.assigns.total)
     end
 
     test "buy 2 get 1 over two products: paid as shown, only the free line says so", ctx do

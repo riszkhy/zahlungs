@@ -61,9 +61,10 @@ defmodule Zahlungs.Promotions.Rule do
 
   @doc """
   The "buy X, get Y free" promotions of which only the free ones are missing in
-  the cart: `%{promotion_id, offer, add}`, `add` being how many, oldest promotion
-  first. Only when it is true: with that many more of something the promotion is
-  for and the cart has (a line may give its `:stock`), the cart costs no more.
+  the cart: `%{promotion_id, offer, add, line}`, `add` being how many and `line`
+  the one of `lines` to add them to, oldest promotion first. Only when it is
+  true: with that many more of that line (which may give its `:stock`), the cart
+  costs no more. A dearer line would.
   """
   def reminders(lines, promotions) do
     promotions
@@ -73,11 +74,13 @@ defmodule Zahlungs.Promotions.Rule do
       matching = lines |> Enum.with_index() |> Enum.filter(&for?(promotion, &1))
       missing = missing(matching, promotion)
 
-      if missing && free_to_add?(lines, matching, missing, promotions),
-        do: [%{promotion_id: promotion.id, offer: Promotion.offer(promotion), add: missing}],
-        else: []
+      line = missing && free_to_add(lines, matching, missing, promotions)
+      if line, do: [reminder(promotion, missing, line)], else: []
     end)
   end
+
+  defp reminder(promotion, add, line),
+    do: %{promotion_id: promotion.id, offer: Promotion.offer(promotion), add: add, line: line}
 
   defp for?(promotion, {line, _place}), do: matches?(promotion, line.product)
 
@@ -88,9 +91,10 @@ defmodule Zahlungs.Promotions.Rule do
     if begun >= buy, do: buy + free - begun
   end
 
-  # Tried with the cheapest line that has stock for it, and the cheapest of those
-  # without a discount of their own.
-  defp free_to_add?(lines, matching, add, promotions) do
+  # The line of which `add` more are free, or nil. Tried with the cheapest line
+  # that has stock for it, and the cheapest of those without a discount of their
+  # own.
+  defp free_to_add(lines, matching, add, promotions) do
     own = Enum.reject(promotions, &(&1.kind == "buy_get"))
 
     with_stock =
@@ -104,10 +108,9 @@ defmodule Zahlungs.Promotions.Rule do
     [List.first(with_stock), without_own]
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
-    |> Enum.any?(fn {_line, place} ->
-      lines
-      |> List.update_at(place, &%{&1 | quantity: &1.quantity + add})
-      |> total(promotions) <= now
+    |> Enum.find_value(fn {line, place} ->
+      more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
+      if total(more, promotions) <= now, do: line
     end)
   end
 

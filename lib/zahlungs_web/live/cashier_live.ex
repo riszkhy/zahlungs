@@ -1516,6 +1516,21 @@ defmodule ZahlungsWeb.CashierLive do
     Enum.filter(@banknotes, &(not Decimal.lt?(Decimal.new(&1), total)))
   end
 
+  # What a promotion's reminder tells to add. Its choice too when the cart has the
+  # product at another price: that one wouldn't be free.
+  defp to_add(line, cart) do
+    other_price? =
+      Enum.any?(cart, fn item ->
+        item.product_id == line.product_id and
+          not Decimal.equal?(item.unit_price, line.unit_price)
+      end)
+
+    if other_price?, do: "#{line.name} (#{choice_name(line.options)})", else: line.name
+  end
+
+  defp choice_name([]), do: "tanpa tambahan"
+  defp choice_name(options), do: MenuOptions.label(options)
+
   defp cart_units(cart), do: Enum.reduce(cart, 0, &(&1.quantity + &2))
 
   # Every change of the cart or its payment ends here.
@@ -2269,7 +2284,7 @@ defmodule ZahlungsWeb.CashierLive do
             </table>
 
             <p :for={reminder <- @promo_reminders} role="status" class="mt-2 text-body-md text-warning">
-              {reminder.offer}: tambah {reminder.add} lagi, gratis
+              {reminder.offer}: tambah {reminder.add} {to_add(reminder.line, @cart)} lagi, gratis
             </p>
 
             <%!-- No phx-update="ignore" here: the server empties these for the next customer and
