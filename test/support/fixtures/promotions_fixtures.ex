@@ -33,4 +33,11 @@ defmodule Zahlungs.PromotionsFixtures do
     {:ok, promotion} = Promotions.create_promotion(promo_admin(), attrs)
     promotion
   end
+
+  @doc "`promotion_fixture/1` as \"buy `buy`, get `free` free\"."
+  def buy_get_fixture(buy, free, attrs \\ %{}) do
+    attrs
+    |> Enum.into(%{kind: "buy_get", buy_quantity: buy, free_quantity: free})
+    |> promotion_fixture()
+  end
 end

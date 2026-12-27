@@ -400,4 +400,59 @@ defmodule ZahlungsWeb.CashierOptionsTest do
     refute html =~ "option-picker"
     refute html =~ "Ukuran"
   end
+
+  describe "buy 2 get 1" do
+    setup ctx do
+      today = LocalTime.today(ctx.store)
+
+      {:ok, promotion} =
+        Promotions.create_promotion(ctx.admin, %{
+          name: "Ngopi Bertiga",
+          kind: "buy_get",
+          buy_quantity: 2,
+          free_quantity: 1,
+          starts_on: today,
+          ends_on: today,
+          product_ids: [ctx.kopi.id]
+        })
+
+      %{promotion: promotion, socket: mount_live(CashierLive, ctx.cashier)}
+    end
+
+    test "every choice of the menu item counts, the plain one is free", ctx do
+      two = ctx.socket |> add(ctx, ["Besar", "Normal"]) |> add(ctx, ["Besar", "Normal"])
+      assert html(two) =~ "Beli 2 gratis 1: tambah 1 lagi, gratis"
+
+      three = add(two, ctx, ["Reguler", "Normal"])
+      refute html(three) =~ "tambah 1 lagi"
+      assert length(three.assigns.priced_cart) == 2
+
+      free = Enum.filter(three.assigns.priced_cart, &Decimal.positive?(&1.discount))
+      assert [%{quantity: 1, discount: discount, unit_price: price}] = free
+      assert Decimal.equal?(discount, price)
+      assert Decimal.equal?(price, 18_000)
+    end
+
+    test "a table's order of three has one free as soon as it is taken", ctx do
+      {:ok, _} = Zahlungs.Tables.set_count(ctx.admin, ctx.store, 1)
+      [table] = Zahlungs.Tables.list(ctx.store)
+
+      line = %{
+        product_id: ctx.kopi.id,
+        quantity: 3,
+        option_ids: [option_id(ctx.size, "Reguler"), option_id(ctx.sugar, "Normal")],
+        note: ""
+      }
+
+      {:ok, order} = Zahlungs.TableOrders.place(table.token, "Budi", [line])
+
+      socket =
+        ctx.socket
+        |> event("toggle_table_orders")
+        |> event("take_table_order", %{"id" => order.id})
+
+      assert Decimal.equal?(socket.assigns.total, 36_000)
+      assert html(socket) =~ "Ngopi Bertiga"
+    end
+  end
 end

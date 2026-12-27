@@ -12,6 +12,7 @@ defmodule Zahlungs.PromotionsTest do
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, LocalTime, Promotions}
+  alias Zahlungs.Promotions.Promotion
 
   defp d(value), do: Decimal.new(value)
 
@@ -33,6 +34,10 @@ defmodule Zahlungs.PromotionsTest do
       },
       extra
     )
+  end
+
+  defp buy_get_attrs(extra) do
+    attrs(Map.merge(%{"kind" => "buy_get", "buy_quantity" => "2", "free_quantity" => "1"}, extra))
   end
 
   describe "promotions" do
@@ -104,6 +109,15 @@ defmodule Zahlungs.PromotionsTest do
       assert errors_on(cs)[:store_ids]
     end
 
+    test "a promotion can't lose its name" do
+      promotion = promotion_fixture()
+
+      for name <- ["", "   ", nil] do
+        assert {:error, cs} = Promotions.update_promotion(admin(), promotion, %{"name" => name})
+        assert errors_on(cs)[:name]
+      end
+    end
+
     test "another organization's product can't be a target" do
       # The default organization first, so the product below is the other's.
       admin = admin()
@@ -151,6 +165,111 @@ defmodule Zahlungs.PromotionsTest do
       refute promotion.all_stores
     end
 
+    test "an admin creates a buy X get Y one" do
+      product = product_fixture()
+
+      for value <- [nil, "", "abc", "500"] do
+        assert {:ok, promotion} =
+                 Promotions.create_promotion(
+                   admin(),
+                   buy_get_attrs(%{"value" => value, "product_ids" => [product.id]})
+                 )
+
+        promotion = Promotions.get_promotion!(promotion.id)
+
+        assert {promotion.kind, promotion.buy_quantity, promotion.free_quantity} ==
+                 {"buy_get", 2, 1}
+
+        assert Decimal.equal?(promotion.value, 0)
+        assert Promotion.offer(promotion) == "Beli 2 gratis 1"
+      end
+    end
+
+    test "a buy X get Y one needs 1 to 99, and no more free than bought" do
+      product = product_fixture()
+      admin = admin()
+
+      save = fn buy, free ->
+        Promotions.create_promotion(
+          admin,
+          buy_get_attrs(%{
+            "buy_quantity" => buy,
+            "free_quantity" => free,
+            "product_ids" => [product.id]
+          })
+        )
+      end
+
+      for buy <- ["", "0", "100", "1.5", "-1"] do
+        assert {:error, cs} = save.(buy, "1")
+        assert errors_on(cs)[:buy_quantity], "buy #{inspect(buy)} was accepted"
+      end
+
+      for free <- ["", "0", "-1"] do
+        assert {:error, cs} = save.("2", free)
+        assert errors_on(cs)[:free_quantity], "free #{inspect(free)} was accepted"
+      end
+
+      assert {:error, cs} = save.("2", "3")
+      assert errors_on(cs)[:free_quantity] == ["tidak boleh lebih banyak dari jumlah beli"]
+
+      assert {:ok, _} = save.("1", "1")
+      assert {:ok, _} = save.("99", "99")
+    end
+
+    test "only a buy X get Y one keeps the two quantities" do
+      promotion = buy_get_fixture(2, 1)
+
+      assert {:ok, _} =
+               Promotions.update_promotion(admin(), promotion, %{
+                 "kind" => "percent",
+                 "value" => "10",
+                 "buy_quantity" => "2",
+                 "free_quantity" => "1"
+               })
+
+      promotion = Promotions.get_promotion!(promotion.id)
+      assert {promotion.buy_quantity, promotion.free_quantity} == {nil, nil}
+      assert Decimal.equal?(promotion.value, 10)
+
+      # Without a value of its own it can't become a percent one again.
+      assert {:error, cs} =
+               Promotions.update_promotion(admin(), buy_get_fixture(2, 1), %{"kind" => "percent"})
+
+      assert errors_on(cs)[:value]
+
+      assert {:ok, percent} =
+               Promotions.create_promotion(
+                 admin(),
+                 attrs(%{"buy_quantity" => "2", "product_ids" => [product_fixture().id]})
+               )
+
+      assert Promotions.get_promotion!(percent.id).buy_quantity == nil
+    end
+
+    test "a rupiah value isn't kept as a percentage" do
+      promotion = promotion_fixture(%{kind: "amount", value: "5000"})
+
+      assert {:error, cs} =
+               Promotions.update_promotion(admin(), promotion, %{
+                 "kind" => "percent",
+                 "value" => "5000"
+               })
+
+      assert errors_on(cs)[:value]
+    end
+
+    test "turning a buy X get Y one off and on keeps its quantities" do
+      promotion = buy_get_fixture(2, 1)
+
+      assert {:ok, _} = Promotions.set_active(admin(), promotion, false)
+      assert {:ok, _} = Promotions.set_active(admin(), promotion, true)
+
+      promotion = Promotions.get_promotion!(promotion.id)
+      assert promotion.active
+      assert {promotion.buy_quantity, promotion.free_quantity} == {2, 1}
+    end
+
     test "the list says which promotions run, are coming, ended or are off" do
       t = LocalTime.today(nil)
       running = promotion_fixture(%{starts_on: t, ends_on: t})
@@ -181,7 +300,7 @@ defmodule Zahlungs.PromotionsTest do
   end
 
   describe "engine" do
-    alias Zahlungs.Promotions.{Promotion, PromotionTarget}
+    alias Zahlungs.Promotions.PromotionTarget
 
     defp promo(id, kind, value, targets) do
       %Promotion{
@@ -414,6 +533,48 @@ defmodule Zahlungs.PromotionsTest do
       assert {row.promotion_id, row.name, row.items} == {ctx.promotion.id, ctx.promotion.name, 2}
       assert Decimal.equal?(row.discount, d("2000"))
       assert Decimal.equal?(row.revenue, d("18000"))
+    end
+
+    test "buy 2 get 1 over two products: sold as the screen shows it, stock and report too",
+         ctx do
+      category = category_fixture()
+      product = &product_fixture(price: d(&1), stock: 5, category_id: category.id)
+      # The cheap one is the older product, so the sale has the lines the other
+      # way round than the screen: there the dear one was added first.
+      cheap = product.("5000")
+      dear = product.("25000")
+      promotion = buy_get_fixture(2, 1, %{category_ids: [category.id]})
+
+      cart = [
+        %{product_id: dear.id, quantity: 2},
+        %{product_id: cheap.id, quantity: 1}
+      ]
+
+      pay = fn expected ->
+        Sales.create_sale(ctx.user, cart, %{amount_paid: "1000000", expected_total: expected})
+      end
+
+      assert pay.("55000") == {:error, :prices_changed}
+      assert {:ok, sale} = pay.("50000")
+
+      items = Map.new(sale.items, &{&1.product_id, &1})
+      assert Decimal.equal?(items[dear.id].discount, 0)
+      assert Decimal.equal?(items[dear.id].line_total, d("50000"))
+      assert Decimal.equal?(items[cheap.id].discount, d("5000"))
+      assert Decimal.equal?(items[cheap.id].line_total, 0)
+      assert Decimal.equal?(items[cheap.id].unit_price, d("5000"))
+      assert Decimal.equal?(sale.subtotal, d("50000"))
+      assert Decimal.equal?(sale.total, d("50000"))
+      assert {stock_of(dear), stock_of(cheap)} == {3, 4}
+
+      # All three count for the promotion, with what was paid for them.
+      assert [row] = Promotions.report(store_scope(), today(), today())
+      assert {row.promotion_id, row.items} == {promotion.id, 3}
+      assert Decimal.equal?(row.discount, d("5000"))
+      assert Decimal.equal?(row.revenue, d("50000"))
+
+      {:ok, _} = Sales.return_sale(sale, promo_admin())
+      assert {stock_of(dear), stock_of(cheap)} == {5, 5}
     end
   end
 

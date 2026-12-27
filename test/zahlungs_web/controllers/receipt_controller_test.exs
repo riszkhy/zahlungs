@@ -44,6 +44,31 @@ defmodule ZahlungsWeb.ReceiptControllerTest do
     assert response =~ "Hemat promo"
   end
 
+  test "buy 2 get 1: only the free line names its promotion", %{conn: conn} do
+    user = user_on_shift_fixture()
+    category = category_fixture()
+
+    [dear, cheap] =
+      for price <- ["25000", "5000"],
+          do: product_fixture(price: Decimal.new(price), stock: 10, category_id: category.id)
+
+    promotion =
+      Zahlungs.PromotionsFixtures.buy_get_fixture(2, 1, %{category_ids: [category.id]})
+
+    {:ok, sale} =
+      Sales.create_sale(
+        user,
+        [%{product_id: dear.id, quantity: 2}, %{product_id: cheap.id, quantity: 1}],
+        %{amount_paid: "50000"}
+      )
+
+    response = conn |> log_in_user(user) |> get("/sales/#{sale.id}/receipt") |> html_response(200)
+
+    assert length(String.split(response, promotion.name)) == 2
+    assert response =~ "Hemat promo"
+    refute response =~ "-Rp 0"
+  end
+
   test "the receipt says how the sale was paid", %{conn: conn} do
     user = user_on_shift_fixture()
     product = product_fixture(price: Decimal.new("5000"), stock: 10)

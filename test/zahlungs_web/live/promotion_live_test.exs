@@ -130,6 +130,269 @@ defmodule ZahlungsWeb.PromotionLiveTest do
     refute Enum.any?(Promotions.list_promotions(), &(&1.promotion.name == name))
   end
 
+  describe "buy X, get Y free" do
+    # The form as the browser sends it, with what the visible fields hold.
+    defp form_params(extra) do
+      today = LocalTime.today(default_store())
+
+      Map.merge(
+        %{
+          "name" => "Promo #{System.unique_integer([:positive])}",
+          "kind" => "percent",
+          "value" => "",
+          "starts_on" => Date.to_iso8601(today),
+          "ends_on" => Date.to_iso8601(Date.add(today, 3)),
+          "all_stores" => "true",
+          "active" => "true"
+        },
+        extra
+      )
+    end
+
+    # The <input> tag of a field, nil when the form doesn't have it.
+    defp field(socket, name) do
+      case Regex.run(~r{<input[^>]*name="promotion\[#{name}\]"[^>]*>}, html(socket)) do
+        [tag] -> tag
+        nil -> nil
+      end
+    end
+
+    defp change(socket, params), do: event(socket, "change", %{"promotion" => params})
+
+    test "choosing it asks for Beli and Gratis instead of a value" do
+      socket = mount_live(PromotionLive.Index, admin(), action: :new)
+
+      assert field(socket, "value")
+      refute field(socket, "buy_quantity")
+      refute field(socket, "free_quantity")
+
+      socket = change(socket, form_params(%{"kind" => "buy_get"}))
+
+      refute field(socket, "value")
+      assert field(socket, "buy_quantity") =~ ~s(value="2")
+      assert field(socket, "free_quantity") =~ ~s(value="1")
+      # Nothing was sent yet, so nothing is wrong yet.
+      refute html(socket) =~ "pilih minimal satu"
+    end
+
+    test "nothing typed is lost when the kind changes" do
+      category = category_fixture()
+      store = store_fixture()
+
+      typed =
+        form_params(%{
+          "name" => "Promo Akhir Tahun",
+          "kind" => "amount",
+          "value" => "1.500",
+          "ends_on" => "2031-12-31",
+          "category_ids" => ["#{category.id}"],
+          "all_stores" => "false",
+          "store_ids" => ["#{store.id}"],
+          "active" => "false"
+        })
+
+      ticked = fn socket, name, id ->
+        html(socket) =~
+          ~r{<input[^>]*name="promotion\[#{name}\]\[\]"[^>]*value="#{id}"[^>]* checked}
+      end
+
+      on? = fn socket, name ->
+        html(socket) =~
+          ~r{<input[^>]*type="checkbox"[^>]*name="promotion\[#{name}\]"[^>]* checked}
+      end
+
+      as_typed = fn socket ->
+        assert field(socket, "name") =~ ~s(value="Promo Akhir Tahun")
+        assert field(socket, "ends_on") =~ ~s(value="2031-12-31")
+        assert ticked.(socket, "category_ids", category.id)
+        assert ticked.(socket, "store_ids", store.id)
+        refute on?.(socket, "all_stores")
+        refute on?.(socket, "active")
+      end
+
+      socket = PromotionLive.Index |> mount_live(admin(), action: :new) |> change(typed)
+      as_typed.(socket)
+      assert field(socket, "value") =~ ~s(value="1.500")
+
+      # The browser sends only the fields it shows.
+      buying = typed |> Map.delete("value") |> Map.put("kind", "buy_get")
+      socket = change(socket, Map.put(typed, "kind", "buy_get"))
+      as_typed.(socket)
+
+      socket =
+        change(socket, Map.merge(buying, %{"buy_quantity" => "3", "free_quantity" => "2"}))
+
+      socket =
+        change(
+          socket,
+          Map.merge(buying, %{"kind" => "amount", "buy_quantity" => "3", "free_quantity" => "2"})
+        )
+
+      as_typed.(socket)
+      assert field(socket, "value") =~ ~s(value="1.500")
+
+      socket = change(socket, Map.put(typed, "kind", "buy_get"))
+      assert field(socket, "buy_quantity") =~ ~s(value="3")
+      assert field(socket, "free_quantity") =~ ~s(value="2")
+    end
+
+    test "an unchanged category stays ticked while another field is typed" do
+      category = category_fixture()
+      promotion = buy_get_fixture(2, 1, %{category_ids: [category.id]})
+
+      ticked =
+        ~r{<input[^>]*name="promotion\[category_ids\]\[\]"[^>]*value="#{category.id}"[^>]* checked}
+
+      socket =
+        mount_live(PromotionLive.Index, admin(),
+          action: :edit,
+          params: %{"id" => "#{promotion.id}"}
+        )
+
+      assert html(socket) =~ ticked
+
+      typed =
+        form_params(%{
+          "kind" => "buy_get",
+          "buy_quantity" => "2",
+          "free_quantity" => "1",
+          "category_ids" => ["#{category.id}"]
+        })
+
+      assert socket |> change(typed) |> html() =~ ticked
+      refute socket |> change(Map.delete(typed, "category_ids")) |> html() =~ ticked
+    end
+
+    test "a stored name can be emptied to type another" do
+      promotion = promotion_fixture(%{name: "Promo Lama"})
+      params = %{"id" => "#{promotion.id}"}
+      typed = form_params(%{"value" => "10"})
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin(), action: :edit, params: params)
+        |> change(Map.put(typed, "name", ""))
+
+      refute field(socket, "name") =~ "Promo Lama"
+
+      socket = change(socket, Map.put(typed, "name", "Promo Baru"))
+      assert field(socket, "name") =~ ~s(value="Promo Baru")
+    end
+
+    test "after a lost connection the form has its products again" do
+      product = product_fixture(name: "Sabun Contoh #{System.unique_integer([:positive])}")
+      category = category_fixture()
+      admin = admin()
+
+      first =
+        PromotionLive.Index
+        |> mount_live(admin, action: :new)
+        |> event("product_search", %{"q" => product.sku})
+        |> event("add_product", %{"id" => product.id})
+
+      # What the browser keeps of them, and the event it sends them with.
+      assert html(first) =~
+               ~s(<input type="hidden" name="promotion[product_ids][]" value="#{product.id}">)
+
+      assert html(first) =~ ~s(phx-auto-recover="recover")
+
+      typed =
+        form_params(%{
+          "kind" => "buy_get",
+          "buy_quantity" => "3",
+          "free_quantity" => "1",
+          "category_ids" => ["#{category.id}"],
+          "product_ids" => ["#{product.id}", "0", "abc"]
+        })
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin, action: :new)
+        |> event("recover", %{"promotion" => typed})
+
+      assert html(socket) =~ product.name
+      assert field(socket, "buy_quantity") =~ ~s(value="3")
+
+      socket = event(socket, "save", %{"promotion" => typed})
+      assert live_redirect(socket) == "/admin/promotions"
+
+      assert %{promotion: %{id: id}} =
+               Enum.find(Promotions.list_promotions(), &(&1.promotion.name == typed["name"]))
+
+      promotion = Promotions.get_promotion!(id)
+      assert {promotion.product_ids, promotion.category_ids} == {[product.id], [category.id]}
+
+      # One taken off before the connection was lost stays off.
+      edit = mount_live(PromotionLive.Index, admin, action: :edit, params: %{"id" => "#{id}"})
+      assert html(edit) =~ ~s(name="promotion[product_ids][]")
+      edit = event(edit, "recover", %{"promotion" => Map.delete(typed, "product_ids")})
+      refute html(edit) =~ ~s(name="promotion[product_ids][]")
+    end
+
+    test "is saved, listed and opened again" do
+      product = product_fixture()
+      admin = admin()
+      name = "Promo #{System.unique_integer([:positive])}"
+
+      typed =
+        form_params(%{
+          "name" => name,
+          "kind" => "buy_get",
+          "buy_quantity" => "3",
+          "free_quantity" => "1"
+        })
+        |> Map.delete("value")
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin, action: :new)
+        |> event("product_search", %{"q" => product.sku})
+        |> event("add_product", %{"id" => product.id})
+        |> change(typed)
+        |> event("save", %{"promotion" => typed})
+
+      assert live_redirect(socket) == "/admin/promotions"
+      assert html(socket) =~ "Beli 3 gratis 1"
+
+      assert %{promotion: promotion} =
+               Enum.find(Promotions.list_promotions(), &(&1.promotion.name == name))
+
+      assert {promotion.kind, promotion.buy_quantity, promotion.free_quantity} ==
+               {"buy_get", 3, 1}
+
+      edit =
+        mount_live(PromotionLive.Index, admin,
+          action: :edit,
+          params: %{"id" => "#{promotion.id}"}
+        )
+
+      assert field(edit, "buy_quantity") =~ ~s(value="3")
+      assert field(edit, "free_quantity") =~ ~s(value="1")
+      # Its value is 0, which isn't something to start a percent one with.
+      edit = change(edit, Map.put(typed, "kind", "percent"))
+      refute field(edit, "value") =~ ~s(value="0")
+    end
+
+    test "more free than bought stays on the form and says why" do
+      product = product_fixture()
+
+      typed =
+        form_params(%{"kind" => "buy_get", "buy_quantity" => "1", "free_quantity" => "2"})
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin(), action: :new)
+        |> event("product_search", %{"q" => product.sku})
+        |> event("add_product", %{"id" => product.id})
+        |> change(typed)
+        |> event("save", %{"promotion" => typed})
+
+      assert is_nil(live_redirect(socket))
+      assert html(socket) =~ "tidak boleh lebih banyak dari jumlah beli"
+      assert field(socket, "free_quantity") =~ ~s(value="2")
+    end
+  end
+
   test "a promotion without a target stays on the form" do
     socket =
       PromotionLive.Index

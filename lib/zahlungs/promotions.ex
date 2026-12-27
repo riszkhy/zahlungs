@@ -1,10 +1,10 @@
 defmodule Zahlungs.Promotions do
   @moduledoc """
-  Promotions: a percent or rupiah discount on products or categories, for a
-  range of store-local dates, in all stores or chosen ones. Only an admin
-  manages them.
+  Promotions: a percent or rupiah discount, or "buy X, get Y free", on products
+  or categories, for a range of store-local dates, in all stores or chosen ones.
+  Only an admin manages them.
 
-  A sale line gets at most one promotion, the one taking off the most;
+  A sale line gets at most one promotion, by the rule in `Promotions.Rule`;
   consignment products never get one. The cashier screen and
   `Zahlungs.Sales.create_sale/3` use the same `apply/2`, and the sale works it
   out again in its own transaction, so a screen can't set a price.
@@ -19,7 +19,7 @@ defmodule Zahlungs.Promotions do
   alias Zahlungs.Accounts.User
   alias Zahlungs.Catalog.{Category, Product}
   alias Zahlungs.Organizations.Organization
-  alias Zahlungs.Promotions.{Promotion, PromotionStore, PromotionTarget}
+  alias Zahlungs.Promotions.{Promotion, PromotionStore, PromotionTarget, Rule}
   alias Zahlungs.{LocalTime, Repo}
   alias Zahlungs.Stores.Store
 
@@ -173,71 +173,27 @@ defmodule Zahlungs.Promotions do
   end
 
   @doc """
-  Gives each line (`%{product: %{id, category_id, consignment}, quantity,
-  unit_price}`) its promotion: `discount`, `promotion_id`, `promotion_name`
-  (0, nil, nil without one). Of the promotions matching the product or its
-  category, the one taking off the most wins; a tie goes to the oldest.
-  Consignment products never get one. Pure: no database.
+  Gives each line of a cart (`%{product: %{id, category_id, consignment},
+  quantity, unit_price}`) its promotion: `discount`, `promotion_id`,
+  `promotion_name` (0, nil, nil without one). Always hand it the whole cart:
+  "buy X, get Y free" counts all of it. The rule itself: `Zahlungs.Promotions.Rule`.
   """
-  def apply(lines, promotions) do
-    Enum.map(lines, fn line ->
-      best =
-        promotions
-        |> Enum.filter(&matches?(&1, line.product))
-        |> Enum.map(&{discount_for(&1, line.unit_price, line.quantity), &1})
-        |> Enum.reduce(nil, &better/2)
-
-      case best do
-        {discount, promotion} ->
-          Map.merge(line, %{
-            discount: discount,
-            promotion_id: promotion.id,
-            promotion_name: promotion.name
-          })
-
-        nil ->
-          Map.merge(line, %{discount: Decimal.new(0), promotion_id: nil, promotion_name: nil})
-      end
-    end)
-  end
-
-  # The larger discount, or on a tie the older promotion (smaller id).
-  defp better(candidate, nil), do: candidate
-
-  defp better({discount, promotion} = candidate, {best_discount, best} = current) do
-    case Decimal.compare(discount, best_discount) do
-      :gt -> candidate
-      :eq when promotion.id < best.id -> candidate
-      _ -> current
-    end
-  end
-
-  defp matches?(_promotion, %{consignment: true}), do: false
-
-  defp matches?(%Promotion{targets: targets}, product) do
-    Enum.any?(targets, fn target ->
-      (target.product_id && target.product_id == product.id) ||
-        (target.category_id && target.category_id == product.category_id)
-    end)
-  end
+  defdelegate apply(lines, promotions), to: Rule
 
   @doc """
-  What `promotion` takes off a line: a percent of it floored to the rupiah,
-  or rupiah per unit; never more than the line.
+  What to tell the cashier about a cart: `[%{promotion_id, offer, add}]`, the
+  "buy X, get Y free" promotions of which only the free ones are missing ("Beli 2
+  gratis 1", 1 to add). A line may give its `:stock`. Pure, like `apply/2`.
   """
-  def discount_for(%Promotion{} = promotion, unit_price, quantity) do
-    line = Decimal.mult(unit_price, quantity)
+  defdelegate reminders(lines, promotions), to: Rule
 
-    off =
-      case promotion.kind do
-        "percent" ->
-          line |> Decimal.mult(promotion.value) |> Decimal.div(100) |> Decimal.round(0, :floor)
-
-        "amount" ->
-          Decimal.mult(promotion.value, quantity)
-      end
-
-    Decimal.min(off, line)
+  @doc """
+  What the "buy X, get Y free" promotions among `promotions` offer on `product`,
+  each text once: `["Beli 2 gratis 1"]`.
+  """
+  def offers(product, promotions) do
+    for(%{kind: "buy_get"} = p <- promotions, Rule.matches?(p, product), do: Promotion.offer(p))
+    |> Enum.uniq()
   end
 
   @doc """
