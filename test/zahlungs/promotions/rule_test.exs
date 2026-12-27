@@ -184,8 +184,10 @@ defmodule Zahlungs.Promotions.RuleTest do
     test "when only the free ones are missing" do
       promotions = [buy_get(1, 2, 1)]
 
-      assert Rule.reminders([line(1, 2, 20_000)], promotions) ==
-               [%{promotion_id: 1, offer: "Beli 2 gratis 1", add: 1}]
+      line = line(1, 2, 20_000)
+
+      assert Rule.reminders([line], promotions) ==
+               [%{promotion_id: 1, offer: "Beli 2 gratis 1", add: 1, line: line}]
 
       added =
         for quantity <- 1..5, do: {quantity, reminders([line(1, quantity, 20_000)], promotions)}
@@ -194,6 +196,18 @@ defmodule Zahlungs.Promotions.RuleTest do
 
       assert reminders([], promotions) == []
       assert reminders([line(1, 1, 20_000), line(2, 1, 5_000)], promotions) == [{1, 1}]
+    end
+
+    test "says what to add: the cheapest there is stock for" do
+      promotions = [buy_get(1, 2, 1)]
+      named = fn lines -> for r <- Rule.reminders(lines, promotions), do: r.line.product.id end
+
+      assert named.([line(1, 1, 25_000), line(2, 1, 5_000)]) == [2]
+      assert named.([line(2, 1, 5_000), line(1, 1, 25_000)]) == [2]
+
+      # At the same price either is free, but only one is in stock.
+      sold_out = Map.put(line(1, 1, 20_000), :stock, 1)
+      assert named.([sold_out, line(2, 1, 20_000)]) == [2]
     end
 
     test "says how many" do
@@ -256,12 +270,12 @@ defmodule Zahlungs.Promotions.RuleTest do
           lines = random_cart()
           now = total(lines, promotions)
 
-          for %{add: add} <- Rule.reminders(lines, promotions) do
-            assert Enum.any?(0..(length(lines) - 1), fn place ->
-                     more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
-                     Decimal.compare(total(more, promotions), now) != :gt
-                   end),
-                   "#{add} more isn't free: #{describe(lines)}, #{terms(promotions)}"
+          for %{add: add, line: line} <- Rule.reminders(lines, promotions) do
+            place = Enum.find_index(lines, &(&1 == line))
+            more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
+
+            assert Decimal.compare(total(more, promotions), now) != :gt,
+                   "#{add} more of line #{place} isn't free: #{describe(lines)}, #{terms(promotions)}"
           end
         end
 

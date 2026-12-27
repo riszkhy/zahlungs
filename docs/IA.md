@@ -173,8 +173,9 @@ organisasi.
    menampilkan **Hemat promo**. Satu promo per barang (potongan terbesar);
    barang titipan tidak kena promo. Promo "beli 2 gratis 1" memotong sendiri
    barang yang gratis; bila tinggal kurang barang gratisnya, di bawah daftar
-   muncul "Beli 2 gratis 1: tambah 1 lagi, gratis". Diskon manual kasir dibatasi admin
-   (pesan "Diskon maksimal N% dari subtotal.").
+   muncul "Beli 2 gratis 1: tambah 1 Es Teh lagi, gratis" (barang termurah yang
+   masih ada stoknya; yang lebih mahal menaikkan total). Diskon manual kasir
+   dibatasi admin (pesan "Diskon maksimal N% dari subtotal.").
 6. **Pembayaran** — discount/tax, metode (hanya yang diaktifkan admin di
    **/admin/payment-methods**; tidak tampil bila hanya Tunai), amount paid
    (format ribuan), kembalian.

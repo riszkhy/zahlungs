@@ -421,16 +421,63 @@ defmodule ZahlungsWeb.CashierOptionsTest do
 
     test "every choice of the menu item counts, the plain one is free", ctx do
       two = ctx.socket |> add(ctx, ["Besar", "Normal"]) |> add(ctx, ["Besar", "Normal"])
-      assert html(two) =~ "Beli 2 gratis 1: tambah 1 lagi, gratis"
+      assert html(two) =~ "Beli 2 gratis 1: tambah 1 Es Kopi Susu lagi, gratis"
 
       three = add(two, ctx, ["Reguler", "Normal"])
-      refute html(three) =~ "tambah 1 lagi"
+      refute html(three) =~ "lagi, gratis"
       assert length(three.assigns.priced_cart) == 2
 
       free = Enum.filter(three.assigns.priced_cart, &Decimal.positive?(&1.discount))
       assert [%{quantity: 1, discount: discount, unit_price: price}] = free
       assert Decimal.equal?(discount, price)
       assert Decimal.equal?(price, 18_000)
+    end
+
+    test "the reminder names the choice when the cart has it at two prices", ctx do
+      both = ctx.socket |> add(ctx, ["Besar", "Normal"]) |> add(ctx, ["Reguler", "Normal"])
+
+      assert html(both) =~
+               "Beli 2 gratis 1: tambah 1 Es Kopi Susu (Reguler, Normal) lagi, gratis"
+    end
+
+    test "or says it is the one without extras", ctx do
+      teh = menu_fixture(%{name: "Es Teh", price: Decimal.new(8000)})
+
+      lemon =
+        option_group_fixture(
+          name: "Ekstra",
+          kind: "many",
+          options: [{"Lemon", 2000, 500}],
+          products: [teh]
+        )
+
+      today = LocalTime.today(ctx.store)
+
+      {:ok, _} =
+        Promotions.create_promotion(ctx.admin, %{
+          name: "Ngeteh Bertiga",
+          kind: "buy_get",
+          buy_quantity: 2,
+          free_quantity: 1,
+          starts_on: today,
+          ends_on: today,
+          product_ids: [teh.id]
+        })
+
+      with_lemon = %{
+        "pick" => %{"#{lemon.id}" => ["#{option_id(lemon, "Lemon")}"]},
+        "note" => ""
+      }
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.cashier)
+        |> tap_menu(teh)
+        |> event("pick_submit", with_lemon)
+        |> tap_menu(teh)
+        |> event("pick_submit", %{"pick" => %{}, "note" => ""})
+
+      assert html(socket) =~ "tambah 1 Es Teh (tanpa tambahan) lagi, gratis"
     end
 
     test "a table's order of three has one free as soon as it is taken", ctx do

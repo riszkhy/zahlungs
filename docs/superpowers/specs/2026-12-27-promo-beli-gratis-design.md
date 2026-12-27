@@ -89,10 +89,13 @@ sengaja ditumpuk, dan tidak pernah terjadi pada keranjang dengan satu promo.
 ### Pengingat untuk kasir
 
 Bila sisa barang di luar kelipatan penuh sudah mencapai X, yang kurang tinggal
-barang gratisnya. Keranjang menampilkan "Beli 2 gratis 1: tambah 1 lagi,
+barang gratisnya. Keranjang menampilkan "Beli 2 gratis 1: tambah 1 Es Teh lagi,
 gratis".
-Kalimat itu hanya muncul bila benar: menambah barang kelompok itu yang sudah ada
-di keranjang, dan stoknya masih cukup, tidak menaikkan total.
+Kalimat itu menyebut barangnya, yaitu yang termurah di keranjang yang stoknya
+masih cukup, dan hanya muncul bila benar: menambah barang itu tidak menaikkan
+total. Menambah barang yang lebih mahal menaikkannya. Bila barang yang sama ada
+di keranjang dengan harga berbeda, pilihannya ikut disebut: "Es Kopi Susu
+(Reguler)", atau "(tanpa tambahan)".
 
 ## Data
 
@@ -119,7 +122,8 @@ menjadi nonaktif berjenis `amount` sebelum menghapus kolomnya.
   membawa `promotion_id` dan `promotion_name`, juga yang dibayar penuh
   (`discount` 0), supaya laporan per promo menghitung barang dan omzet yang
   dibayar, bukan hanya yang gratis.
-- `reminders(lines, promotions)`: daftar pengingat untuk kasir, murni.
+- `reminders(lines, promotions)`: daftar pengingat untuk kasir, murni; tiap
+  pengingat membawa baris yang harus ditambah (`line`).
 - `offers(product, promotions)`: teks "Beli 2 gratis 1" untuk satu produk.
 - `Sales.create_sale/3` tidak berubah: ia sudah memanggil `apply/2` untuk
   seluruh keranjang di dalam transaksinya dan menolak total yang berbeda dari
