@@ -604,4 +604,65 @@ defmodule Zahlungs.CentralServicesTest do
       end
     end
   end
+
+  describe "the default margin" do
+    test "is not set at first, then set, changed and unset", %{operator: operator} do
+      central_account_fixture(operator)
+      assert CentralServices.default_margin() == nil
+
+      for amount <- ["1000", "0", "100000"] do
+        assert {:ok, _} = CentralServices.set_default_margin(operator, amount)
+        assert Decimal.equal?(CentralServices.default_margin(), amount)
+      end
+
+      for blank <- ["", nil] do
+        {:ok, _} = CentralServices.set_default_margin(operator, "1000")
+        assert {:ok, _} = CentralServices.set_default_margin(operator, blank)
+        assert CentralServices.default_margin() == nil
+      end
+    end
+
+    test "is whole rupiah from 0 to 100.000", %{operator: operator} do
+      central_account_fixture(operator)
+      {:ok, _} = CentralServices.set_default_margin(operator, "1000")
+
+      for wrong <- ["-1", "100001", "10.5", "abc"] do
+        assert {:error, %Ecto.Changeset{errors: [{:default_margin, _}]}} =
+                 CentralServices.set_default_margin(operator, wrong)
+      end
+
+      assert Decimal.equal?(CentralServices.default_margin(), 1000)
+    end
+
+    test "needs the operator and the operator's account", %{operator: operator} do
+      assert CentralServices.default_margin() == nil
+      assert CentralServices.set_default_margin(operator, "1000") == {:error, :no_account}
+
+      for user <- not_operators() do
+        assert CentralServices.set_default_margin(user, "1000") == {:error, :not_platform_admin}
+        assert CentralServices.count_organizations(user) == {:error, :not_platform_admin}
+      end
+    end
+
+    test "stays when the account is saved again", %{operator: operator} do
+      central_account_fixture(operator)
+      {:ok, _} = CentralServices.set_default_margin(operator, "1000")
+      central_account_fixture(operator)
+      assert Decimal.equal?(CentralServices.default_margin(), 1000)
+    end
+
+    test "counts the active organizations it is for", %{operator: operator} do
+      central_account_fixture(operator)
+      {:ok, before} = CentralServices.count_organizations(operator)
+      org = default_org()
+      {:ok, _} = CentralServices.set_source(operator, org.id, "central")
+      assert CentralServices.count_organizations(operator) == {:ok, before + 1}
+
+      Repo.update_all(from(o in "organizations", where: o.id == ^org.id),
+        set: [status: "suspended"]
+      )
+
+      assert CentralServices.count_organizations(operator) == {:ok, before}
+    end
+  end
 end

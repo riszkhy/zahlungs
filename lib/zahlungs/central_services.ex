@@ -151,6 +151,47 @@ defmodule Zahlungs.CentralServices do
     |> Repo.update!()
   end
 
+  @doc "How many active organizations are on central services."
+  def count_organizations(%User{} = operator) do
+    with :ok <- check_operator(operator) do
+      query =
+        from o in Organization, where: o.status == "active" and o.service_source == "central"
+
+      {:ok, Repo.aggregate(query, :count)}
+    end
+  end
+
+  ## The default margin
+
+  @doc """
+  What an organization on central services adds to harga usaha on the products
+  its admin hasn't set, a bill's per month; nil while the operator set none, and
+  then those aren't sold (`Services.CentralCatalog`).
+  """
+  def default_margin, do: Repo.one(from a in Account, where: a.id == 1, select: a.default_margin)
+
+  @doc "Checks an amount for `set_default_margin/2`, saving nothing: a changeset."
+  def change_default_margin(amount),
+    do: Account.default_margin_changeset(%Account{}, %{default_margin: amount})
+
+  @doc """
+  Sets it for every organization at once: whole rupiah from 0 to 100.000, blank
+  or nil for none. `{:ok, account}`, `{:error, :not_platform_admin | :no_account}`
+  or a changeset.
+  """
+  def set_default_margin(%User{} = operator, amount) do
+    case get_account(operator) do
+      {:ok, nil} ->
+        {:error, :no_account}
+
+      {:ok, account} ->
+        account |> Account.default_margin_changeset(%{default_margin: amount}) |> Repo.update()
+
+      error ->
+        error
+    end
+  end
+
   ## Harga usaha
 
   @doc """
