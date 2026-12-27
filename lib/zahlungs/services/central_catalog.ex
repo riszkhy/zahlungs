@@ -14,6 +14,13 @@ defmodule Zahlungs.Services.CentralCatalog do
   never leave this module. An organization with neither is shown nothing
   (`offers/2`, `list_products/2`): the provider's price isn't its own.
 
+  On central services a product the admin hasn't set sells too, at the operator's
+  default margin (`CentralServices.default_margin/0`), unless there is none. It
+  has no row until it is needed (`keep/1`: the first sale or check, or when it is
+  taken off sale); until then its id is a text, `"pusat-"` and the id of the
+  operator's product. `default_margin` says that a row follows that margin; on own
+  accounts such a row counts as not set.
+
   A product the organization once typed itself and the operator doesn't have is
   "unlinked": it keeps selling on an own account as it is, until
   `Zahlungs.Services.ProductLinks` finds its twin.
@@ -28,18 +35,20 @@ defmodule Zahlungs.Services.CentralCatalog do
   ## Reading
 
   @doc """
-  The products the current organization priced and the operator still offers,
-  filled for `source`, by name; none for one on its own accounts
-  without an active one. Options: `:category`, `:active`.
+  The products the operator offers and the current organization has a margin for,
+  its own or on central services the default one, filled for `source`, by name;
+  none for one on its own accounts without an active one. Options: `:category`,
+  `:active`.
   """
   def list_products(source, opts \\ []) do
     if cost_known?(source) do
-      opts
-      |> products_query()
-      |> order_by([_p, c], [c.name, c.id])
-      |> select([p, c], {p, c})
-      |> Repo.all()
-      |> Enum.map(fn {link, central} -> fill(link, central, source) end)
+      default = default_margin(source)
+      links = links()
+
+      for central <- offered(opts),
+          link = priced(links[central.id], central, default),
+          opts[:active] in [nil, link.active],
+          do: fill(link, central, source)
     else
       []
     end
@@ -51,34 +60,102 @@ defmodule Zahlungs.Services.CentralCatalog do
   defp cost_known?("central"), do: true
   defp cost_known?(_own), do: Deposits.list_active_accounts() != []
 
-  @doc "The product with this id, filled for `source`, when it is sold now; else nil."
+  @doc """
+  The product with this id (a row's, or the text of one without a row), filled
+  for `source`, when it is sold now; else nil.
+  """
   def get_sellable(id, source) do
-    [active: true]
-    |> products_query()
-    |> where([p], p.id == ^id)
-    |> select([p, c], {p, c})
-    |> Repo.one()
-    |> case do
-      {link, central} -> fill(link, central, source)
-      nil -> nil
+    with {link, central_id} <- find_link(id),
+         %Central{active: true} = central <- Repo.get(Central, central_id),
+         %Product{active: true} = link <- priced(link, central, default_margin(source)) do
+      fill(link, central, source)
+    else
+      _ -> nil
     end
   end
 
-  defp products_query(opts) do
-    from(p in Product,
-      join: c in Central,
-      on: c.id == p.central_product_id,
-      where: c.active and is_nil(p.deleted_at)
-    )
-    |> selling(opts[:active])
-    |> in_category(opts[:category])
+  # The text id still names the product once it has a row.
+  defp find_link("pusat-" <> central_id) do
+    case Integer.parse(central_id) do
+      {central_id, ""} -> {link_to(central_id), central_id}
+      _ -> nil
+    end
   end
 
-  defp selling(query, nil), do: query
-  defp selling(query, active), do: where(query, [p], p.active == ^active)
+  defp find_link(id) do
+    with %Product{central_product_id: central_id} = link when central_id != nil <-
+           Repo.one(from p in Product, where: p.id == ^id and is_nil(p.deleted_at)),
+         do: {link, central_id}
+  end
 
-  defp in_category(query, category) when category in [nil, ""], do: query
-  defp in_category(query, category), do: where(query, [_p, c], c.category == ^category)
+  defp link_to(central_id),
+    do: Repo.one(from p in Product, where: p.central_product_id == ^central_id)
+
+  # Every row the organization has for the operator's products, by theirs.
+  defp links do
+    from(p in Product, where: not is_nil(p.central_product_id) and is_nil(p.deleted_at))
+    |> Repo.all()
+    |> Map.new(&{&1.central_product_id, &1})
+  end
+
+  # The operator's products on offer, by name.
+  defp offered(opts) do
+    from(c in Central, where: c.active, order_by: [c.name, c.id])
+    |> narrowed(opts)
+    |> Repo.all()
+  end
+
+  # nil on own accounts, whatever the operator set.
+  defp default_margin("central"), do: CentralServices.default_margin()
+  defp default_margin(_own), do: nil
+
+  # The row (or nil) with the margin it sells at now; nil when it has none.
+  defp priced(%Product{default_margin: false} = link, _central, _default), do: link
+  defp priced(_link, _central, nil), do: nil
+
+  defp priced(link, central, default) do
+    link = link || %Product{id: "pusat-#{central.id}", central_product_id: central.id}
+
+    %{
+      link
+      | default_margin: true,
+        margin_type: "amount",
+        margin_value: default,
+        api_extra_fee: default,
+        price_rounding: 0
+    }
+  end
+
+  @doc """
+  The product with a row of its own, for what must point at one: made here when
+  it has none. Of two at once one makes it; the other finds it, or runs its
+  transaction again (`Repo.retry_transaction/1`).
+  """
+  def keep(%Product{id: id} = product) when is_integer(id), do: product
+
+  def keep(%Product{central_product_id: central_id} = product) do
+    Repo.insert!(
+      %Product{
+        name: product.name,
+        category: product.category,
+        central_product_id: central_id,
+        organization_id: Repo.get_org_id(),
+        default_margin: true
+      },
+      on_conflict: :nothing,
+      conflict_target: []
+    )
+
+    id =
+      Repo.one!(
+        from p in Product,
+          where: p.central_product_id == ^central_id,
+          select: p.id,
+          lock: "LOCK IN SHARE MODE"
+      )
+
+    %{product | id: id}
+  end
 
   @copied ~w(name category operator provider_code provider_check_code owner_check ask_months
              provider_status)a
@@ -129,21 +206,21 @@ defmodule Zahlungs.Services.CentralCatalog do
   Every product the operator offers, by name, for an admin to price:
   `{:ok, [%{central_id, name, category, operator, provider_code, cost, product}]}`.
   `cost` is the organization's (see above), nil for a bill; `product` is its own
-  row, filled, or nil when it isn't priced yet. Options: `:category`, `:search`.
+  row, filled, or nil when it has no margin; with `default_margin` it is at the
+  operator's. Options: `:category`, `:search`.
   `{:error, :not_admin | :no_deposit_account}`: the latter for one on its own
   accounts without an active one.
   """
   def offers(%User{} = admin, opts \\ []) do
     with {:ok, source} <- enter(admin),
          :ok <- if(cost_known?(source), do: :ok, else: {:error, :no_deposit_account}) do
-      links = Repo.all(from p in Product, where: not is_nil(p.central_product_id))
-      links = Map.new(links, &{&1.central_product_id, &1})
+      {default, links} = {default_margin(source), links()}
 
       {:ok,
-       from(c in Central, where: c.active, order_by: [c.name, c.id])
-       |> narrowed(opts)
-       |> Repo.all()
-       |> Enum.map(&offer(&1, links[&1.id], source))}
+       for(
+         central <- offered(opts),
+         do: offer(central, priced(links[central.id], central, default), source)
+       )}
     end
   end
 
@@ -226,7 +303,8 @@ defmodule Zahlungs.Services.CentralCatalog do
       |> Product.margin_changeset(margin_attrs(central, attrs))
       |> Repo.insert(
         on_conflict:
-          {:replace, ~w(margin_type margin_value api_extra_fee price_rounding updated_at)a},
+          {:replace,
+           ~w(margin_type margin_value api_extra_fee price_rounding default_margin updated_at)a},
         conflict_target: []
       )
 
@@ -240,20 +318,58 @@ defmodule Zahlungs.Services.CentralCatalog do
     do: Map.take(attrs, ~w(margin_type margin_value price_rounding))
 
   @doc """
-  Puts a priced product on sale or takes it off, its margin kept: `:ok` or
-  `{:error, :not_admin | :unavailable}` (it has no margin yet).
+  Lets the operator's products `central_ids` follow the default margin again,
+  all or none; one taken off sale stays off. `{:ok, count}` or `{:error,
+  :not_admin | :none_chosen | :unavailable}`: the last when the operator no longer
+  offers one of them, or has no default margin for this organization.
+  """
+  def use_default(%User{} = admin, central_ids) do
+    ids = Enum.uniq(central_ids)
+
+    with {:ok, source} <- enter(admin),
+         :ok <- if(ids == [], do: {:error, :none_chosen}, else: :ok),
+         true <- default_margin(source) != nil and count_offered(ids) == length(ids) do
+      now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+
+      Repo.update_all(from(p in Product, where: p.central_product_id in ^ids),
+        set: [default_margin: true, updated_at: now]
+      )
+
+      {:ok, length(ids)}
+    else
+      false -> {:error, :unavailable}
+      error -> error
+    end
+  end
+
+  defp count_offered(ids),
+    do: Repo.aggregate(from(c in Central, where: c.id in ^ids and c.active), :count)
+
+  @doc """
+  Puts a product that has a margin, its own or the default, on sale or takes it
+  off, its margin kept: `:ok` or `{:error, :not_admin | :unavailable}`.
   """
   def set_selling(%User{} = admin, central_id, selling?) when is_boolean(selling?) do
-    with {:ok, _source} <- enter(admin) do
-      link = Repo.one(from p in Product, where: p.central_product_id == ^central_id)
+    with {:ok, source} <- enter(admin),
+         %Central{} = central <- Repo.get(Central, central_id),
+         %Product{} = link <- priced(link_to(central.id), central, default_margin(source)) do
+      {:ok, _} =
+        Repo.retry_transaction(fn -> save_selling(fill(link, central, source), selling?) end)
 
-      if link do
-        link |> Ecto.Changeset.change(active: selling?) |> Repo.update!()
-        :ok
-      else
-        {:error, :unavailable}
-      end
+      :ok
+    else
+      nil -> {:error, :unavailable}
+      error -> error
     end
+  end
+
+  defp save_selling(link, selling?) do
+    %{id: id} = keep(link)
+    now = NaiveDateTime.truncate(NaiveDateTime.utc_now(), :second)
+
+    Repo.update_all(from(p in Product, where: p.id == ^id),
+      set: [active: selling?, updated_at: now]
+    )
   end
 
   @doc """
