@@ -344,12 +344,33 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
 
   @impl true
   def render(assigns) do
+    searched? = assigns.search != "" or assigns.category != ""
+    none? = assigns.offers == [] and assigns.unlinked == []
+
+    # Without a deposit account there is nothing to look through, unless the
+    # organization still has products it typed itself.
+    assigns =
+      assign(assigns,
+        tools?: assigns.account? or searched? or not none?,
+        empty:
+          cond do
+            none? and searched? ->
+              "Tidak ada produk yang cocok."
+
+            assigns.account? and assigns.offers == [] and not searched? ->
+              "Pengelola belum menyediakan produk layanan."
+
+            true ->
+              nil
+          end
+      )
+
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 class="text-title-lg">Produk layanan</h1>
-          <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
+          <p :if={@account?} class="mt-1 max-w-xl text-body-md text-on-surface-variant">
             {@words.intro} Atur untung Anda di atasnya; produk yang belum diatur tidak muncul di kasir.
           </p>
         </div>
@@ -359,6 +380,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
             Komisi kasir
           </.md_button>
           <.md_button
+            :if={@tools?}
             variant="outlined"
             href={~p"/admin/services/export.xlsx?#{[category: @category]}"}
           >
@@ -368,6 +390,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
       </div>
 
       <form
+        :if={@tools?}
         id="service-products-filter"
         phx-change="filter"
         phx-submit="filter"
@@ -398,11 +421,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
         Belum ada akun deposit yang aktif, jadi layanan belum bisa dijual. Hubungi pengelola Zahlungs.
       </p>
 
-      <p :if={@account? and @offers == []} class="mt-6 text-body-md text-on-surface-variant">
-        {if @search == "" and @category == "",
-          do: "Pengelola belum menyediakan produk layanan.",
-          else: "Tidak ada produk yang cocok."}
-      </p>
+      <p :if={@empty} class="mt-6 text-body-md text-on-surface-variant">{@empty}</p>
 
       <form :if={@offers != []} id="service-products" phx-change="tick" class="mt-4">
         <div class="flex flex-wrap items-center gap-2">
@@ -473,7 +492,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
       <section :if={@unlinked != []} id="unlinked-products" class="mt-6">
         <h2 class="text-title-md">Belum ada di daftar pusat</h2>
         <p class="mt-1 max-w-xl text-body-md text-on-surface-variant">
-          Tetap dijual dengan harga terakhirnya. Minta pengelola Zahlungs menambahkan kodenya supaya
+          {if @account?, do: "Tetap dijual dengan harga terakhirnya. "}Minta pengelola Zahlungs menambahkan kodenya supaya
           untungnya bisa diatur lagi.
         </p>
         <ul class="mt-2 divide-y divide-outline-variant rounded-md3-lg bg-surface-container-lowest">
