@@ -342,28 +342,26 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
   defp vendor_status("tidak_ditemukan"), do: "Tidak tersedia"
   defp vendor_status(_normal), do: nil
 
+  # Without a deposit account there is nothing to look through, unless the
+  # organization still has products it typed itself.
+  defp tools?(assigns), do: assigns.account? or assigns.unlinked != [] or searched?(assigns)
+
+  defp searched?(assigns), do: assigns.search != "" or assigns.category != ""
+
+  # Why the list is empty, or nil.
+  defp empty(%{offers: []} = assigns) do
+    case {searched?(assigns), assigns} do
+      {true, %{unlinked: []}} -> "Tidak ada produk yang cocok."
+      {false, %{account?: true}} -> "Pengelola belum menyediakan produk layanan."
+      _ -> nil
+    end
+  end
+
+  defp empty(_assigns), do: nil
+
   @impl true
   def render(assigns) do
-    searched? = assigns.search != "" or assigns.category != ""
-    none? = assigns.offers == [] and assigns.unlinked == []
-
-    # Without a deposit account there is nothing to look through, unless the
-    # organization still has products it typed itself.
-    assigns =
-      assign(assigns,
-        tools?: assigns.account? or searched? or not none?,
-        empty:
-          cond do
-            none? and searched? ->
-              "Tidak ada produk yang cocok."
-
-            assigns.account? and assigns.offers == [] and not searched? ->
-              "Pengelola belum menyediakan produk layanan."
-
-            true ->
-              nil
-          end
-      )
+    assigns = assign(assigns, tools?: tools?(assigns), empty: empty(assigns))
 
     ~H"""
     <div class="md3 -m-6 rounded-xl bg-surface p-4 text-on-surface sm:p-6">
