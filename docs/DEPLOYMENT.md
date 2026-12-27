@@ -473,6 +473,15 @@ mereka sebelum atau saat upgrade.
   versi lama, jalankan dulu dengan versi baru
   `Release.rollback(Zahlungs.Repo, 20261227120000)`; tanpa itu versi lama tidak
   menampilkan produk yang sudah disambungkan.
+- **Promo beli X gratis Y** (migrasi `20261227130000`): jalankan migrasinya
+  **sebelum** aplikasi di-restart. Versi baru membaca dua kolom baru di
+  `promotions` setiap kali layar kasir dibuka dan nota disimpan; tanpa kolom itu
+  tidak ada yang bisa berjualan. Versi lama tetap jalan sesudah migrasi. Tidak
+  ada yang berubah sampai admin membuat promo jenis itu. Kalau perlu kembali ke
+  versi lama, jalankan dulu dengan versi baru
+  `Release.rollback(Zahlungs.Repo, 20261227130000)`: promo beli X gratis Y
+  menjadi nonaktif. Tanpa itu layar kasir versi lama gagal dibuka selama ada promo
+  jenis itu yang berjalan.
 
 ## 12. Rollback
 

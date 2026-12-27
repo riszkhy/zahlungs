@@ -622,7 +622,7 @@ defmodule ZahlungsWeb.CoreComponents do
           <td class="py-1">
             {(item.product && item.product.name) || "(deleted)"}
             <small :for={line <- item_choice(item)} class="block text-xs text-gray-500">{line}</small>
-            <span :if={item.promotion_name} class="block text-xs text-amber-700">
+            <span :if={promoted?(item)} class="block text-xs text-amber-700">
               {item.promotion_name} −{format_money(item.discount)}
             </span>
           </td>
@@ -693,6 +693,13 @@ defmodule ZahlungsWeb.CoreComponents do
   end
 
   def promo_saving(_sale), do: nil
+
+  @doc """
+  Whether a line of a cart or a sale shows its promotion: only when that takes
+  something off. A line paid in full may have one too ("buy 2, get 1 free").
+  """
+  def promoted?(%{promotion_name: name, discount: discount}),
+    do: name != nil and discount != nil and Decimal.positive?(discount)
 
   @doc ~S"""
   Formats a money amount as Indonesian Rupiah, e.g. `Rp 12.500,00`

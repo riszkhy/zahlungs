@@ -41,6 +41,21 @@ defmodule ZahlungsWeb.TableOrderControllerTest do
     assert html =~ ~s(name="items[#{ctx.menu.id}][quantity]")
   end
 
+  test "an item in a buy X get Y promotion says so, at its full price", %{conn: conn} = ctx do
+    teh = product_fixture(%{kind: "menu", stock: 0, name: "Es Teh", price: Decimal.new("8000")})
+    Zahlungs.PromotionsFixtures.buy_get_fixture(2, 1, %{product_ids: [ctx.menu.id]})
+
+    html = conn |> get("/m/#{ctx.two.token}") |> html_response(200)
+
+    [_, kopi] = Regex.run(~r{<li id="menu-#{ctx.menu.id}"(.*?)</li>}s, html)
+    [_, other] = Regex.run(~r{<li id="menu-#{teh.id}"(.*?)</li>}s, html)
+
+    assert kopi =~ "Beli 2 gratis 1"
+    assert kopi =~ "Rp 18.000,00"
+    refute other =~ "gratis"
+    assert other =~ "Rp 8.000,00"
+  end
+
   test "closed when no cashier has a shift open", %{conn: conn} = ctx do
     Zahlungs.Shifts.close_shift(Zahlungs.Shifts.current_shift(ctx.cashier), "0")
     html = conn |> get("/m/#{ctx.two.token}") |> html_response(200)

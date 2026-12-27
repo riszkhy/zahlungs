@@ -5,6 +5,7 @@ defmodule Zahlungs.TableOrdersTest do
 
   import Zahlungs.AccountsFixtures
   import Zahlungs.CatalogFixtures
+  import Zahlungs.PromotionsFixtures
   import Zahlungs.ShiftsFixtures
   import Zahlungs.StoresFixtures
 
@@ -140,6 +141,30 @@ defmodule Zahlungs.TableOrdersTest do
 
       kopi = Enum.find(menu, &(&1.product.id == ctx.menu.id))
       assert Decimal.equal?(kopi.price, Decimal.new("16200"))
+    end
+
+    test "each item by itself: a buy X get Y promotion makes none of them free", ctx do
+      teh = menu_fixture(%{name: "Es Teh", price: Decimal.new(8000)})
+      buy_get_fixture(1, 1, %{product_ids: [ctx.menu.id, teh.id]})
+
+      prices = Map.new(TableOrders.menu(ctx.store), &{&1.product.id, &1.price})
+
+      assert Decimal.equal?(prices[ctx.menu.id], ctx.menu.price)
+      assert Decimal.equal?(prices[teh.id], 8000)
+    end
+
+    test "names the buy X get Y offers of an item, each once", ctx do
+      [teh, roti] = for name <- ["Es Teh", "Roti"], do: menu_fixture(%{name: name})
+      buy_get_fixture(2, 1, %{product_ids: [ctx.menu.id, teh.id]})
+      buy_get_fixture(2, 1, %{product_ids: [ctx.menu.id]})
+      buy_get_fixture(5, 2, %{product_ids: [ctx.menu.id]})
+      promotion_fixture(%{product_ids: [teh.id, roti.id]})
+
+      offers = Map.new(TableOrders.menu(ctx.store), &{&1.product.id, &1.offers})
+
+      assert offers[ctx.menu.id] == ["Beli 2 gratis 1", "Beli 5 gratis 2"]
+      assert offers[teh.id] == ["Beli 2 gratis 1"]
+      assert offers[roti.id] == []
     end
   end
 
