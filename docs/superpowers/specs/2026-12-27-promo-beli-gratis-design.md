@@ -91,8 +91,8 @@ sengaja ditumpuk, dan tidak pernah terjadi pada keranjang dengan satu promo.
 Bila sisa barang di luar kelipatan penuh sudah mencapai X, yang kurang tinggal
 barang gratisnya. Keranjang menampilkan "Beli 2 gratis 1: tambah 1 lagi,
 gratis".
-Kalimat itu hanya muncul bila benar: menambah barang termurah kelompok itu yang
-ada di keranjang tidak menaikkan total.
+Kalimat itu hanya muncul bila benar: menambah barang kelompok itu yang sudah ada
+di keranjang, dan stoknya masih cukup, tidak menaikkan total.
 
 ## Data
 
