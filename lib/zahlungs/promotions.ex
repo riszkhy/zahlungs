@@ -188,6 +188,15 @@ defmodule Zahlungs.Promotions do
   defdelegate reminders(lines, promotions), to: Rule
 
   @doc """
+  What the "buy X, get Y free" promotions among `promotions` offer on `product`,
+  each text once: `["Beli 2 gratis 1"]`.
+  """
+  def offers(product, promotions) do
+    for(%{kind: "buy_get"} = p <- promotions, Rule.matches?(p, product), do: Promotion.offer(p))
+    |> Enum.uniq()
+  end
+
+  @doc """
   What each promotion took off in a range of local dates, from completed
   sales of the scope's store (every store of the organization for "all
   stores"), largest first: `[%{promotion_id, name, items, discount,

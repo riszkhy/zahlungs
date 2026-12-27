@@ -8,7 +8,7 @@ defmodule ZahlungsWeb.TableOrderHTML do
 
   attr :row, :map, required: true
 
-  # A menu item's photo, name and price.
+  # A menu item's photo, name, price and offers ("Beli 2 gratis 1").
   defp heading(assigns) do
     ~H"""
     <img
@@ -21,6 +21,12 @@ defmodule ZahlungsWeb.TableOrderHTML do
       <span class="block text-body-lg">{@row.product.name}</span>
       <span class="block text-body-md text-on-surface-variant">
         {if @row.from?, do: "mulai "}{format_money(@row.price)}
+      </span>
+      <span
+        :for={offer <- @row.offers}
+        class="mr-1 mt-1 inline-block rounded-full bg-tertiary-container px-2 py-0.5 text-body-sm text-on-tertiary-container"
+      >
+        {offer}
       </span>
     </span>
     """

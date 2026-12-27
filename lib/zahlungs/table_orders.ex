@@ -36,9 +36,10 @@ defmodule Zahlungs.TableOrders do
 
   @doc """
   The store's active menu items for the order page: `%{product, groups, price,
-  from?}`. `groups` are the option groups on offer; `price` is today's, after
-  promotions, for the cheapest way to have it, and `from?` says a choice can
-  make it dearer. Shown only; the sale prices it again.
+  from?, offers}`. `groups` are the option groups on offer; `price` is today's,
+  after promotions, for the cheapest way to have it, and `from?` says a choice
+  can make it dearer; `offers` name the "buy X, get Y free" ones it is in, which
+  the price doesn't have. Shown only; the sale prices it again.
   """
   def menu(store) do
     scope = Scope.for_store(store)
@@ -62,7 +63,8 @@ defmodule Zahlungs.TableOrders do
         product: product,
         groups: groups,
         price: Decimal.sub(price, discount),
-        from?: MenuOptions.dearer?(groups)
+        from?: MenuOptions.dearer?(groups),
+        offers: Promotions.offers(product, promotions)
       }
     end)
   end
