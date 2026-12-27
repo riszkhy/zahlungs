@@ -1700,5 +1700,92 @@ defmodule ZahlungsWeb.CashierLiveTest do
       socket = event(socket, "payment", %{"discount" => "900", "amount_paid" => "9000"})
       assert socket.assigns.can_checkout
     end
+
+    test "buy 2 get 1: the cart says when one more is free, then takes it off", ctx do
+      product = product_fixture(price: Decimal.new("10000"), stock: 10)
+      promotion = buy_get_fixture(2, 1, %{product_ids: [product.id]})
+      reminder = "Beli 2 gratis 1: tambah 1 lagi, gratis"
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("add", %{"id" => product.id})
+
+      refute html(socket) =~ "Beli 2 gratis 1"
+
+      two = event(socket, "inc", %{"id" => product.id})
+      assert html(two) =~ reminder
+      refute html(two) =~ "Hemat promo"
+      refute html(two) =~ promotion.name
+
+      three = event(two, "inc", %{"id" => product.id})
+      refute html(three) =~ reminder
+      assert html(three) =~ "Hemat promo"
+      assert html(three) =~ promotion.name
+      assert Decimal.equal?(three.assigns.total, 20_000)
+
+      again = event(three, "dec", %{"id" => product.id})
+      assert html(again) =~ reminder
+      assert Decimal.equal?(again.assigns.total, 20_000)
+    end
+
+    test "buy 2 get 1 over two products: paid as shown, only the free line says so", ctx do
+      category = category_fixture()
+
+      [cheap, dear] =
+        for price <- ["5000", "25000"],
+            do: product_fixture(price: Decimal.new(price), stock: 5, category_id: category.id)
+
+      promotion = buy_get_fixture(2, 1, %{category_ids: [category.id]})
+      named = fn html -> length(String.split(html, promotion.name)) - 1 end
+
+      # The dear one first: the sale has the lines the other way round.
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("add", %{"id" => dear.id})
+        |> event("inc", %{"id" => dear.id})
+        |> event("add", %{"id" => cheap.id})
+        |> event("payment", %{"amount_paid" => "50000"})
+
+      assert Decimal.equal?(socket.assigns.total, 50_000)
+      assert named.(html(socket)) == 1
+      refute html(socket) =~ "−Rp 0"
+
+      [_, popup] =
+        socket
+        |> event("review_checkout")
+        |> html()
+        |> String.split(~s(id="confirm-sale-content"), parts: 2)
+
+      assert named.(popup) == 1
+      refute popup =~ "−Rp 0"
+
+      paid = checkout(socket)
+      assert Decimal.equal?(paid.assigns.last_sale.total, 50_000)
+      assert named.(html(paid)) == 1
+      refute html(paid) =~ "−Rp 0"
+    end
+
+    test "buy 2 get 1 turned off while the cart is open: refused, then all three are paid", ctx do
+      product = product_fixture(price: Decimal.new("10000"), stock: 10)
+      promotion = buy_get_fixture(2, 1, %{product_ids: [product.id]})
+
+      socket =
+        CashierLive
+        |> mount_live(ctx.user)
+        |> event("add", %{"id" => product.id})
+        |> event("inc", %{"id" => product.id})
+        |> event("inc", %{"id" => product.id})
+        |> event("payment", %{"amount_paid" => "20000"})
+
+      {:ok, _} = Promotions.set_active(promo_admin(), promotion, false)
+      socket = checkout(socket)
+
+      assert flash(socket, :error) =~ "Harga atau promo berubah"
+      assert socket.assigns.last_sale == nil
+      assert Decimal.equal?(socket.assigns.total, 30_000)
+      refute html(socket) =~ "Beli 2 gratis 1"
+    end
   end
 end

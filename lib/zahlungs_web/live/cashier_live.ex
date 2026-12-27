@@ -1520,7 +1520,8 @@ defmodule ZahlungsWeb.CashierLive do
 
   # Every change of the cart or its payment ends here.
   defp assign_totals(socket) do
-    priced = price_cart(socket.assigns.cart, socket.assigns[:promotions] || [])
+    promotions = socket.assigns[:promotions] || []
+    priced = price_cart(socket.assigns.cart, promotions)
     subtotal = cart_subtotal(priced)
     discount = to_dec(socket.assigns.discount)
     tax = to_dec(socket.assigns.tax)
@@ -1534,6 +1535,7 @@ defmodule ZahlungsWeb.CashierLive do
     assign(socket,
       priced_cart: priced,
       promo_saving: Enum.reduce(priced, Decimal.new(0), &Decimal.add(&2, &1.discount)),
+      promo_reminders: Promotions.reminders(priced, promotions),
       subtotal: subtotal,
       total: total,
       change_due: change,
@@ -2212,7 +2214,7 @@ defmodule ZahlungsWeb.CashierLive do
                     Pilih {Enum.join(item.missing, ", ")}
                   </p>
                   <p class="text-body-sm text-on-surface-variant">{format_price(item.unit_price)} each</p>
-                  <p :if={item.promotion_name} class="text-body-sm text-warning">
+                  <p :if={promoted?(item)} class="text-body-sm text-warning">
                     {item.promotion_name} −{format_price(item.discount)}
                   </p>
                   <.md_button
@@ -2250,7 +2252,7 @@ defmodule ZahlungsWeb.CashierLive do
                   </div>
                 </td>
                 <td class="py-2 text-right">
-                  <span :if={item.promotion_name} class="block text-body-sm text-on-surface-variant line-through">
+                  <span :if={promoted?(item)} class="block text-body-sm text-on-surface-variant line-through">
                     {format_price(Decimal.mult(item.unit_price, item.quantity))}
                   </span>
                   {format_price(item.line_total)}
@@ -2265,6 +2267,10 @@ defmodule ZahlungsWeb.CashierLive do
                 </td>
               </tr>
             </table>
+
+            <p :for={reminder <- @promo_reminders} role="status" class="mt-2 text-body-md text-warning">
+              {reminder.offer}: tambah {reminder.add} lagi, gratis
+            </p>
 
             <%!-- No phx-update="ignore" here: the server empties these for the next customer and
             refills them from a held cart. --%>
@@ -2499,7 +2505,7 @@ defmodule ZahlungsWeb.CashierLive do
               <p class="font-medium">{item.name}</p>
               <.choice item={item} />
               <p class="text-body-sm text-on-surface-variant">{item.quantity} × {format_price(item.unit_price)}</p>
-              <p :if={item.promotion_name} class="text-body-sm text-warning">
+              <p :if={promoted?(item)} class="text-body-sm text-warning">
                 {item.promotion_name} −{format_price(item.discount)}
               </p>
             </td>

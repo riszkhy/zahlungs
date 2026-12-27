@@ -177,6 +177,98 @@ defmodule Zahlungs.Promotions.RuleTest do
     assert promotion_ids(lines, promotions) == [1, 2]
   end
 
+  describe "reminders" do
+    defp reminders(lines, promotions),
+      do: lines |> Rule.reminders(promotions) |> Enum.map(&{&1.promotion_id, &1.add})
+
+    test "when only the free ones are missing" do
+      promotions = [buy_get(1, 2, 1)]
+
+      assert Rule.reminders([line(1, 2, 20_000)], promotions) ==
+               [%{promotion_id: 1, offer: "Beli 2 gratis 1", add: 1}]
+
+      added =
+        for quantity <- 1..5, do: {quantity, reminders([line(1, quantity, 20_000)], promotions)}
+
+      assert added == [{1, []}, {2, [{1, 1}]}, {3, []}, {4, []}, {5, [{1, 1}]}]
+
+      assert reminders([], promotions) == []
+      assert reminders([line(1, 1, 20_000), line(2, 1, 5_000)], promotions) == [{1, 1}]
+    end
+
+    test "says how many" do
+      promotions = [buy_get(1, 3, 2)]
+
+      assert reminders([line(1, 2, 20_000)], promotions) == []
+      assert reminders([line(1, 3, 20_000)], promotions) == [{1, 2}]
+      assert reminders([line(1, 4, 20_000)], promotions) == [{1, 1}]
+    end
+
+    test "not when one more would raise the total" do
+      # At 60% off, two cost 16.000 and three with one free 40.000.
+      promotions = [percent(1, 60, product_id: 1), buy_get(2, 2, 1)]
+      assert reminders([line(1, 2, 20_000)], promotions) == []
+
+      # The free one is worth its price, but a line gives up its 5% for it.
+      lines = [line(1, 1, 20_000), line(2, 1, 20_000)]
+      assert reminders(lines, [percent(1, 5, product_id: 1), buy_get(2, 2, 1)]) == []
+
+      # Here two come free for one more, which is worth giving up the 5%.
+      lines = [line(1, 1, 20_000), line(2, 3, 20_000)]
+      assert reminders(lines, [percent(1, 5, product_id: 1), buy_get(2, 3, 2)]) == [{2, 1}]
+    end
+
+    test "only when there is stock to add" do
+      promotions = [buy_get(1, 2, 1)]
+
+      stocked = fn id, quantity, price, stock ->
+        Map.put(line(id, quantity, price), :stock, stock)
+      end
+
+      assert reminders([stocked.(1, 2, 20_000, 3)], promotions) == [{1, 1}]
+      assert reminders([stocked.(1, 2, 20_000, 2)], promotions) == []
+      assert reminders([stocked.(1, 3, 20_000, 4)], [buy_get(1, 3, 2)]) == []
+
+      # Room only on the dearer one, and one more of that costs money.
+      lines = [stocked.(1, 1, 25_000, 9), stocked.(2, 1, 20_000, 1)]
+      assert reminders(lines, promotions) == []
+    end
+
+    test "not for consignment products or another kind of promotion" do
+      consigned = line(1, 2, 20_000, %{consignment: true})
+      assert reminders([consigned], [buy_get(1, 2, 1)]) == []
+      assert reminders([line(1, 2, 20_000)], [percent(1, 10, product_id: 1)]) == []
+    end
+
+    test "one for each promotion, the oldest first" do
+      lines = [line(1, 2, 20_000), line(2, 1, 5_000, %{category_id: @food})]
+      promotions = [buy_get(5, 1, 1, category_id: @food), buy_get(2, 2, 1)]
+      assert reminders(lines, promotions) == [{2, 1}, {5, 1}]
+    end
+
+    test "whatever the cart, what it promises is true" do
+      :rand.seed(:exsss, {4, 5, 6})
+
+      shown =
+        for _ <- 1..500 do
+          own = [percent(1, Enum.random(5..60), product_id: 1), percent(2, 10, product_id: 5)]
+          promotions = own ++ [random_buy_get(3), random_buy_get(4)]
+          lines = random_cart()
+          now = total(lines, promotions)
+
+          for %{add: add} <- Rule.reminders(lines, promotions) do
+            assert Enum.any?(0..(length(lines) - 1), fn place ->
+                     more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
+                     Decimal.compare(total(more, promotions), now) != :gt
+                   end),
+                   "#{add} more isn't free: #{describe(lines)}, #{terms(promotions)}"
+          end
+        end
+
+      assert shown |> List.flatten() |> length() > 100
+    end
+  end
+
   describe "any cart" do
     setup do
       :rand.seed(:exsss, {1, 2, 3})

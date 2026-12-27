@@ -26,7 +26,8 @@ defmodule Zahlungs.Promotions.Rule do
 
   alias Zahlungs.Promotions.Promotion
 
-  @zero Decimal.new(0)
+  # A line without a promotion: {discount, promotion}.
+  @none {Decimal.new(0), nil}
 
   @doc """
   Gives each line (`%{product: %{id, category_id, consignment}, quantity,
@@ -58,6 +59,66 @@ defmodule Zahlungs.Promotions.Rule do
     end)
   end
 
+  @doc """
+  The "buy X, get Y free" promotions of which only the free ones are missing in
+  the cart: `%{promotion_id, offer, add}`, `add` being how many, oldest promotion
+  first. Only when it is true: with that many more of something the promotion is
+  for and the cart has (a line may give its `:stock`), the cart costs no more.
+  """
+  def reminders(lines, promotions) do
+    promotions
+    |> Enum.filter(&(&1.kind == "buy_get"))
+    |> Enum.sort_by(& &1.id)
+    |> Enum.flat_map(fn promotion ->
+      matching = lines |> Enum.with_index() |> Enum.filter(&for?(promotion, &1))
+      missing = missing(matching, promotion)
+
+      if missing && free_to_add?(lines, matching, missing, promotions),
+        do: [%{promotion_id: promotion.id, offer: Promotion.offer(promotion), add: missing}],
+        else: []
+    end)
+  end
+
+  defp for?(promotion, {line, _place}), do: matches?(promotion, line.product)
+
+  # How many units fill the set that was begun, nil while some must still be paid.
+  defp missing(matching, %{buy_quantity: buy, free_quantity: free}) do
+    units = matching |> Enum.map(fn {line, _place} -> line.quantity end) |> Enum.sum()
+    begun = rem(units, buy + free)
+    if begun >= buy, do: buy + free - begun
+  end
+
+  # Tried with the cheapest line that has stock for it, and the cheapest of those
+  # without a discount of their own.
+  defp free_to_add?(lines, matching, add, promotions) do
+    own = Enum.reject(promotions, &(&1.kind == "buy_get"))
+
+    with_stock =
+      matching
+      |> Enum.filter(fn {line, _place} -> (line[:stock] || :any) >= line.quantity + add end)
+      |> Enum.sort_by(fn {line, _place} -> cents(line.unit_price) end)
+
+    without_own = Enum.find(with_stock, fn {line, _place} -> own_discount(line, own) == @none end)
+    now = total(lines, promotions)
+
+    [List.first(with_stock), without_own]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.any?(fn {_line, place} ->
+      lines
+      |> List.update_at(place, &%{&1 | quantity: &1.quantity + add})
+      |> total(promotions) <= now
+    end)
+  end
+
+  # What the cart costs, in cents.
+  defp total(lines, promotions) do
+    lines
+    |> apply(promotions)
+    |> Enum.map(&(cents(&1.unit_price) * &1.quantity - cents(&1.discount)))
+    |> Enum.sum()
+  end
+
   @doc "Whether `promotion` is for `product`, by itself or by its category."
   def matches?(_promotion, %{consignment: true}), do: false
 
@@ -79,7 +140,7 @@ defmodule Zahlungs.Promotions.Rule do
     promotions
     |> Enum.filter(&matches?(&1, line.product))
     |> Enum.map(&{discount_for(&1, line), &1})
-    |> Enum.min_by(fn {off, promotion} -> {-cents(off), promotion.id} end, fn -> {@zero, nil} end)
+    |> Enum.min_by(fn {off, promotion} -> {-cents(off), promotion.id} end, fn -> @none end)
   end
 
   # A percent of the line, floored to the rupiah, or rupiah per unit; never more

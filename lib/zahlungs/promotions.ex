@@ -181,6 +181,13 @@ defmodule Zahlungs.Promotions do
   defdelegate apply(lines, promotions), to: Rule
 
   @doc """
+  What to tell the cashier about a cart: `[%{promotion_id, offer, add}]`, the
+  "buy X, get Y free" promotions of which only the free ones are missing ("Beli 2
+  gratis 1", 1 to add). A line may give its `:stock`. Pure, like `apply/2`.
+  """
+  defdelegate reminders(lines, promotions), to: Rule
+
+  @doc """
   What each promotion took off in a range of local dates, from completed
   sales of the scope's store (every store of the organization for "all
   stores"), largest first: `[%{promotion_id, name, items, discount,
