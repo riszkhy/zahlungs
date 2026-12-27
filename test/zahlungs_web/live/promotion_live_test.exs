@@ -263,6 +263,72 @@ defmodule ZahlungsWeb.PromotionLiveTest do
       refute socket |> change(Map.delete(typed, "category_ids")) |> html() =~ ticked
     end
 
+    test "a stored name can be emptied to type another" do
+      promotion = promotion_fixture(%{name: "Promo Lama"})
+      params = %{"id" => "#{promotion.id}"}
+      typed = form_params(%{"value" => "10"})
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin(), action: :edit, params: params)
+        |> change(Map.put(typed, "name", ""))
+
+      refute field(socket, "name") =~ "Promo Lama"
+
+      socket = change(socket, Map.put(typed, "name", "Promo Baru"))
+      assert field(socket, "name") =~ ~s(value="Promo Baru")
+    end
+
+    test "after a lost connection the form has its products again" do
+      product = product_fixture(name: "Sabun Contoh #{System.unique_integer([:positive])}")
+      category = category_fixture()
+      admin = admin()
+
+      first =
+        PromotionLive.Index
+        |> mount_live(admin, action: :new)
+        |> event("product_search", %{"q" => product.sku})
+        |> event("add_product", %{"id" => product.id})
+
+      # What the browser keeps of them, and the event it sends them with.
+      assert html(first) =~
+               ~s(<input type="hidden" name="promotion[product_ids][]" value="#{product.id}">)
+
+      assert html(first) =~ ~s(phx-auto-recover="recover")
+
+      typed =
+        form_params(%{
+          "kind" => "buy_get",
+          "buy_quantity" => "3",
+          "free_quantity" => "1",
+          "category_ids" => ["#{category.id}"],
+          "product_ids" => ["#{product.id}", "0", "abc"]
+        })
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin, action: :new)
+        |> event("recover", %{"promotion" => typed})
+
+      assert html(socket) =~ product.name
+      assert field(socket, "buy_quantity") =~ ~s(value="3")
+
+      socket = event(socket, "save", %{"promotion" => typed})
+      assert live_redirect(socket) == "/admin/promotions"
+
+      assert %{promotion: %{id: id}} =
+               Enum.find(Promotions.list_promotions(), &(&1.promotion.name == typed["name"]))
+
+      promotion = Promotions.get_promotion!(id)
+      assert {promotion.product_ids, promotion.category_ids} == {[product.id], [category.id]}
+
+      # One taken off before the connection was lost stays off.
+      edit = mount_live(PromotionLive.Index, admin, action: :edit, params: %{"id" => "#{id}"})
+      assert html(edit) =~ ~s(name="promotion[product_ids][]")
+      edit = event(edit, "recover", %{"promotion" => Map.delete(typed, "product_ids")})
+      refute html(edit) =~ ~s(name="promotion[product_ids][]")
+    end
+
     test "is saved, listed and opened again" do
       product = product_fixture()
       admin = admin()

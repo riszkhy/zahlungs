@@ -8,6 +8,9 @@ defmodule ZahlungsWeb.PromotionLive.Index do
   The kind decides which fields the form shows, so it follows what is typed
   (`change`). What was typed in the fields of the other kinds is kept in `typed`,
   as text: casting would read "1.500" as 1.5.
+
+  After a lost connection the browser sends the form again (`recover`), with the
+  picked products, which the new page doesn't know.
   """
   use ZahlungsWeb, :live_view
 
@@ -129,6 +132,11 @@ defmodule ZahlungsWeb.PromotionLive.Index do
     {:noreply, socket |> keep_typed(params) |> put_form(promotion, changeset)}
   end
 
+  def handle_event("recover", %{"promotion" => params}, socket) do
+    socket = assign(socket, :picked, picked_again(params["product_ids"], socket))
+    handle_event("change", %{"promotion" => params}, socket)
+  end
+
   def handle_event("save", %{"promotion" => params}, socket) do
     socket = keep_typed(socket, params)
 
@@ -192,6 +200,20 @@ defmodule ZahlungsWeb.PromotionLive.Index do
       {:error, :unauthorized} ->
         {:noreply, put_flash(socket, :error, "Hanya admin yang bisa mengatur promo.")}
     end
+  end
+
+  # Only on `recover`: a `change` may be older than the last product picked.
+  defp picked_again(ids, socket) do
+    ids = for text <- List.wrap(ids), {id, ""} <- [Integer.parse(text)], do: id
+    stored = Enum.filter(socket.assigns.picked, &(&1.id in ids))
+    missing = ids -- Enum.map(stored, & &1.id)
+
+    found =
+      if missing == [],
+        do: [],
+        else: Catalog.list_products(socket.assigns.current_scope, ids: missing)
+
+    stored ++ Enum.map(found, &%{id: &1.id, name: &1.name})
   end
 
   # A form sends nothing for boxes that are all empty.
@@ -324,7 +346,15 @@ defmodule ZahlungsWeb.PromotionLive.Index do
         </div>
       </div>
 
-      <.form for={@form} id="promotion-form" phx-change="change" phx-submit="save" class="mt-4">
+      <.form
+        for={@form}
+        id="promotion-form"
+        phx-change="change"
+        phx-auto-recover="recover"
+        phx-submit="save"
+        class="mt-4"
+      >
+        <input :for={p <- @picked} type="hidden" name="promotion[product_ids][]" value={p.id} />
         <.input field={@form[:name]} type="text" label="Nama promo" required />
         <div class="grid grid-cols-2 gap-3">
           <.input field={@form[:kind]} type="select" label="Jenis" options={@kinds} />

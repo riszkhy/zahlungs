@@ -50,7 +50,8 @@ defmodule Zahlungs.Promotions.Promotion do
       :category_ids,
       :store_ids
     ])
-    |> update_change(:name, &String.trim/1)
+    # An emptied name is nil.
+    |> update_change(:name, &(&1 && String.trim(&1)))
     |> validate_required([:name, :kind, :starts_on, :ends_on])
     |> validate_length(:name, max: 80)
     |> validate_inclusion(:kind, @kinds)

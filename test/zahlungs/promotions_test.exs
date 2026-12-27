@@ -109,6 +109,15 @@ defmodule Zahlungs.PromotionsTest do
       assert errors_on(cs)[:store_ids]
     end
 
+    test "a promotion can't lose its name" do
+      promotion = promotion_fixture()
+
+      for name <- ["", "   ", nil] do
+        assert {:error, cs} = Promotions.update_promotion(admin(), promotion, %{"name" => name})
+        assert errors_on(cs)[:name]
+      end
+    end
+
     test "another organization's product can't be a target" do
       # The default organization first, so the product below is the other's.
       admin = admin()
