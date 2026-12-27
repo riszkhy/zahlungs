@@ -475,6 +475,7 @@ defmodule ZahlungsWeb.ServiceProductLive.Index do
             type="button"
             phx-click="use_default"
             disabled={MapSet.size(@ticked) == 0}
+            data-confirm={"Untung #{MapSet.size(@ticked)} produk diganti untung bawaan #{format_price(@default)}?"}
           >
             Kembalikan ke bawaan ({MapSet.size(@ticked)})
           </.md_button>

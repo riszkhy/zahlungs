@@ -537,7 +537,9 @@ defmodule Zahlungs.ServicesCentralTest do
       assert same(service.price, 11_400)
       assert same(service.cost, 10_400)
       assert balance(ctx) == 10_400
-      assert [%{id: id, default_margin: true, active: true}] = rows(ctx.unset)
+      assert [%{id: id, default_margin: true, active: true} = made] = rows(ctx.unset)
+      # What a release from before the default margin would sell it at.
+      assert same(made.margin_value, 1_000)
       assert service.service_product_id == id
 
       # The screen still holds the key it had before the row was there.
@@ -575,7 +577,9 @@ defmodule Zahlungs.ServicesCentralTest do
       top_up(ctx, 20_800)
       off = central_product_fixture(ctx.operator, %{"active" => "false"})
 
-      for id <- ["pusat-", "pusat-abc", "pusat--1", "pusat-1x", "pusat-0", "pusat-#{off.id}"] do
+      for id <-
+            ["pusat-", "pusat-abc", "pusat--1", "pusat-1x", "pusat-0", "pusat-#{off.id}"] ++
+              ["99999999999999999999999", "pusat-99999999999999999999999"] do
         assert record(%{ctx | product: %{id: id}}) == {:error, :product_unavailable}
         assert Services.inquire(ctx.cashier, id, "123456789012") == {:error, :product_unavailable}
       end
@@ -607,7 +611,8 @@ defmodule Zahlungs.ServicesCentralTest do
       assert {:ok, inquiry} =
                Services.inquire(ctx.cashier, ctx.product.id, "123456789012", months: "3")
 
-      assert [%{id: id}] = rows(bill)
+      assert [%{id: id, api_extra_fee: fee}] = rows(bill)
+      assert same(fee, 1_000)
       assert Repo.get!(Inquiry, inquiry.id).service_product_id == id
 
       # 307.500 + 500 × 3, then + 1.000 × 3.

@@ -169,6 +169,25 @@ defmodule Zahlungs.ServicesCentralConcurrencyTest do
     assert rows == [one.service_product_id]
   end
 
+  test "one product's margin saved twice at once: both are answered", ctx do
+    admin =
+      committed(fn ->
+        {:ok, admin} = Accounts.set_user_role(hd(ctx.cashiers), "admin")
+        admin
+      end)
+
+    save = fn value ->
+      margins = %{"margin_type" => "amount", "margin_value" => value, "price_rounding" => "0"}
+
+      fn ->
+        Repo.put_org_id(ctx.org.id)
+        CentralCatalog.set_margins(admin, [ctx.unset.id], margins)
+      end
+    end
+
+    assert together(Enum.map(~w(1000 2000 3000 4000), save)) == List.duplicate({:ok, 1}, 4)
+  end
+
   test "a top-up beside two sales: nothing is lost", ctx do
     StubClient.respond("topup", fn _body -> {:error, :timeout} end)
     committed(fn -> {:ok, _} = top_up(ctx, 20_800) end)

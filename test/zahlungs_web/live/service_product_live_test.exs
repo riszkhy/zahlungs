@@ -460,6 +460,7 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
 
       socket = event(socket, "tick", %{"ids" => Enum.map(ids, &to_string/1)})
       assert text(socket) =~ "Kembalikan ke bawaan (2)"
+      assert html(socket) =~ "Untung 2 produk diganti untung bawaan Rp 1.000?"
       socket = event(socket, "use_default")
       assert flash(socket, :info) == "2 produk mengikuti untung bawaan."
       assert text(socket) =~ "Untung Rp 1.000 (bawaan)"

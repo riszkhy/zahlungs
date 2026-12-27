@@ -154,6 +154,7 @@ defmodule Zahlungs.Services do
 
   @inquiry_timeout 15_000
   @inquiry_lifetime 15 * 60
+  @max_id 9_223_372_036_854_775_807
 
   @doc """
   Asks the provider about a bill (tagihan), or a token PLN meter's owner, for a cashier on an open shift in a store
@@ -1892,7 +1893,7 @@ defmodule Zahlungs.Services do
 
   defp product_id(text) do
     case Integer.parse(text) do
-      {id, ""} -> id
+      {id, ""} when id in 1..@max_id -> id
       _ -> nil
     end
   end

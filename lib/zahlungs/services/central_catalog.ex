@@ -32,6 +32,8 @@ defmodule Zahlungs.Services.CentralCatalog do
   alias Zahlungs.CentralServices.Product, as: Central
   alias Zahlungs.Services.{Pricing, Product}
 
+  @max_id 9_223_372_036_854_775_807
+
   ## Reading
 
   @doc """
@@ -77,7 +79,7 @@ defmodule Zahlungs.Services.CentralCatalog do
   # The text id still names the product once it has a row.
   defp find_link("pusat-" <> central_id) do
     case Integer.parse(central_id) do
-      {central_id, ""} -> {link_to(central_id), central_id}
+      {central_id, ""} when central_id in 1..@max_id -> {link_to(central_id), central_id}
       _ -> nil
     end
   end
@@ -140,7 +142,11 @@ defmodule Zahlungs.Services.CentralCatalog do
         category: product.category,
         central_product_id: central_id,
         organization_id: Repo.get_org_id(),
-        default_margin: true
+        default_margin: true,
+        # Not read while the row follows the default, only by a release from
+        # before it: that one must not sell at no margin.
+        margin_value: product.margin_value,
+        api_extra_fee: product.api_extra_fee
       },
       on_conflict: :nothing,
       conflict_target: []
@@ -286,7 +292,8 @@ defmodule Zahlungs.Services.CentralCatalog do
 
     with {:ok, _source} <- enter(admin),
          :ok <- if(ids == [], do: {:error, :none_chosen}, else: :ok) do
-      Repo.transaction(fn -> save_margins(ids, attrs) end)
+      # A cashier's first sale may make one of these rows meanwhile.
+      Repo.retry_transaction(fn -> save_margins(ids, attrs) end)
     end
   end
 

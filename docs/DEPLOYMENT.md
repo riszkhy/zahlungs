@@ -494,6 +494,9 @@ mereka sebelum atau saat upgrade.
   Produk layanan dan menekan "Kembalikan ke bawaan". Server yang belum menjalankan
   migrasi `20261227120000` naik dulu ke commit `9685070`: pratinjaunya
   (`Release.preview_service_products()`) di versi ini memerlukan kolom baru.
+  Bila kembali ke versi lama, produk bawaan yang belum pernah dijual atau dicek
+  berhenti dijual, dan yang sudah pernah memakai untung bawaan saat pertama
+  dijual, dicek, atau dihentikan sampai admin mengaturnya.
 
 ## 12. Rollback
 
