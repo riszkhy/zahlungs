@@ -2,13 +2,16 @@ defmodule Zahlungs.Promotions.Promotion do
   use Ecto.Schema
   import Ecto.Changeset
 
-  @kinds ~w(percent amount)
+  @kinds ~w(percent amount buy_get)
 
   schema "promotions" do
     field :name, :string
-    # "percent" (value 0-100) or "amount" (rupiah off each unit).
+    # "percent" (value 0-100), "amount" (rupiah off each unit), or "buy_get":
+    # of every buy_quantity + free_quantity units the cheapest are free (value 0).
     field :kind, :string, default: "percent"
     field :value, :decimal
+    field :buy_quantity, :integer
+    field :free_quantity, :integer
     # Store-local dates, both included.
     field :starts_on, :date
     field :ends_on, :date
@@ -29,13 +32,16 @@ defmodule Zahlungs.Promotions.Promotion do
 
   def kinds, do: @kinds
 
+  @doc "What a buy X get Y promotion offers, as customers and cashiers read it."
+  def offer(%__MODULE__{kind: "buy_get"} = promotion),
+    do: "Beli #{promotion.buy_quantity} gratis #{promotion.free_quantity}"
+
   @doc false
   def changeset(promotion, attrs) do
     promotion
     |> cast(attrs, [
       :name,
       :kind,
-      :value,
       :starts_on,
       :ends_on,
       :all_stores,
@@ -45,19 +51,67 @@ defmodule Zahlungs.Promotions.Promotion do
       :store_ids
     ])
     |> update_change(:name, &String.trim/1)
-    |> validate_required([:name, :kind, :value, :starts_on, :ends_on])
+    |> validate_required([:name, :kind, :starts_on, :ends_on])
     |> validate_length(:name, max: 80)
     |> validate_inclusion(:kind, @kinds)
-    |> validate_number(:value, greater_than: 0)
-    |> validate_percent()
+    |> cast_terms(attrs)
     |> validate_dates()
     |> validate_targets()
     |> validate_stores()
     |> Zahlungs.Organizations.put_organization()
   end
 
-  defp validate_percent(changeset) do
-    if get_field(changeset, :kind) == "percent",
+  # What the kind needs is read and checked; what it doesn't is emptied, so
+  # leftovers of another kind in the form are never kept.
+  defp cast_terms(changeset, attrs) do
+    case get_field(changeset, :kind) do
+      "buy_get" ->
+        changeset
+        |> put_change(:value, Decimal.new(0))
+        |> cast(attrs, [:buy_quantity, :free_quantity])
+        |> validate_quantities()
+
+      kind ->
+        changeset
+        |> change(buy_quantity: nil, free_quantity: nil)
+        |> cast(attrs, [:value])
+        |> validate_value(kind)
+    end
+  end
+
+  defp validate_quantities(changeset) do
+    changeset =
+      changeset
+      |> validate_required([:buy_quantity, :free_quantity], message: "wajib diisi")
+      |> validate_number(:buy_quantity,
+        greater_than_or_equal_to: 1,
+        less_than_or_equal_to: 99,
+        message: "harus 1 sampai 99"
+      )
+      |> validate_number(:free_quantity, greater_than_or_equal_to: 1, message: "minimal 1")
+
+    buy = get_field(changeset, :buy_quantity)
+    free = get_field(changeset, :free_quantity)
+
+    # More free than bought is almost always the two swapped.
+    if buy && free && free > buy,
+      do: add_error(changeset, :free_quantity, "tidak boleh lebih banyak dari jumlah beli"),
+      else: changeset
+  end
+
+  # With another kind the value is checked even when the promotion already had
+  # it: 5000 rupiah isn't 5000 percent, and a buy X get Y has 0.
+  defp validate_value(changeset, kind) do
+    changeset = validate_required(changeset, [:value])
+
+    changeset =
+      if changed?(changeset, :kind),
+        do: force_change(changeset, :value, get_field(changeset, :value)),
+        else: changeset
+
+    changeset = validate_number(changeset, :value, greater_than: 0)
+
+    if kind == "percent",
       do: validate_number(changeset, :value, less_than_or_equal_to: 100),
       else: changeset
   end

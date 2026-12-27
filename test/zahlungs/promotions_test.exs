@@ -12,6 +12,7 @@ defmodule Zahlungs.PromotionsTest do
   import Zahlungs.StoresFixtures
 
   alias Zahlungs.{Accounts, LocalTime, Promotions}
+  alias Zahlungs.Promotions.Promotion
 
   defp d(value), do: Decimal.new(value)
 
@@ -33,6 +34,10 @@ defmodule Zahlungs.PromotionsTest do
       },
       extra
     )
+  end
+
+  defp buy_get_attrs(extra) do
+    attrs(Map.merge(%{"kind" => "buy_get", "buy_quantity" => "2", "free_quantity" => "1"}, extra))
   end
 
   describe "promotions" do
@@ -151,6 +156,111 @@ defmodule Zahlungs.PromotionsTest do
       refute promotion.all_stores
     end
 
+    test "an admin creates a buy X get Y one" do
+      product = product_fixture()
+
+      for value <- [nil, "", "abc", "500"] do
+        assert {:ok, promotion} =
+                 Promotions.create_promotion(
+                   admin(),
+                   buy_get_attrs(%{"value" => value, "product_ids" => [product.id]})
+                 )
+
+        promotion = Promotions.get_promotion!(promotion.id)
+
+        assert {promotion.kind, promotion.buy_quantity, promotion.free_quantity} ==
+                 {"buy_get", 2, 1}
+
+        assert Decimal.equal?(promotion.value, 0)
+        assert Promotion.offer(promotion) == "Beli 2 gratis 1"
+      end
+    end
+
+    test "a buy X get Y one needs 1 to 99, and no more free than bought" do
+      product = product_fixture()
+      admin = admin()
+
+      save = fn buy, free ->
+        Promotions.create_promotion(
+          admin,
+          buy_get_attrs(%{
+            "buy_quantity" => buy,
+            "free_quantity" => free,
+            "product_ids" => [product.id]
+          })
+        )
+      end
+
+      for buy <- ["", "0", "100", "1.5", "-1"] do
+        assert {:error, cs} = save.(buy, "1")
+        assert errors_on(cs)[:buy_quantity], "buy #{inspect(buy)} was accepted"
+      end
+
+      for free <- ["", "0", "-1"] do
+        assert {:error, cs} = save.("2", free)
+        assert errors_on(cs)[:free_quantity], "free #{inspect(free)} was accepted"
+      end
+
+      assert {:error, cs} = save.("2", "3")
+      assert errors_on(cs)[:free_quantity] == ["tidak boleh lebih banyak dari jumlah beli"]
+
+      assert {:ok, _} = save.("1", "1")
+      assert {:ok, _} = save.("99", "99")
+    end
+
+    test "only a buy X get Y one keeps the two quantities" do
+      promotion = buy_get_fixture(2, 1)
+
+      assert {:ok, _} =
+               Promotions.update_promotion(admin(), promotion, %{
+                 "kind" => "percent",
+                 "value" => "10",
+                 "buy_quantity" => "2",
+                 "free_quantity" => "1"
+               })
+
+      promotion = Promotions.get_promotion!(promotion.id)
+      assert {promotion.buy_quantity, promotion.free_quantity} == {nil, nil}
+      assert Decimal.equal?(promotion.value, 10)
+
+      # Without a value of its own it can't become a percent one again.
+      assert {:error, cs} =
+               Promotions.update_promotion(admin(), buy_get_fixture(2, 1), %{"kind" => "percent"})
+
+      assert errors_on(cs)[:value]
+
+      assert {:ok, percent} =
+               Promotions.create_promotion(
+                 admin(),
+                 attrs(%{"buy_quantity" => "2", "product_ids" => [product_fixture().id]})
+               )
+
+      assert Promotions.get_promotion!(percent.id).buy_quantity == nil
+    end
+
+    test "a rupiah value isn't kept as a percentage" do
+      promotion = promotion_fixture(%{kind: "amount", value: "5000"})
+
+      assert {:error, cs} =
+               Promotions.update_promotion(admin(), promotion, %{
+                 "kind" => "percent",
+                 "value" => "5000"
+               })
+
+      assert errors_on(cs)[:value]
+    end
+
+    test "turning a buy X get Y one off and on keeps its quantities" do
+      promotion = buy_get_fixture(2, 1)
+
+      assert {:ok, _} = Promotions.set_active(admin(), promotion, false)
+      assert {:ok, _} = Promotions.set_active(admin(), promotion, true)
+
+      promotion = Promotions.get_promotion!(promotion.id)
+      assert promotion.active
+      assert {promotion.buy_quantity, promotion.free_quantity} == {2, 1}
+    end
+
     test "the list says which promotions run, are coming, ended or are off" do
       t = LocalTime.today(nil)
       running = promotion_fixture(%{starts_on: t, ends_on: t})
@@ -181,7 +291,7 @@ defmodule Zahlungs.PromotionsTest do
   end
 
   describe "engine" do
-    alias Zahlungs.Promotions.{Promotion, PromotionTarget}
+    alias Zahlungs.Promotions.PromotionTarget
 
     defp promo(id, kind, value, targets) do
       %Promotion{
