@@ -606,14 +606,6 @@ defmodule ZahlungsWeb.PlatformLive.Balances do
           aktif. Atur dulu di Akun deposit sendiri.
         </p>
         <p>Layanan yang masih diproses tetap diselesaikan lewat akun yang mengirimnya.</p>
-        <p
-          :if={@to == "central"}
-          role="alert"
-          class="rounded-md3-md bg-warning-container px-4 py-2 text-on-warning-container"
-        >
-          Pastikan SBI sudah mengizinkan penjualan ulang lewat satu akun sebelum dipakai usaha
-          sungguhan.
-        </p>
       </div>
       <:actions>
         <.md_button variant="text" type="button" phx-click="cancel_source">Batal</.md_button>

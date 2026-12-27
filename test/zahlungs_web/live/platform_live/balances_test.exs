@@ -89,7 +89,8 @@ defmodule ZahlungsWeb.PlatformLive.BalancesTest do
 
       popup = event(socket, "ask_source", %{"to" => "central"})
       assert text(popup) =~ "Pakai layanan pusat untuk Toko Contoh?"
-      assert text(popup) =~ "Pastikan SBI sudah mengizinkan penjualan ulang lewat satu akun"
+      assert text(popup) =~ "setiap layanan memotong saldo usahanya"
+      refute text(popup) =~ "Pastikan SBI"
       refute text(popup) =~ "belum tersedia"
       assert Zahlungs.CentralServices.source(ctx.org.id) == "own"
 
