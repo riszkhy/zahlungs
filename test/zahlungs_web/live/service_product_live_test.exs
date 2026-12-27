@@ -211,6 +211,47 @@ defmodule ZahlungsWeb.ServiceProductLiveTest do
     refute xml =~ "Pulsa Contoh"
   end
 
+  test "without a deposit account only what is of use is shown", ctx do
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    tools = ["Atur untung Anda", "Cari nama atau kode", "Semua kategori", "Export Excel"]
+
+    empty = Index |> mount_live(ctx.admin) |> html()
+    assert empty =~ "Belum ada akun deposit yang aktif"
+    assert empty =~ "Saldo layanan"
+    for tool <- tools, do: refute(empty =~ tool)
+
+    # Products typed before: looked through and exported, but not on sale.
+    service_product_fixture(%{name: "Pulsa Lama"})
+    page = mount_live(Index, ctx.admin)
+    refute html(page) =~ "Atur untung Anda"
+    refute html(page) =~ "Tetap dijual"
+    for tool <- tl(tools), do: assert(html(page) =~ tool)
+
+    # The search stays while it finds nothing.
+    searched = event(page, "filter", %{"search" => "tidak ada", "category" => ""})
+    assert html(searched) =~ "Tidak ada produk yang cocok."
+    for tool <- tl(tools), do: assert(html(searched) =~ tool)
+
+    deposit_account_fixture()
+    with_account = Index |> mount_live(ctx.admin) |> html()
+    assert with_account =~ "Tetap dijual"
+    for tool <- tools, do: assert(with_account =~ tool)
+  end
+
+  test "a search that finds only typed products doesn't say nothing matches", ctx do
+    {:ok, _} = CentralServices.set_source(ctx.operator, ctx.org.id, "own")
+    deposit_account_fixture()
+    service_product_fixture(%{name: "Pulsa Lama"})
+    page = mount_live(Index, ctx.admin)
+
+    found = page |> event("filter", %{"search" => "lama", "category" => ""}) |> text()
+    assert found =~ "Pulsa Lama"
+    refute found =~ "Tidak ada produk yang cocok"
+
+    none = page |> event("filter", %{"search" => "tidak ada", "category" => ""}) |> text()
+    assert none =~ "Tidak ada produk yang cocok"
+  end
+
   test "a product turned off by the operator meanwhile isn't saved", ctx do
     popup = Index |> mount_live(ctx.admin) |> event("open", %{"id" => ctx.pulsa.id})
     {:ok, _} = CentralServices.update_product(ctx.operator, ctx.pulsa, %{"active" => "false"})
