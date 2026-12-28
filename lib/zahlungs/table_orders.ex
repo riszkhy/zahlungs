@@ -10,6 +10,7 @@ defmodule Zahlungs.TableOrders do
 
   alias Zahlungs.Catalog.Product
   alias Zahlungs.{Catalog, LocalTime, MenuOptions, Promotions, Repo, Scope, Shifts, Tables}
+  alias Zahlungs.Promotions.Promotion
   alias Zahlungs.Shifts.Shift
   alias Zahlungs.Stores.Store
   alias Zahlungs.TableOrders.{Item, ItemOption, Order}
@@ -67,6 +68,20 @@ defmodule Zahlungs.TableOrders do
         offers: Promotions.offers(product, promotions)
       }
     end)
+  end
+
+  @doc """
+  What today's minimum-spend promotions offer in the store, the lowest spend
+  first, each text once. They go by the whole note, so `menu/1`'s prices don't
+  have them.
+  """
+  def spend_offers(store) do
+    store
+    |> Promotions.active_for(LocalTime.today(store))
+    |> Enum.filter(&Promotion.spend?/1)
+    |> Enum.sort_by(& &1.min_spend, Decimal)
+    |> Enum.map(&Promotion.offer/1)
+    |> Enum.uniq()
   end
 
   @doc """

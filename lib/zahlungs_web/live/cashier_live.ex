@@ -1536,14 +1536,22 @@ defmodule ZahlungsWeb.CashierLive do
   # Every change of the cart or its payment ends here.
   defp assign_totals(socket) do
     promotions = socket.assigns[:promotions] || []
-    priced = price_cart(socket.assigns.cart, promotions)
+
+    {priced, spend} =
+      socket.assigns.cart |> price_cart(promotions) |> Promotions.spend(promotions)
+
+    # The subtotal shown is before the note's own promotion, all else goes by
+    # what is left after it.
     subtotal = cart_subtotal(priced)
+    net = Decimal.sub(subtotal, spend.spend_discount)
     discount = to_dec(socket.assigns.discount)
     tax = to_dec(socket.assigns.tax)
-    total = subtotal |> Decimal.sub(discount) |> Decimal.add(tax)
+    total = net |> Decimal.sub(discount) |> Decimal.add(tax)
     {change, paid_ok} = tendered(socket.assigns, total)
 
-    amount_error = amount_error(subtotal, discount, tax, socket.assigns[:discount_limit])
+    amount_error =
+      amount_error({net, base_name(spend)}, discount, tax, socket.assigns[:discount_limit])
+
     credit? = socket.assigns.payment_method == "credit"
     credit_error = if credit?, do: credit_error(socket.assigns, total)
 
@@ -1551,6 +1559,8 @@ defmodule ZahlungsWeb.CashierLive do
       priced_cart: priced,
       promo_saving: Enum.reduce(priced, Decimal.new(0), &Decimal.add(&2, &1.discount)),
       promo_reminders: Promotions.reminders(priced, promotions),
+      spend: spend,
+      spend_reminder: Promotions.spend_reminder(priced, promotions),
       subtotal: subtotal,
       total: total,
       change_due: change,
@@ -1624,24 +1634,28 @@ defmodule ZahlungsWeb.CashierLive do
 
   # Same rules Sales.create_sale/3 enforces; shown inline so the cashier knows
   # why Complete Sale is disabled.
-  defp amount_error(subtotal, discount, tax, limit) do
+  defp amount_error({net, of}, discount, tax, limit) do
     cond do
       Decimal.negative?(discount) -> "Diskon tidak boleh negatif."
-      Decimal.gt?(discount, subtotal) -> "Diskon tidak boleh melebihi subtotal."
-      over_limit?(discount, subtotal, limit) -> limit_message(limit)
+      Decimal.gt?(discount, net) -> "Diskon tidak boleh melebihi #{of}."
+      over_limit?(discount, net, limit) -> limit_message(limit, of)
       Decimal.negative?(tax) -> "Pajak tidak boleh negatif."
       true -> nil
     end
   end
 
-  defp over_limit?(_discount, _subtotal, nil), do: false
+  defp over_limit?(_discount, _net, nil), do: false
 
-  defp over_limit?(discount, subtotal, limit),
-    do: Decimal.gt?(discount, subtotal |> Decimal.mult(limit) |> Decimal.div(100))
+  defp over_limit?(discount, net, limit),
+    do: Decimal.gt?(discount, net |> Decimal.mult(limit) |> Decimal.div(100))
 
-  defp limit_message(limit),
+  # What a manual discount goes by, as its messages call it.
+  defp base_name(%{promotion_id: nil}), do: "subtotal"
+  defp base_name(_spend), do: "subtotal setelah promo"
+
+  defp limit_message(limit, of),
     do:
-      "Diskon maksimal #{limit |> Decimal.normalize() |> Decimal.to_string(:normal)}% dari subtotal."
+      "Diskon maksimal #{limit |> Decimal.normalize() |> Decimal.to_string(:normal)}% dari #{of}."
 
   # Each cart line with its promotion (discount, name) and net line total.
   defp price_cart(cart, promotions) do
@@ -2286,6 +2300,9 @@ defmodule ZahlungsWeb.CashierLive do
             <p :for={reminder <- @promo_reminders} role="status" class="mt-2 text-body-md text-warning">
               {reminder.offer}: tambah {reminder.add} {to_add(reminder.line, @cart)} lagi, gratis
             </p>
+            <p :if={@spend_reminder} role="status" class="mt-2 text-body-md text-warning">
+              {@spend_reminder.offer}: kurang {format_price(@spend_reminder.missing)} lagi{if @spend_reminder.consignment?, do: " (barang titipan tidak dihitung)"}
+            </p>
 
             <%!-- No phx-update="ignore" here: the server empties these for the next customer and
             refills them from a held cart. --%>
@@ -2456,6 +2473,7 @@ defmodule ZahlungsWeb.CashierLive do
                 value={"−" <> format_price(@promo_saving)}
               />
               <.receipt_row label="Subtotal" value={format_price(@subtotal)} />
+              <.spend_row spend={@spend} />
               <.receipt_row label="Total" value={format_price(@total)} bold />
               <.receipt_row :if={@payment_method == "cash"} label="Change" value={format_price(@change_due)} />
               <.receipt_row
@@ -2536,6 +2554,7 @@ defmodule ZahlungsWeb.CashierLive do
           value={"−" <> format_price(@promo_saving)}
         />
         <.receipt_row label="Subtotal" value={format_price(@subtotal)} />
+        <.spend_row spend={@spend} />
         <.receipt_row :if={Decimal.gt?(to_dec(@discount), 0)} label="Diskon" value={"−" <> format_price(to_dec(@discount))} />
         <.receipt_row :if={Decimal.gt?(to_dec(@tax), 0)} label="Pajak" value={format_price(to_dec(@tax))} />
         <.receipt_row label="Total" value={format_price(@total)} bold />
@@ -2752,15 +2771,28 @@ defmodule ZahlungsWeb.CashierLive do
     end
   end
 
+  attr :spend, :map, required: true
+
+  # What a minimum spend took off, by the promotion's name.
+  defp spend_row(assigns) do
+    ~H"""
+    <.receipt_row
+      :if={@spend.promotion_id}
+      label={@spend.promotion_name}
+      value={"−" <> format_price(@spend.spend_discount)}
+    />
+    """
+  end
+
   attr :label, :string, required: true
   attr :value, :string, required: true
   attr :bold, :boolean, default: false
 
   defp receipt_row(assigns) do
     ~H"""
-    <div class={["flex justify-between", @bold && "font-semibold"]}>
-      <dt>{@label}</dt>
-      <dd>{@value}</dd>
+    <div class={["flex justify-between gap-4", @bold && "font-semibold"]}>
+      <dt class="min-w-0 break-words">{@label}</dt>
+      <dd class="shrink-0">{@value}</dd>
     </div>
     """
   end

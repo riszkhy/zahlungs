@@ -16,6 +16,8 @@ defmodule Zahlungs.Promotions.Rule do
   that gains the most goes first (on a tie the oldest), the others get what it
   left.
 
+  A minimum spend is for the whole note and comes after this: `Promotions.Spend`.
+
   The total doesn't depend on the order of the lines: the screen has them as
   they were added, the sale by product, and the sale refuses a total that isn't
   the screen's. So every choice here goes by what a line is, and by its place
@@ -36,7 +38,8 @@ defmodule Zahlungs.Promotions.Rule do
   promotion also when it is paid in full (discount 0).
   """
   def apply(lines, promotions) do
-    {sets, own} = Enum.split_with(promotions, &(&1.kind == "buy_get"))
+    sets = Enum.filter(promotions, &(&1.kind == "buy_get"))
+    own = own(promotions)
 
     entries =
       for {line, place} <- Enum.with_index(lines) do
@@ -95,7 +98,7 @@ defmodule Zahlungs.Promotions.Rule do
   # that has stock for it, and the cheapest of those without a discount of their
   # own.
   defp free_to_add(lines, matching, add, promotions) do
-    own = Enum.reject(promotions, &(&1.kind == "buy_get"))
+    own = own(promotions)
 
     with_stock =
       matching
@@ -137,6 +140,8 @@ defmodule Zahlungs.Promotions.Rule do
   defp cents(amount), do: amount |> Decimal.mult(100) |> Decimal.round(0) |> Decimal.to_integer()
 
   ## A line's own discount
+
+  defp own(promotions), do: Enum.filter(promotions, &(&1.kind in ["percent", "amount"]))
 
   # {discount, promotion}: the largest, on a tie the oldest promotion's.
   defp own_discount(line, promotions) do

@@ -67,6 +67,31 @@ defmodule Zahlungs.ShiftReportTest do
     assert [{"Bank Contoh " <> _, _}] = report.transfers
   end
 
+  test "a minimum spend is part of the promotions, and the money adds up", ctx do
+    import Zahlungs.PromotionsFixtures
+
+    p60 = product_fixture(price: d("60000"))
+    p56 = product_fixture(price: d("56000"))
+    promotion_fixture(%{product_ids: [p60.id], value: "10"})
+    spend_fixture("100000", "10000")
+
+    {:ok, sale} =
+      Sales.create_sale(
+        ctx.cashier,
+        [%{product_id: p60.id, quantity: 1}, %{product_id: p56.id, quantity: 1}],
+        %{amount_paid: "100000", discount: "5000", tax: "1000"}
+      )
+
+    assert Decimal.equal?(sale.total, d("96000"))
+
+    report = Shifts.shift_report(ctx.shift)
+    assert Decimal.equal?(report.gross, d("116000"))
+    assert Decimal.equal?(report.promo_discount, d("16000"))
+    assert Decimal.equal?(report.manual_discount, d("5000"))
+    assert Decimal.equal?(report.tax, d("1000"))
+    assert Decimal.equal?(report.net, d("96000"))
+  end
+
   test "expected cash equals the shift summary", ctx do
     sell(ctx.cashier, product_fixture(price: d("10000")), %{amount_paid: "10000"})
     {:ok, _} = Shifts.add_cash_movement(ctx.shift, %{"category" => "cash_in", "amount" => "5000"})

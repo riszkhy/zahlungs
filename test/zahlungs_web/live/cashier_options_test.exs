@@ -153,6 +153,17 @@ defmodule ZahlungsWeb.CashierOptionsTest do
       assert button(html, "option-picker-form") =~ "Rp 26.100"
     end
 
+    test "a minimum spend isn't in the popup's price, the cart has it", ctx do
+      Zahlungs.PromotionsFixtures.spend_fixture("20000", "5000")
+      chosen = pick(ctx, ["Besar", "Normal", "Extra shot"])
+      socket = CashierLive |> mount_live(ctx.cashier) |> tap_menu(ctx.kopi)
+
+      assert socket |> event("pick_change", chosen) |> html() |> button("option-picker-form") =~
+               "Rp 29.000"
+
+      assert Decimal.equal?(event(socket, "pick_submit", chosen).assigns.total, 24_000)
+    end
+
     test "a menu item without options goes straight in; a scanned one with options asks", ctx do
       teh = menu_fixture(%{name: "Teh Tarik"})
       socket = ctx.socket |> event("search", %{"q" => "Teh"}) |> tap_menu(teh)

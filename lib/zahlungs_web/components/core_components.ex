@@ -628,7 +628,7 @@ defmodule ZahlungsWeb.CoreComponents do
           </td>
           <td class="py-1 text-center">{item.quantity}</td>
           <td class="py-1 text-right">{format_money(item.unit_price)}</td>
-          <td class="py-1 text-right">{format_money(item.line_total)}</td>
+          <td class="py-1 text-right">{format_money(before_spend(item))}</td>
         </tr>
       </tbody>
     </table>
@@ -637,7 +637,11 @@ defmodule ZahlungsWeb.CoreComponents do
       <div :if={promo_saving(@sale)} class="flex justify-between text-amber-700">
         <dt>Hemat promo</dt><dd>−{format_money(promo_saving(@sale))}</dd>
       </div>
-      <div class="flex justify-between"><dt>Subtotal</dt><dd>{format_money(@sale.subtotal)}</dd></div>
+      <div class="flex justify-between"><dt>Subtotal</dt><dd>{format_money(before_spend(@sale))}</dd></div>
+      <div :if={@sale.promotion_name} class="flex justify-between gap-4 text-amber-700">
+        <dt class="min-w-0 break-words">{@sale.promotion_name}</dt>
+        <dd class="shrink-0">−{format_money(@sale.spend_discount)}</dd>
+      </div>
       <div class="flex justify-between"><dt>Discount</dt><dd>{format_money(@sale.discount)}</dd></div>
       <div class="flex justify-between"><dt>Tax</dt><dd>{format_money(@sale.tax)}</dd></div>
       <div class="flex justify-between font-semibold"><dt>Total</dt><dd>{format_money(@sale.total)}</dd></div>
@@ -686,7 +690,17 @@ defmodule ZahlungsWeb.CoreComponents do
     end)
   end
 
-  @doc "What a sale's promotions took off, or nil when nothing."
+  @doc """
+  A sale's subtotal, or an item's line, before the minimum-spend promotion: it is
+  shown once under the subtotal, though each item is stored net of its share.
+  """
+  def before_spend(%{subtotal: amount, spend_discount: off}), do: Decimal.add(amount, off)
+  def before_spend(%{line_total: amount, spend_discount: off}), do: Decimal.add(amount, off)
+
+  @doc """
+  What promotions on a sale's items took off, or nil when nothing. A minimum
+  spend isn't in it: that has a row of its own.
+  """
   def promo_saving(%{items: items}) when is_list(items) do
     saving = Enum.reduce(items, Decimal.new(0), &Decimal.add(&2, &1.discount || Decimal.new(0)))
     if Decimal.gt?(saving, 0), do: saving

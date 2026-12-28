@@ -303,22 +303,12 @@ defmodule Zahlungs.Deposits do
   end
 
   defp reconcile_note(actual, note) do
-    base = "Pencocokan: saldo aplikasi #{rupiah(actual)}"
+    base = "Pencocokan: saldo aplikasi #{Zahlungs.Rupiah.format(actual)}"
 
     case note && String.trim(note) do
       value when value in [nil, ""] -> base
       value -> "#{base} — #{value}"
     end
-  end
-
-  # "Rp 430.000": whole rupiah, dots between thousands.
-  defp rupiah(amount) do
-    digits = amount |> Decimal.round(0) |> Decimal.abs() |> Decimal.to_string(:normal)
-
-    grouped =
-      digits |> String.reverse() |> String.replace(~r/(\d{3})(?=\d)/, "\\1.") |> String.reverse()
-
-    if Decimal.negative?(amount), do: "-Rp #{grouped}", else: "Rp #{grouped}"
   end
 
   defp to_decimal(%Decimal{} = d), do: d

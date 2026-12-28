@@ -1,7 +1,8 @@
 defmodule Zahlungs.Promotions do
   @moduledoc """
   Promotions: a percent or rupiah discount, or "buy X, get Y free", on products
-  or categories, for a range of store-local dates, in all stores or chosen ones.
+  or categories, or a discount on the whole note from a minimum spend on; for a
+  range of store-local dates, in all stores or chosen ones.
   Only an admin manages them.
 
   A sale line gets at most one promotion, by the rule in `Promotions.Rule`;
@@ -19,7 +20,7 @@ defmodule Zahlungs.Promotions do
   alias Zahlungs.Accounts.User
   alias Zahlungs.Catalog.{Category, Product}
   alias Zahlungs.Organizations.Organization
-  alias Zahlungs.Promotions.{Promotion, PromotionStore, PromotionTarget, Rule}
+  alias Zahlungs.Promotions.{Promotion, PromotionStore, PromotionTarget, Rule, Spend}
   alias Zahlungs.{LocalTime, Repo}
   alias Zahlungs.Stores.Store
 
@@ -184,9 +185,46 @@ defmodule Zahlungs.Promotions do
   What to tell the cashier about a cart: `[%{promotion_id, offer, add, line}]`,
   the "buy X, get Y free" promotions of which only the free ones are missing
   ("Beli 2 gratis 1", 1 more of `line`, one of `lines`). A line may give its
-  `:stock`. Pure, like `apply/2`.
+  `:stock`. Not when the note would then miss its minimum spend and cost more:
+  that isn't free. Pure, like `apply/2`.
   """
-  defdelegate reminders(lines, promotions), to: Rule
+  def reminders(lines, promotions) do
+    now = to_pay(lines, promotions)
+
+    lines
+    |> Rule.reminders(promotions)
+    |> Enum.reject(fn %{add: add, line: line} ->
+      place = Enum.find_index(lines, &(&1 == line))
+      more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
+      Decimal.gt?(to_pay(more, promotions), now)
+    end)
+  end
+
+  # What a cart costs after all its promotions.
+  defp to_pay(lines, promotions) do
+    {lines, %{spend_discount: off}} = lines |> Rule.apply(promotions) |> Spend.spend(promotions)
+
+    Enum.reduce(lines, Decimal.negate(off), fn line, sum ->
+      line.unit_price
+      |> Decimal.mult(line.quantity)
+      |> Decimal.sub(line.discount)
+      |> Decimal.add(sum)
+    end)
+  end
+
+  @doc """
+  What a minimum-spend promotion takes off a cart that `apply/2` priced: its
+  lines, each with its share (`spend_discount`), and `%{spend_discount,
+  promotion_id, promotion_name}` for the sale. The rule itself:
+  `Zahlungs.Promotions.Spend`.
+  """
+  defdelegate spend(lines, promotions), to: Spend
+
+  @doc """
+  The next minimum-spend promotion within reach of a cart, or nil:
+  `%{promotion_id, offer, missing, consignment?}`. Pure, like `spend/2`.
+  """
+  defdelegate spend_reminder(lines, promotions), to: Spend
 
   @doc """
   What the "buy X, get Y free" promotions among `promotions` offer on `product`,
@@ -201,7 +239,8 @@ defmodule Zahlungs.Promotions do
   What each promotion took off in a range of local dates, from completed
   sales of the scope's store (every store of the organization for "all
   stores"), largest first: `[%{promotion_id, name, items, discount,
-  revenue}]` (`revenue` is after the discount).
+  revenue}]` (`revenue` is after the discount). A minimum-spend one counts all
+  that its notes had but consignment goods, so an item may count for two.
   """
   def report(%Zahlungs.Scope{} = scope, %Date{} = from, %Date{} = to) do
     {start, finish} = LocalTime.day_range(from, to, scope.store)
@@ -212,22 +251,36 @@ defmodule Zahlungs.Promotions do
         store_id -> [store_id]
       end
 
-    Repo.all(
+    sold =
       from i in Zahlungs.Sales.SaleItem,
         join: s in assoc(i, :sale),
+        as: :sale,
         where:
           s.store_id in ^store_ids and s.status == "completed" and s.inserted_at >= ^start and
-            s.inserted_at <= ^finish and not is_nil(i.promotion_name),
+            s.inserted_at <= ^finish,
+        select: %{items: type(sum(i.quantity), :integer), revenue: sum(i.line_total)}
+
+    per_line =
+      from i in sold,
+        where: not is_nil(i.promotion_name),
         group_by: [i.promotion_id, i.promotion_name],
-        order_by: [desc: sum(i.discount)],
-        select: %{
+        select_merge: %{
           promotion_id: i.promotion_id,
           name: i.promotion_name,
-          items: type(sum(i.quantity), :integer),
-          discount: sum(i.discount),
-          revenue: sum(i.line_total)
+          discount: sum(i.discount)
         }
-    )
+
+    per_note =
+      from [i, sale: s] in sold,
+        where: not is_nil(s.promotion_name) and not i.consignment,
+        group_by: [s.promotion_id, s.promotion_name],
+        select_merge: %{
+          promotion_id: s.promotion_id,
+          name: s.promotion_name,
+          discount: sum(i.spend_discount)
+        }
+
+    Enum.sort_by(Repo.all(per_line) ++ Repo.all(per_note), & &1.discount, {:desc, Decimal})
   end
 
   @doc "The most a cashier may take off a sale by hand, in percent, or nil for no limit."

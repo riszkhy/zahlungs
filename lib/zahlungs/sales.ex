@@ -211,7 +211,9 @@ defmodule Zahlungs.Sales do
     |> Multi.run(:menu, fn _repo, %{store: store} -> check_menu_items(items, store) end)
     |> Multi.run(:options, fn _repo, _changes -> check_options(items) end)
     |> Multi.run(:priced, fn _repo, %{store: store} -> {:ok, price_items(items, store)} end)
-    |> Multi.run(:totals, fn _repo, %{priced: priced} -> totals_for(user, priced, payment) end)
+    |> Multi.run(:totals, fn _repo, %{priced: priced} ->
+      totals_for(user, priced.items, payment)
+    end)
     |> Multi.run(:due_date, fn _repo, %{store: store, totals: totals} ->
       check_due_date(totals, store)
     end)
@@ -221,6 +223,7 @@ defmodule Zahlungs.Sales do
     |> Multi.insert(:sale, fn %{
                                 shift: shift,
                                 store: store,
+                                priced: priced,
                                 totals: totals,
                                 transfer: transfer,
                                 table_order: table_order
@@ -236,6 +239,7 @@ defmodule Zahlungs.Sales do
           code: generate_code(store)
         })
       )
+      |> Ecto.Changeset.change(priced.spend)
       |> Ecto.Changeset.change(transfer)
       |> Ecto.Changeset.change(table_fields(table_order))
     end)
@@ -316,22 +320,29 @@ defmodule Zahlungs.Sales do
          do: {:ok, customer}
   end
 
-  # Each line's promotion, as running today in the shift's store; the line
-  # keeps its discount and line_total becomes net of it.
+  # Each line's promotion, as running today in the shift's store, then the
+  # note's (`spend`, as the sale keeps it). A line keeps its discount and its
+  # share of the note's, and line_total becomes net of both.
   defp price_items(items, store) do
     promotions = Zahlungs.Promotions.active_for(store, LocalTime.today(store))
 
-    items
-    |> Enum.map(
-      &Map.put(&1, :product, %{
-        id: &1.product_id,
-        category_id: &1.category_id,
-        consignment: &1.consignment
-      })
-    )
-    |> Zahlungs.Promotions.apply(promotions)
-    |> Enum.map(&%{&1 | line_total: Decimal.sub(&1.line_total, &1.discount)})
+    {items, spend} =
+      items
+      |> Enum.map(
+        &Map.put(&1, :product, %{
+          id: &1.product_id,
+          category_id: &1.category_id,
+          consignment: &1.consignment
+        })
+      )
+      |> Zahlungs.Promotions.apply(promotions)
+      |> Zahlungs.Promotions.spend(promotions)
+
+    %{items: Enum.map(items, &%{&1 | line_total: net(&1)}), spend: spend}
   end
+
+  defp net(item),
+    do: item.line_total |> Decimal.sub(item.discount) |> Decimal.sub(item.spend_discount)
 
   defp totals_for(user, items, payment) do
     with :ok <- as_on_screen(items, payment),
@@ -425,7 +436,7 @@ defmodule Zahlungs.Sales do
     Enum.reduce(items, multi, fn item, multi ->
       multi
       |> Multi.insert({:item, item.line}, fn %{sale: sale, priced: priced} ->
-        item = Enum.find(priced, &(&1.line == item.line))
+        item = Enum.find(priced.items, &(&1.line == item.line))
 
         SaleItem.changeset(%SaleItem{}, %{
           sale_id: sale.id,
@@ -437,6 +448,7 @@ defmodule Zahlungs.Sales do
           consignment: item.consignment,
           supplier_id: item.supplier_id,
           discount: item.discount,
+          spend_discount: item.spend_discount,
           promotion_id: item.promotion_id,
           promotion_name: item.promotion_name,
           stocked: item.kind == "goods",
@@ -861,7 +873,7 @@ defmodule Zahlungs.Sales do
             items_sold: coalesce(sum(i.quantity), 0),
             gross_sales: coalesce(sum(i.line_total), 0),
             cogs: coalesce(sum(fragment("? * ?", i.purchase_price, i.quantity)), 0),
-            promo_discount: coalesce(sum(i.discount), 0)
+            promo_discount: coalesce(sum(i.discount + i.spend_discount), 0)
           }
       )
 

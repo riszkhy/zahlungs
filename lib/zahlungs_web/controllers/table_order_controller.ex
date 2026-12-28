@@ -73,6 +73,7 @@ defmodule ZahlungsWeb.TableOrderController do
       table: table,
       open?: open?,
       menu: if(open?, do: TableOrders.menu(store), else: []),
+      offers: if(open?, do: TableOrders.spend_offers(store), else: []),
       form: form,
       error: error
     )

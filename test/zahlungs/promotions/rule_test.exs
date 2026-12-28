@@ -177,6 +177,16 @@ defmodule Zahlungs.Promotions.RuleTest do
     assert promotion_ids(lines, promotions) == [1, 2]
   end
 
+  test "a minimum-spend promotion takes nothing off a line, whatever it is for" do
+    spend = promo(1, "spend_amount", [value: d(10_000), min_spend: d(100)], product_id: 1)
+    others = [percent(2, 10, product_id: 5), buy_get(3, 2, 1)]
+    lines = [line(1, 2, 20_000), line(5, 1, 30_000, %{category_id: @food})]
+
+    assert Rule.apply(lines, [spend | others]) == Rule.apply(lines, others)
+    assert Rule.reminders(lines, [spend | others]) == Rule.reminders(lines, others)
+    assert [_] = Rule.reminders(lines, others)
+  end
+
   describe "reminders" do
     defp reminders(lines, promotions),
       do: lines |> Rule.reminders(promotions) |> Enum.map(&{&1.promotion_id, &1.add})

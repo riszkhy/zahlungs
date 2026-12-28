@@ -397,7 +397,7 @@ defmodule Zahlungs.Shifts do
         from i in Zahlungs.Sales.SaleItem,
           join: s in subquery(counted_sales(shift.id)),
           on: s.id == i.sale_id,
-          select: coalesce(sum(i.discount), 0)
+          select: coalesce(sum(i.discount + i.spend_discount), 0)
       )
       |> to_decimal()
 

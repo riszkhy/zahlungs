@@ -40,4 +40,17 @@ defmodule Zahlungs.PromotionsFixtures do
     |> Enum.into(%{kind: "buy_get", buy_quantity: buy, free_quantity: free})
     |> promotion_fixture()
   end
+
+  @doc "`promotion_fixture/1` taking `off` (\"10000\" or \"10%\") off a spend of `min_spend`."
+  def spend_fixture(min_spend, off, attrs \\ %{}) do
+    {kind, value} =
+      case String.split(off, "%") do
+        [percent, ""] -> {"spend_percent", percent}
+        [amount] -> {"spend_amount", amount}
+      end
+
+    attrs
+    |> Enum.into(%{kind: kind, value: value, min_spend: min_spend, product_ids: []})
+    |> promotion_fixture()
+  end
 end

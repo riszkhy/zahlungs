@@ -1,13 +1,16 @@
 defmodule ZahlungsWeb.PromotionLive.Index do
   @moduledoc """
-  Promotions, admin only: percent or rupiah off products or categories, or "buy
-  X, get Y free" among them, for a date range, in all stores or chosen ones; and
-  the limit on a cashier's manual discount. The form is inline (no live
-  component), and products are picked by searching.
+  Promotions, admin only: percent or rupiah off products or categories, "buy X,
+  get Y free" among them, or something off a note from a minimum spend, for a
+  date range, in all stores or chosen ones; and the limit on a cashier's manual
+  discount. The form is inline (no live component), and products are picked by
+  searching.
 
   The kind decides which fields the form shows, so it follows what is typed
   (`change`). What was typed in the fields of the other kinds is kept in `typed`,
-  as text: casting would read "1.500" as 1.5.
+  as text: casting would read "1.500" as 1.5. A minimum spend has no products or
+  categories; what was picked stays in the page, hidden, for when the kind
+  changes back.
 
   After a lost connection the browser sends the form again (`recover`), with the
   picked products, which the new page doesn't know.
@@ -21,7 +24,9 @@ defmodule ZahlungsWeb.PromotionLive.Index do
   @kinds [
     {"Persen (%)", "percent"},
     {"Rupiah per barang", "amount"},
-    {"Beli X gratis Y", "buy_get"}
+    {"Beli X gratis Y", "buy_get"},
+    {"Minimal belanja, potong Rp", "spend_amount"},
+    {"Minimal belanja, potong %", "spend_percent"}
   ]
 
   @impl true
@@ -70,25 +75,28 @@ defmodule ZahlungsWeb.PromotionLive.Index do
     |> put_form(promotion)
   end
 
-  defp typed(%Promotion{kind: "buy_get"} = promotion) do
-    %{
-      "value" => "",
-      "buy_quantity" => promotion.buy_quantity,
-      "free_quantity" => promotion.free_quantity
-    }
-  end
-
   defp typed(promotion) do
     %{
-      "value" => AmountInput.show(promotion.value, promotion.kind),
-      "buy_quantity" => 2,
-      "free_quantity" => 1
+      "value" => typed_value(promotion),
+      "buy_quantity" => promotion.buy_quantity || 2,
+      "free_quantity" => promotion.free_quantity || 1,
+      "min_spend" => AmountInput.show(promotion.min_spend),
+      "max_discount" => AmountInput.show(promotion.max_discount),
+      "category_ids" => promotion.category_ids
     }
   end
 
+  # The 0 of a "buy X, get Y free" is nothing to start another kind with.
+  defp typed_value(%Promotion{kind: "buy_get"}), do: ""
+
+  defp typed_value(%Promotion{kind: kind, value: value}),
+    do: AmountInput.show(value, if(percent?(kind), do: "percent", else: "amount"))
+
+  # A form sends nothing for boxes that are all empty.
   defp keep_typed(socket, params) do
     typed = socket.assigns.typed
-    assign(socket, :typed, Map.merge(typed, Map.take(params, Map.keys(typed))))
+    params = params |> Map.put_new("category_ids", []) |> Map.take(Map.keys(typed))
+    assign(socket, :typed, Map.merge(typed, params))
   end
 
   defp put_form(socket, promotion, changeset \\ nil) do
@@ -140,9 +148,9 @@ defmodule ZahlungsWeb.PromotionLive.Index do
   def handle_event("save", %{"promotion" => params}, socket) do
     socket = keep_typed(socket, params)
 
-    case read_value(params) do
-      {:ok, value} -> save(socket, Map.put(params, "value", value))
-      {:error, message} -> {:noreply, put_flash(socket, :error, "Nilai: #{message}.")}
+    case read_amounts(params) do
+      {:ok, params} -> save(socket, params)
+      {:error, message} -> {:noreply, put_flash(socket, :error, message)}
     end
   end
 
@@ -168,12 +176,33 @@ defmodule ZahlungsWeb.PromotionLive.Index do
     end
   end
 
-  defp read_value(%{"kind" => "buy_get"}), do: {:ok, nil}
+  # The amounts as the context takes them; an unclear one is named.
+  defp read_amounts(params) do
+    kind = params["kind"]
 
-  defp read_value(%{"kind" => "percent"} = params),
-    do: {:ok, AmountInput.typed(params["value"], "percent")}
+    params =
+      if percent?(kind),
+        do: Map.put(params, "value", AmountInput.typed(params["value"], "percent")),
+        else: params
 
-  defp read_value(params), do: AmountInput.strict(params["value"])
+    Enum.reduce_while(rupiah_fields(kind), {:ok, params}, fn {field, name}, {:ok, params} ->
+      case AmountInput.strict(params[field]) do
+        {:ok, amount} -> {:cont, {:ok, Map.put(params, field, amount)}}
+        {:error, message} -> {:halt, {:error, "#{name}: #{message}."}}
+      end
+    end)
+  end
+
+  defp rupiah_fields("buy_get"), do: []
+  defp rupiah_fields("percent"), do: []
+
+  defp rupiah_fields("spend_amount"),
+    do: [{"min_spend", "Minimal belanja"}, {"value", "Potongan"}]
+
+  defp rupiah_fields("spend_percent"),
+    do: [{"min_spend", "Minimal belanja"}, {"max_discount", "Maksimal potongan"}]
+
+  defp rupiah_fields(_kind), do: [{"value", "Nilai"}]
 
   defp save(socket, params) do
     user = socket.assigns.current_user
@@ -224,10 +253,17 @@ defmodule ZahlungsWeb.PromotionLive.Index do
     |> Map.put_new("store_ids", [])
   end
 
-  defp buy_get?(form), do: to_string(form[:kind].value) == "buy_get"
+  defp value_label("spend_amount"), do: "Potongan (Rp)"
+  defp value_label("spend_percent"), do: "Potongan (%)"
+  defp value_label(_kind), do: "Nilai"
+
+  defp percent?(kind), do: kind in ["percent", "spend_percent"]
+  defp kind(form), do: to_string(form[:kind].value)
+  defp buy_get?(form), do: kind(form) == "buy_get"
+  defp spend?(form), do: Promotion.spend?(kind(form))
 
   # The ids are numbers from the database, text from the form.
-  defp ticked?(field, id), do: to_string(id) in Enum.map(field.value || [], &to_string/1)
+  defp ticked?(ids, id), do: to_string(id) in Enum.map(ids || [], &to_string/1)
 
   defp load_promotions(socket), do: assign(socket, :rows, Promotions.list_promotions())
 
@@ -249,19 +285,20 @@ defmodule ZahlungsWeb.PromotionLive.Index do
   defp off_label(%Promotion{kind: "percent", value: value}),
     do: "−#{value |> Decimal.normalize() |> Decimal.to_string(:normal)}%"
 
-  defp off_label(%Promotion{kind: "buy_get"} = promotion), do: Promotion.offer(promotion)
-  defp off_label(%Promotion{value: value}), do: "−#{format_money(value)} / barang"
+  defp off_label(%Promotion{kind: "amount", value: value}),
+    do: "−#{format_money(value)} / barang"
 
-  defp targets_label(%Promotion{targets: targets}) do
-    targets
-    |> Enum.map(fn
-      %{product: %{name: name}} -> name
-      %{category: %{name: name}} -> "Kategori #{name}"
-      _ -> nil
-    end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.join(", ")
+  defp off_label(promotion), do: Promotion.offer(promotion)
+
+  defp targets_label(%Promotion{targets: targets} = promotion) do
+    if Promotion.spend?(promotion),
+      do: "Semua barang",
+      else: targets |> Enum.map(&target_label/1) |> Enum.reject(&is_nil/1) |> Enum.join(", ")
   end
+
+  defp target_label(%{product: %{name: name}}), do: name
+  defp target_label(%{category: %{name: name}}), do: "Kategori #{name}"
+  defp target_label(_target), do: nil
 
   defp stores_label(%Promotion{all_stores: true}), do: "Semua cabang"
   defp stores_label(%Promotion{stores: stores}), do: Enum.map_join(stores, ", ", & &1.store.name)
@@ -273,7 +310,7 @@ defmodule ZahlungsWeb.PromotionLive.Index do
     ~H"""
     <.header>
       Promo
-      <:subtitle>Potongan atau barang gratis otomatis, untuk produk atau kategori (khusus admin)</:subtitle>
+      <:subtitle>Potongan atau barang gratis otomatis (khusus admin)</:subtitle>
       <:actions>
         <.link patch={~p"/admin/promotions/new"}>
           <.button>Promo baru</.button>
@@ -283,7 +320,7 @@ defmodule ZahlungsWeb.PromotionLive.Index do
 
     <form id="discount-limit" phx-submit="save_limit" class="mt-4 flex flex-wrap items-end gap-2 text-sm">
       <label>
-        Batas diskon manual kasir (% dari subtotal; kosong = tanpa batas)
+        Batas diskon manual kasir (% dari subtotal setelah promo; kosong = tanpa batas)
         <input type="number" name="limit" min="0" max="100" step="0.01" value={@limit} class="form-control h-11 w-32" />
       </label>
       <button type="submit" class="chip">Simpan batas</button>
@@ -322,7 +359,7 @@ defmodule ZahlungsWeb.PromotionLive.Index do
     >
       <.header>{@page_title}</.header>
 
-      <div class="mt-4 text-sm">
+      <div id="promotion-products" class="mt-4 text-sm" hidden={spend?(@form)}>
         <p class="font-medium">Produk</p>
         <div :if={@picked != []} class="mt-1 flex flex-wrap gap-2">
           <span :for={p <- @picked} class="chip chip-sm-active max-w-full !rounded-2xl !pr-0">
@@ -364,7 +401,9 @@ defmodule ZahlungsWeb.PromotionLive.Index do
         <input :for={p <- @picked} type="hidden" name="promotion[product_ids][]" value={p.id} />
         <.input field={@form[:name]} type="text" label="Nama promo" required />
         <div class="grid grid-cols-2 gap-3">
-          <.input field={@form[:kind]} type="select" label="Jenis" options={@kinds} />
+          <div class={spend?(@form) && "col-span-2"}>
+            <.input field={@form[:kind]} type="select" label="Jenis" options={@kinds} />
+          </div>
           <div :if={buy_get?(@form)} class="grid grid-cols-2 gap-3">
             <.input
               field={@form[:buy_quantity]}
@@ -384,13 +423,33 @@ defmodule ZahlungsWeb.PromotionLive.Index do
             />
           </div>
           <.input
+            :if={spend?(@form)}
+            field={@form[:min_spend]}
+            type="text"
+            inputmode="decimal"
+            value={@typed["min_spend"]}
+            label="Minimal belanja"
+          />
+          <.input
             :if={not buy_get?(@form)}
             field={@form[:value]}
             type="text"
             inputmode="decimal"
             value={@typed["value"]}
-            label="Nilai"
+            label={value_label(kind(@form))}
           />
+          <div :if={kind(@form) == "spend_percent"} class="col-span-2">
+            <.input
+              field={@form[:max_discount]}
+              type="text"
+              inputmode="decimal"
+              value={@typed["max_discount"]}
+              label="Maksimal potongan (boleh kosong)"
+            />
+          </div>
+          <p :if={spend?(@form)} class="col-span-2 text-xs text-gray-500">
+            Dihitung dari semua barang di nota setelah promo produk, tanpa barang titipan. Satu potongan per nota, tidak berlaku kelipatan.
+          </p>
           <p :if={buy_get?(@form)} class="col-span-2 text-xs text-gray-500">
             Semua produk dan kategori yang dipilih dihitung bersama; yang gratis adalah yang termurah.
           </p>
@@ -398,14 +457,14 @@ defmodule ZahlungsWeb.PromotionLive.Index do
           <.input field={@form[:ends_on]} type="date" label="Selesai" />
         </div>
 
-        <fieldset class="mt-3 text-sm">
+        <fieldset id="promotion-categories" class="mt-3 text-sm" hidden={spend?(@form)}>
           <legend class="font-medium">Kategori</legend>
           <label :for={{name, id} <- @category_options} class="mr-3 inline-flex items-center gap-1">
             <input
               type="checkbox"
               name="promotion[category_ids][]"
               value={id}
-              checked={ticked?(@form[:category_ids], id)}
+              checked={ticked?(@typed["category_ids"], id)}
             />
             {name}
           </label>
@@ -422,7 +481,7 @@ defmodule ZahlungsWeb.PromotionLive.Index do
               type="checkbox"
               name="promotion[store_ids][]"
               value={id}
-              checked={ticked?(@form[:store_ids], id)}
+              checked={ticked?(@form[:store_ids].value, id)}
             />
             {name}
           </label>
