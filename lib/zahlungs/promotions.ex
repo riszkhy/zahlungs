@@ -1,7 +1,8 @@
 defmodule Zahlungs.Promotions do
   @moduledoc """
   Promotions: a percent or rupiah discount, or "buy X, get Y free", on products
-  or categories, for a range of store-local dates, in all stores or chosen ones.
+  or categories, or a discount on the whole note from a minimum spend on; for a
+  range of store-local dates, in all stores or chosen ones.
   Only an admin manages them.
 
   A sale line gets at most one promotion, by the rule in `Promotions.Rule`;
@@ -19,7 +20,7 @@ defmodule Zahlungs.Promotions do
   alias Zahlungs.Accounts.User
   alias Zahlungs.Catalog.{Category, Product}
   alias Zahlungs.Organizations.Organization
-  alias Zahlungs.Promotions.{Promotion, PromotionStore, PromotionTarget, Rule}
+  alias Zahlungs.Promotions.{Promotion, PromotionStore, PromotionTarget, Rule, Spend}
   alias Zahlungs.{LocalTime, Repo}
   alias Zahlungs.Stores.Store
 
@@ -187,6 +188,20 @@ defmodule Zahlungs.Promotions do
   `:stock`. Pure, like `apply/2`.
   """
   defdelegate reminders(lines, promotions), to: Rule
+
+  @doc """
+  What a minimum-spend promotion takes off a cart that `apply/2` priced: its
+  lines, each with its share (`spend_discount`), and `%{spend_discount,
+  promotion_id, promotion_name}` for the sale. The rule itself:
+  `Zahlungs.Promotions.Spend`.
+  """
+  defdelegate spend(lines, promotions), to: Spend
+
+  @doc """
+  The next minimum-spend promotion within reach of a cart, or nil:
+  `%{promotion_id, offer, missing, consignment?}`. Pure, like `spend/2`.
+  """
+  defdelegate spend_reminder(lines, promotions), to: Spend
 
   @doc """
   What the "buy X, get Y free" promotions among `promotions` offer on `product`,
