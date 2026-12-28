@@ -324,13 +324,20 @@ defmodule ZahlungsWeb.PromotionLive.Index do
 
       <div class="mt-4 text-sm">
         <p class="font-medium">Produk</p>
-        <div :if={@picked != []} class="mt-1 flex flex-wrap gap-1">
-          <span :for={p <- @picked} class="chip-sm chip-sm-active">
-            {p.name}
-            <button type="button" phx-click={JS.push("remove_product", value: %{id: p.id})} aria-label="Hapus">×</button>
+        <div :if={@picked != []} class="mt-1 flex flex-wrap gap-2">
+          <span :for={p <- @picked} class="chip chip-sm-active max-w-full !rounded-2xl !pr-0">
+            <span class="min-w-0 break-words py-1">{p.name}</span>
+            <button
+              type="button"
+              phx-click={JS.push("remove_product", value: %{id: p.id})}
+              aria-label={"Hapus #{p.name}"}
+              class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl hover:bg-green-100"
+            >
+              ×
+            </button>
           </span>
         </div>
-        <form phx-change="product_search" phx-submit="product_search" class="mt-1">
+        <form phx-change="product_search" phx-submit="product_search" class="mt-2">
           <input type="search" name="q" value={@product_query} placeholder="Cari produk (nama / SKU)" phx-debounce="250" autocomplete="off" class="form-control" />
         </form>
         <div :if={@product_results != []} class="mt-1 divide-y divide-gray-100 rounded border border-gray-200">
