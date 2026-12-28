@@ -130,6 +130,26 @@ defmodule ZahlungsWeb.PromotionLiveTest do
     refute Enum.any?(Promotions.list_promotions(), &(&1.promotion.name == name))
   end
 
+  test "each picked product has a button of its own to take it off" do
+    [tea, coffee] = for name <- ["Teh Contoh", "Kopi Contoh"], do: product_fixture(name: name)
+
+    socket =
+      for product <- [tea, coffee],
+          reduce: mount_live(PromotionLive.Index, admin(), action: :new) do
+        socket ->
+          socket
+          |> event("product_search", %{"q" => product.sku})
+          |> event("add_product", %{"id" => product.id})
+      end
+
+    assert html(socket) =~ ~s(aria-label="Hapus Teh Contoh")
+    assert html(socket) =~ ~s(aria-label="Hapus Kopi Contoh")
+
+    socket = event(socket, "remove_product", %{"id" => tea.id})
+    refute html(socket) =~ "Teh Contoh"
+    assert html(socket) =~ ~s(aria-label="Hapus Kopi Contoh")
+  end
+
   describe "buy X, get Y free" do
     # The form as the browser sends it, with what the visible fields hold.
     defp form_params(extra) do
