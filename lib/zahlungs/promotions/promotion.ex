@@ -186,17 +186,22 @@ defmodule Zahlungs.Promotions.Promotion do
   # With another kind the value is checked even when the promotion already had
   # it: 5000 rupiah isn't 5000 percent, and a buy X get Y has 0.
   defp validate_value(changeset, kind) do
-    changeset = validate_required(changeset, [:value])
+    changeset = validate_required(changeset, [:value], message: "wajib diisi")
 
     changeset =
       if changed?(changeset, :kind),
         do: force_change(changeset, :value, get_field(changeset, :value)),
         else: changeset
 
-    changeset = validate_number(changeset, :value, greater_than: 0)
+    changeset =
+      validate_number(changeset, :value, greater_than: 0, message: "harus lebih dari 0")
 
     if kind in ["percent", "spend_percent"],
-      do: validate_number(changeset, :value, less_than_or_equal_to: 100),
+      do:
+        validate_number(changeset, :value,
+          less_than_or_equal_to: 100,
+          message: "paling banyak 100"
+        ),
       else: changeset
   end
 

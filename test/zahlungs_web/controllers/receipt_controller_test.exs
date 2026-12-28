@@ -89,7 +89,7 @@ defmodule ZahlungsWeb.ReceiptControllerTest do
         do: assert(response =~ ~s(<td class="r">Rp #{amount}</td>))
 
     assert response =~ ~s(<span>Subtotal</span><span>Rp 108.000,00</span>)
-    assert response =~ ~s(<span>Belanja Hemat</span><span>-Rp 10.000,00</span>)
+    assert response =~ ~s(<span>Belanja Hemat</span><span class="whole">-Rp 10.000,00</span>)
     assert response =~ ~s(<span>Total</span><span>Rp 98.000,00</span>)
     assert length(String.split(response, "Belanja Hemat")) == 2
     refute response =~ "Hemat promo"

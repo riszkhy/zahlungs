@@ -605,6 +605,19 @@ defmodule ZahlungsWeb.PromotionLiveTest do
       assert socket |> event("save", %{"promotion" => empty}) |> html() =~ "wajib diisi"
     end
 
+    test "what is wrong with a value is said in Indonesian" do
+      socket = mount_live(PromotionLive.Index, admin(), action: :new)
+
+      for {typed, message} <- [
+            {%{"kind" => "spend_percent", "value" => "110"}, "paling banyak 100"},
+            {%{"kind" => "spend_percent", "value" => "0"}, "harus lebih dari 0"},
+            {%{"kind" => "spend_amount", "value" => ""}, "wajib diisi"}
+          ] do
+        params = spend_params(Map.put(typed, "min_spend", "100.000"))
+        assert socket |> event("save", %{"promotion" => params}) |> html() =~ message
+      end
+    end
+
     test "after a lost connection its fields are there again" do
       params =
         spend_params(%{

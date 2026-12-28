@@ -1549,8 +1549,9 @@ defmodule ZahlungsWeb.CashierLive do
     total = net |> Decimal.sub(discount) |> Decimal.add(tax)
     {change, paid_ok} = tendered(socket.assigns, total)
 
-    of = if spend.promotion_id, do: "subtotal setelah promo", else: "subtotal"
-    amount_error = amount_error({net, of}, discount, tax, socket.assigns[:discount_limit])
+    amount_error =
+      amount_error({net, base_name(spend)}, discount, tax, socket.assigns[:discount_limit])
+
     credit? = socket.assigns.payment_method == "credit"
     credit_error = if credit?, do: credit_error(socket.assigns, total)
 
@@ -1647,6 +1648,10 @@ defmodule ZahlungsWeb.CashierLive do
 
   defp over_limit?(discount, net, limit),
     do: Decimal.gt?(discount, net |> Decimal.mult(limit) |> Decimal.div(100))
+
+  # What a manual discount goes by, as its messages call it.
+  defp base_name(%{promotion_id: nil}), do: "subtotal"
+  defp base_name(_spend), do: "subtotal setelah promo"
 
   defp limit_message(limit, of),
     do:
