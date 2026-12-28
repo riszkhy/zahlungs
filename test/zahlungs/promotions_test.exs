@@ -343,7 +343,7 @@ defmodule Zahlungs.PromotionsTest do
 
       for value <- ["0", "101"], do: refused.(:value, Map.put(percent, "value", value))
 
-      for most <- ["0", "-1", "0.50"],
+      for most <- ["0", "-1", "0.50", "1000000001", "99999999999999"],
           do: refused.(:max_discount, Map.put(percent, "max_discount", most))
 
       assert {:ok, _} =

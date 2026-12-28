@@ -663,6 +663,7 @@ defmodule ZahlungsWeb.PromotionLiveTest do
     refute Promotions.get_promotion!(promotion.id).active
     assert html(socket) =~ "Nonaktif"
 
+    assert html(socket) =~ "% dari subtotal setelah promo"
     event(socket, "save_limit", %{"limit" => "10"})
 
     assert Decimal.equal?(

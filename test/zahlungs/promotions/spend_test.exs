@@ -5,6 +5,7 @@ defmodule Zahlungs.Promotions.SpendTest do
   """
   use ExUnit.Case, async: true
 
+  alias Zahlungs.Promotions
   alias Zahlungs.Promotions.{Promotion, PromotionTarget, Rule, Spend}
 
   defp d(value), do: Decimal.new(value)
@@ -255,6 +256,60 @@ defmodule Zahlungs.Promotions.SpendTest do
         end
 
       assert length(reminders) > 50
+    end
+  end
+
+  # A set with more than one free may have some of them in the cart, still paid:
+  # filling it makes the spend smaller.
+  describe "with \"buy X, get Y free\"" do
+    defp buy_get(id, buy, free) do
+      promo(id, "buy_get",
+        buy_quantity: buy,
+        free_quantity: free,
+        targets: [%PromotionTarget{product_id: 1}]
+      )
+    end
+
+    # What the customer pays, whole rupiah.
+    defp to_pay(lines, promotions) do
+      {lines, %{spend_discount: off}} = price(lines, promotions)
+      lines |> Enum.map(&net/1) |> sum() |> Decimal.sub(off) |> Decimal.to_integer()
+    end
+
+    test "one more isn't called free when the note then misses its minimum spend" do
+      promotions = [buy_get(1, 2, 2), spend(2, 100_000, 10_000)]
+      cart = fn teas -> [line(1, teas, 8_000), line(2, 1, 80_000)] end
+
+      assert to_pay(cart.(3), promotions) == 94_000
+      assert to_pay(cart.(4), promotions) == 96_000
+      assert Promotions.reminders(cart.(3), promotions) == []
+
+      # Without the minimum spend it is free, and so it is well above it.
+      assert [%{add: 1}] = Promotions.reminders(cart.(3), [buy_get(1, 2, 2)])
+      above = [line(1, 3, 8_000), line(2, 1, 90_000)]
+      assert [%{promotion_id: 1, add: 1}] = Promotions.reminders(above, promotions)
+    end
+
+    test "what is called free never makes the customer pay more" do
+      :rand.seed(:exsss, {20, 26, 1229})
+
+      said =
+        for _ <- 1..1_000 do
+          {lines, _promotions} = random()
+          lines = [line(1, Enum.random(2..7), Enum.random([5_000, 8_000, 12_345])) | tl(lines)]
+          set = buy_get(1, 2, Enum.random(1..3))
+          # Just reached, so that a little less misses it, for more than one costs.
+          reached = to_pay(lines, [set]) - Enum.random(0..9_000)
+          promotions = [set, spend(2, max(reached, 16_000), 15_000)]
+
+          for %{add: add, line: line} <- Promotions.reminders(lines, promotions) do
+            place = Enum.find_index(lines, &(&1 == line))
+            more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
+            assert to_pay(more, promotions) <= to_pay(lines, promotions), inspect(lines)
+          end
+        end
+
+      assert said |> List.flatten() |> length() > 100
     end
   end
 

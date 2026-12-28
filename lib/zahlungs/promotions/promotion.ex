@@ -119,7 +119,11 @@ defmodule Zahlungs.Promotions.Promotion do
         |> cast_only(attrs, [:min_spend, :max_discount])
         |> validate_value("spend_percent")
         |> validate_min_spend()
-        |> validate_number(:max_discount, greater_than: 0, message: "harus lebih dari 0")
+        |> validate_number(:max_discount,
+          greater_than_or_equal_to: 1,
+          less_than_or_equal_to: 1_000_000_000,
+          message: "harus 1 sampai 1.000.000.000"
+        )
         |> validate_whole(:max_discount)
 
       kind ->

@@ -185,9 +185,32 @@ defmodule Zahlungs.Promotions do
   What to tell the cashier about a cart: `[%{promotion_id, offer, add, line}]`,
   the "buy X, get Y free" promotions of which only the free ones are missing
   ("Beli 2 gratis 1", 1 more of `line`, one of `lines`). A line may give its
-  `:stock`. Pure, like `apply/2`.
+  `:stock`. Not when the note would then miss its minimum spend and cost more:
+  that isn't free. Pure, like `apply/2`.
   """
-  defdelegate reminders(lines, promotions), to: Rule
+  def reminders(lines, promotions) do
+    now = to_pay(lines, promotions)
+
+    lines
+    |> Rule.reminders(promotions)
+    |> Enum.reject(fn %{add: add, line: line} ->
+      place = Enum.find_index(lines, &(&1 == line))
+      more = List.update_at(lines, place, &%{&1 | quantity: &1.quantity + add})
+      Decimal.gt?(to_pay(more, promotions), now)
+    end)
+  end
+
+  # What a cart costs after all its promotions.
+  defp to_pay(lines, promotions) do
+    {lines, %{spend_discount: off}} = lines |> Rule.apply(promotions) |> Spend.spend(promotions)
+
+    Enum.reduce(lines, Decimal.negate(off), fn line, sum ->
+      line.unit_price
+      |> Decimal.mult(line.quantity)
+      |> Decimal.sub(line.discount)
+      |> Decimal.add(sum)
+    end)
+  end
 
   @doc """
   What a minimum-spend promotion takes off a cart that `apply/2` priced: its
