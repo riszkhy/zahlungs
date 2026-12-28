@@ -74,7 +74,7 @@ Aturan akses berlapis (router):
     ├── /admin/suppliers        Manajemen supplier/consignor (+ /new, /:id/edit)
     ├── /admin/customers        Pelanggan piutang: utang, limit (+ /new, /:id/edit)
     ├── /admin/payment-methods  Metode pembayaran yang dipakai organisasi (Tunai selalu aktif) dan rekening tujuan transfer
-    ├── /admin/promotions       Promo produk/kategori: %, Rp per barang, beli X gratis Y, tanggal, cabang
+    ├── /admin/promotions       Promo: %, Rp per barang, beli X gratis Y, minimal belanja, tanggal, cabang
     │                           (+ /new, /:id/edit); batas diskon manual kasir (%)
     │     └── /admin/customers/:id   Kartu piutang: batalkan pelunasan, kembalikan kelebihan
     ├── /admin/services         Produk layanan PPOB dari daftar pusat: atur untung, berhenti jual
@@ -174,8 +174,11 @@ organisasi.
    barang titipan tidak kena promo. Promo "beli 2 gratis 1" memotong sendiri
    barang yang gratis; bila tinggal kurang barang gratisnya, di bawah daftar
    muncul "Beli 2 gratis 1: tambah 1 Es Teh lagi, gratis" (barang termurah yang
-   masih ada stoknya; yang lebih mahal menaikkan total). Diskon manual kasir
-   dibatasi admin (pesan "Diskon maksimal N% dari subtotal.").
+   masih ada stoknya; yang lebih mahal menaikkan total). Promo minimal belanja
+   satu baris sendiri di bawah Subtotal, dengan nama promonya; mulai setengah
+   dari batasnya muncul "Belanja Rp 100.000 potong Rp 10.000: kurang Rp 8.000
+   lagi". Diskon manual kasir dibatasi admin (pesan "Diskon maksimal N% dari
+   subtotal.", atau "dari subtotal setelah promo." bila ada promo belanja).
 6. **Pembayaran** — discount/tax, metode (hanya yang diaktifkan admin di
    **/admin/payment-methods**; tidak tampil bila hanya Tunai), amount paid
    (format ribuan), kembalian.
@@ -202,7 +205,7 @@ organisasi.
 
 ### Promo
 - Admin membuat promo di **/admin/promotions**: nama, jenis (%, Rp per barang,
-  atau beli X gratis Y), nilai atau jumlah beli dan gratis, tanggal
+  beli X gratis Y, atau minimal belanja), nilai atau jumlah beli dan gratis, tanggal
   mulai–selesai (tanggal lokal cabang, keduanya termasuk), semua cabang atau
   cabang pilihan, produk (cari) dan/atau kategori. Status: Berjalan / Terjadwal
   / Selesai / Nonaktif.
@@ -210,7 +213,13 @@ organisasi.
   Dari yang termahal, setiap X+Y barang ada Y yang gratis, yaitu yang termurah
   di kelipatan itu; sisa yang tidak genap dibayar. Barang yang punya potongan %
   atau Rp sendiri hanya ikut bila totalnya jadi lebih hemat.
-- Struk menampilkan promo per barang dan total hemat. Laporan penjualan:
+- **Minimal belanja, potong Rp atau %**: tanpa produk atau kategori. Dihitung
+  dari semua barang di nota setelah promo produk, tanpa barang titipan. Satu
+  potongan per nota (yang terbesar), tidak berlaku kelipatan; yang % bisa diberi
+  maksimal potongan. Bisa bersama promo produk. Untuk bertingkat, buat beberapa
+  promo.
+- Struk menampilkan promo per barang dan total hemat; promo minimal belanja satu
+  baris di bawah Subtotal, harga tiap barang tetap. Laporan penjualan:
   kartu **Potongan promo** dan tabel **Per promo**.
 
 ### Piutang (kasbon)
@@ -355,7 +364,8 @@ Kelola user (admin):
   punya pilihan dibuka dengan Pilih (harga "mulai Rp ..."): pilihan, catatan, dan
   jumlah; "Tambah dengan pilihan lain" untuk menu yang sama dengan pilihan
   berbeda. Menu lain punya "Beri catatan". Menu yang ikut promo beli X gratis Y
-  berlabel "Beli 2 gratis 1"; harganya tetap harga penuh. "Kedai sedang tutup" tanpa shift
+  berlabel "Beli 2 gratis 1"; harganya tetap harga penuh. Promo minimal belanja
+  ditulis satu kali di atas menu. "Kedai sedang tutup" tanpa shift
   terbuka, "QR ini tidak berlaku" untuk kode yang salah atau meja nonaktif. Di
   **/cashier** (kedai kopi): chip **Pesanan meja (N)** dengan pilihan dan
   catatannya, Ambil / Tolak, keranjang berlabel "Meja N · Nama", Kembalikan ke

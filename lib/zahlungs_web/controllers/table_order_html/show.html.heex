@@ -50,6 +50,15 @@
           />
         </label>
 
+        <ul :if={@offers != []} class="space-y-1">
+          <li
+            :for={offer <- @offers}
+            class="rounded-md3-sm bg-tertiary-container px-3 py-2 text-body-md text-on-tertiary-container"
+          >
+            {offer}
+          </li>
+        </ul>
+
         <ul class="divide-y divide-outline-variant">
           <li :for={row <- @menu} id={"menu-#{row.product.id}"} class="scroll-mt-4 py-3">
             <%= if row.groups == [] do %>

@@ -413,6 +413,219 @@ defmodule ZahlungsWeb.PromotionLiveTest do
     end
   end
 
+  describe "minimum spend" do
+    # The part of the page a text is in: hidden or not.
+    defp shows?(socket, part) do
+      [tag] = Regex.run(~r{<[a-z]+[^>]*id="#{part}"[^>]*>}, html(socket))
+      not (tag =~ ~r/ hidden(\s|>|=)/)
+    end
+
+    defp spend_params(extra),
+      do: form_params(Map.merge(%{"kind" => "spend_amount", "min_spend" => ""}, extra))
+
+    test "its fields are shown, products and categories aren't" do
+      category_fixture()
+      socket = mount_live(PromotionLive.Index, admin(), action: :new)
+
+      assert html(socket) =~ "Minimal belanja, potong Rp"
+      assert html(socket) =~ "Minimal belanja, potong %"
+      refute field(socket, "min_spend")
+      assert shows?(socket, "promotion-products")
+      assert shows?(socket, "promotion-categories")
+
+      rupiah = change(socket, form_params(%{"kind" => "spend_amount"}))
+      assert field(rupiah, "min_spend")
+      assert field(rupiah, "value")
+      refute field(rupiah, "max_discount")
+
+      percent = change(socket, form_params(%{"kind" => "spend_percent"}))
+      assert field(percent, "min_spend")
+      assert field(percent, "value")
+      assert field(percent, "max_discount")
+      assert html(percent) =~ "Maksimal potongan (boleh kosong)"
+
+      for spending <- [rupiah, percent] do
+        refute shows?(spending, "promotion-products")
+        refute shows?(spending, "promotion-categories")
+        refute field(spending, "buy_quantity")
+        # Nothing was sent yet, so nothing is wrong yet.
+        refute html(spending) =~ "wajib diisi"
+      end
+    end
+
+    # A saved one: what its row has must not win from what is on the form.
+    test "nothing picked or typed is lost when the kind changes and back" do
+      product = product_fixture(name: "Teh Contoh")
+      [saved, other] = [category_fixture(), category_fixture()]
+
+      promotion =
+        promotion_fixture(%{product_ids: [product.id], category_ids: [saved.id], value: "10"})
+
+      ticked = fn socket ->
+        for category <- [saved, other],
+            html(socket) =~
+              ~r{<input[^>]*name="promotion\[category_ids\]\[\]"[^>]*value="#{category.id}"[^>]* checked},
+            do: category.id
+      end
+
+      typed =
+        form_params(%{"value" => "12,5", "category_ids" => ["#{saved.id}", "#{other.id}"]})
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin(), action: :edit, params: %{"id" => "#{promotion.id}"})
+        |> change(typed)
+        |> change(Map.put(typed, "kind", "spend_percent"))
+
+      assert ticked.(socket) == [saved.id, other.id]
+
+      spending =
+        Map.merge(typed, %{
+          "kind" => "spend_percent",
+          "min_spend" => "100.000",
+          "max_discount" => "20.000"
+        })
+
+      socket = socket |> change(spending) |> change(Map.put(spending, "kind", "percent"))
+
+      assert field(socket, "value") =~ ~s(value="12,5")
+      assert ticked.(socket) == [saved.id, other.id]
+      assert html(socket) =~ ~s(aria-label="Hapus Teh Contoh")
+
+      socket = change(socket, Map.put(typed, "kind", "spend_percent"))
+      assert field(socket, "min_spend") =~ ~s(value="100.000")
+      assert field(socket, "max_discount") =~ ~s(value="20.000")
+
+      # None ticked any more: a form then sends nothing for them.
+      assert socket |> change(Map.delete(typed, "category_ids")) |> ticked.() == []
+    end
+
+    test "is saved, listed and opened again" do
+      admin = admin()
+
+      for {typed, stored, offer} <- [
+            {%{"min_spend" => "100.000", "value" => "10.000"}, {100_000, "10000", nil},
+             "Belanja Rp 100.000 potong Rp 10.000"},
+            {%{
+               "kind" => "spend_percent",
+               "min_spend" => "200.000",
+               "value" => "2,5",
+               "max_discount" => "20.000"
+             }, {200_000, "2.5", 20_000}, "Belanja Rp 200.000 potong 2,5% (maks. Rp 20.000)"},
+            {%{
+               "kind" => "spend_percent",
+               "min_spend" => "300.000",
+               "value" => "5",
+               "max_discount" => ""
+             }, {300_000, "5", nil}, "Belanja Rp 300.000 potong 5%"}
+          ] do
+        params = spend_params(typed)
+
+        socket =
+          PromotionLive.Index
+          |> mount_live(admin, action: :new)
+          |> change(params)
+          |> event("save", %{"promotion" => params})
+
+        assert live_redirect(socket) == "/admin/promotions"
+
+        [_, row] = String.split(html(socket), params["name"], parts: 2)
+        [row | _] = String.split(row, "</tr>", parts: 2)
+        assert row =~ offer
+        assert row =~ "Semua barang"
+
+        assert %{promotion: promotion} =
+                 Enum.find(Promotions.list_promotions(), &(&1.promotion.name == params["name"]))
+
+        {min_spend, value, most} = stored
+        assert Decimal.equal?(promotion.min_spend, min_spend)
+        assert Decimal.equal?(promotion.value, value)
+
+        if most,
+          do: assert(Decimal.equal?(promotion.max_discount, most)),
+          else: assert(promotion.max_discount == nil)
+
+        edit =
+          mount_live(PromotionLive.Index, admin,
+            action: :edit,
+            params: %{"id" => "#{promotion.id}"}
+          )
+
+        for {key, text} <- typed, key != "kind" do
+          assert field(edit, key) =~ ~s(value="#{text}")
+        end
+      end
+    end
+
+    test "an unclear amount is refused and named, not read as another" do
+      admin = admin()
+
+      for {typed, message} <- [
+            {%{"min_spend" => "100,000.00", "value" => "10.000"},
+             "Minimal belanja: tulis seperti 1.500.000."},
+            {%{"min_spend" => "100.000", "value" => "10,000.00"},
+             "Potongan: tulis seperti 1.500.000."},
+            {%{
+               "kind" => "spend_percent",
+               "min_spend" => "100.000",
+               "value" => "10",
+               "max_discount" => "20,000.00"
+             }, "Maksimal potongan: tulis seperti 1.500.000."}
+          ] do
+        params = spend_params(typed)
+
+        socket =
+          PromotionLive.Index
+          |> mount_live(admin, action: :new)
+          |> change(params)
+          |> event("save", %{"promotion" => params})
+
+        assert flash(socket, :error) == message
+        assert is_nil(live_redirect(socket))
+        assert field(socket, "min_spend") =~ ~s(value="#{typed["min_spend"]}")
+        refute Enum.any?(Promotions.list_promotions(), &(&1.promotion.name == params["name"]))
+      end
+    end
+
+    test "as much off as there is to spend stays on the form and says why" do
+      params = spend_params(%{"min_spend" => "10.000", "value" => "100.000"})
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin(), action: :new)
+        |> change(params)
+        |> event("save", %{"promotion" => params})
+
+      assert is_nil(live_redirect(socket))
+      assert html(socket) =~ "harus lebih kecil dari minimal belanja"
+      assert field(socket, "min_spend") =~ ~s(value="10.000")
+      assert field(socket, "value") =~ ~s(value="100.000")
+
+      empty = spend_params(%{"value" => "10.000"})
+      assert socket |> event("save", %{"promotion" => empty}) |> html() =~ "wajib diisi"
+    end
+
+    test "after a lost connection its fields are there again" do
+      params =
+        spend_params(%{
+          "kind" => "spend_percent",
+          "min_spend" => "100.000",
+          "value" => "10",
+          "max_discount" => "20.000"
+        })
+
+      socket =
+        PromotionLive.Index
+        |> mount_live(admin(), action: :new)
+        |> event("recover", %{"promotion" => params})
+
+      for key <- ~w(min_spend value max_discount),
+          do: assert(field(socket, key) =~ ~s(value="#{params[key]}"))
+
+      refute shows?(socket, "promotion-products")
+    end
+  end
+
   test "a promotion without a target stays on the form" do
     socket =
       PromotionLive.Index

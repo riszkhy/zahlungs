@@ -56,6 +56,38 @@ defmodule ZahlungsWeb.TableOrderControllerTest do
     assert other =~ "Rp 8.000,00"
   end
 
+  test "a minimum spend is said once, above the menu, whose prices don't have it",
+       %{conn: conn} = ctx do
+    import Zahlungs.PromotionsFixtures
+
+    product_fixture(%{kind: "menu", stock: 0, name: "Es Teh", price: Decimal.new("8000")})
+    page = fn -> conn |> get("/m/#{ctx.two.token}") |> html_response(200) end
+
+    refute page.() =~ "potong"
+
+    elsewhere = coffee_store_fixture()
+    spend_fixture("30000", "3000", %{all_stores: false, store_ids: [elsewhere.id]})
+    refute page.() =~ "potong"
+
+    spend_fixture("200000", "10%", %{max_discount: "25000"})
+    spend_fixture("10000", "1000")
+    spend_fixture("10000", "1000")
+    html = page.()
+
+    [above, menu] = String.split(html, ~s(<li id="menu-), parts: 2)
+
+    assert [_, offers] =
+             String.split(above, "Belanja Rp 10.000 potong Rp 1.000")
+
+    assert offers =~ "Belanja Rp 200.000 potong 10% (maks. Rp 25.000)"
+    refute menu =~ "potong"
+    assert menu =~ "Rp 18.000,00"
+    assert menu =~ "Rp 8.000,00"
+
+    Zahlungs.Shifts.close_shift(Zahlungs.Shifts.current_shift(ctx.cashier), "0")
+    refute page.() =~ "potong"
+  end
+
   test "closed when no cashier has a shift open", %{conn: conn} = ctx do
     Zahlungs.Shifts.close_shift(Zahlungs.Shifts.current_shift(ctx.cashier), "0")
     html = conn |> get("/m/#{ctx.two.token}") |> html_response(200)

@@ -483,6 +483,17 @@ mereka sebelum atau saat upgrade.
   menjadi nonaktif. Tanpa itu layar kasir versi lama gagal dibuka selama ada promo
   jenis itu yang berjalan.
 
+- **Promo minimal belanja** (migrasi `20261228120000`): jalankan migrasinya
+  **sebelum** aplikasi di-restart. Versi baru membaca kolom baru di `promotions`,
+  `sales` dan `sale_items` setiap kali layar kasir dibuka dan nota disimpan; tanpa
+  kolom itu tidak ada yang bisa berjualan. Migrasinya menambah kolom dan
+  melebarkan `promotions.kind`; data lama tidak berubah dan versi lama tetap
+  jalan. Promo jenis ini baru boleh dibuat **sesudah** server memakai versi baru:
+  versi lama tidak memotongnya. Kembali ke versi lama tidak perlu rollback,
+  hanya potongannya yang berhenti. Bila kolomnya memang mau dihapus, jalankan
+  dengan versi baru `Release.rollback(Zahlungs.Repo, 20261228120000)`: promonya
+  menjadi nonaktif, total nota tetap, tetapi rincian potongannya hilang.
+
 - **Untung bawaan** (migrasi `20261228090000`): jalankan migrasinya **sebelum**
   aplikasi di-restart. Versi baru membaca dua kolom baru di layar Layanan dan
   Produk layanan. Tidak ada harga yang berubah sampai super admin mengisi "Untung
