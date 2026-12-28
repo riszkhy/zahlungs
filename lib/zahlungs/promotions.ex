@@ -216,7 +216,8 @@ defmodule Zahlungs.Promotions do
   What each promotion took off in a range of local dates, from completed
   sales of the scope's store (every store of the organization for "all
   stores"), largest first: `[%{promotion_id, name, items, discount,
-  revenue}]` (`revenue` is after the discount).
+  revenue}]` (`revenue` is after the discount). A minimum-spend one counts all
+  that its notes had but consignment goods, so an item may count for two.
   """
   def report(%Zahlungs.Scope{} = scope, %Date{} = from, %Date{} = to) do
     {start, finish} = LocalTime.day_range(from, to, scope.store)
@@ -227,22 +228,36 @@ defmodule Zahlungs.Promotions do
         store_id -> [store_id]
       end
 
-    Repo.all(
+    sold =
       from i in Zahlungs.Sales.SaleItem,
         join: s in assoc(i, :sale),
+        as: :sale,
         where:
           s.store_id in ^store_ids and s.status == "completed" and s.inserted_at >= ^start and
-            s.inserted_at <= ^finish and not is_nil(i.promotion_name),
+            s.inserted_at <= ^finish,
+        select: %{items: type(sum(i.quantity), :integer), revenue: sum(i.line_total)}
+
+    per_line =
+      from i in sold,
+        where: not is_nil(i.promotion_name),
         group_by: [i.promotion_id, i.promotion_name],
-        order_by: [desc: sum(i.discount)],
-        select: %{
+        select_merge: %{
           promotion_id: i.promotion_id,
           name: i.promotion_name,
-          items: type(sum(i.quantity), :integer),
-          discount: sum(i.discount),
-          revenue: sum(i.line_total)
+          discount: sum(i.discount)
         }
-    )
+
+    per_note =
+      from [i, sale: s] in sold,
+        where: not is_nil(s.promotion_name) and not i.consignment,
+        group_by: [s.promotion_id, s.promotion_name],
+        select_merge: %{
+          promotion_id: s.promotion_id,
+          name: s.promotion_name,
+          discount: sum(i.spend_discount)
+        }
+
+    Enum.sort_by(Repo.all(per_line) ++ Repo.all(per_note), & &1.discount, {:desc, Decimal})
   end
 
   @doc "The most a cashier may take off a sale by hand, in percent, or nil for no limit."

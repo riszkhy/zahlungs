@@ -63,6 +63,18 @@ defmodule Zahlungs.DailyReportTest do
     assert Decimal.equal?(transfer, d("3000"))
   end
 
+  test "what a minimum spend took off adds up over the shifts" do
+    Zahlungs.PromotionsFixtures.spend_fixture("50000", "5000")
+
+    for price <- ["60000", "80000"],
+        do: sell(user_on_shift_fixture(), product_fixture(price: d(price)), %{amount_paid: price})
+
+    {:ok, %{totals: totals}} = Shifts.daily_report(admin_scope(), today())
+    assert Decimal.equal?(totals.gross, d("140000"))
+    assert Decimal.equal?(totals.promo_discount, d("10000"))
+    assert Decimal.equal?(totals.net, d("130000"))
+  end
+
   test "a shift belongs to its local opening date" do
     a = user_on_shift_fixture()
     b = user_on_shift_fixture()

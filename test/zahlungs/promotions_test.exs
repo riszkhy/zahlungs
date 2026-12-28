@@ -691,6 +691,206 @@ defmodule Zahlungs.PromotionsTest do
     end
   end
 
+  describe "minimum spend" do
+    import Zahlungs.ShiftsFixtures
+
+    alias Zahlungs.{Customers, Sales}
+
+    # Four coffees and two breads are 108.000.
+    setup do
+      coffee =
+        product_fixture(
+          name: "Kopi Contoh",
+          price: d("20000"),
+          purchase_price: d("8000"),
+          stock: 20,
+          category_id: category_fixture(%{name: "Minuman Contoh"}).id
+        )
+
+      bread =
+        product_fixture(
+          name: "Roti Contoh",
+          price: d("14000"),
+          purchase_price: d("5000"),
+          stock: 20,
+          category_id: category_fixture(%{name: "Makanan Contoh"}).id
+        )
+
+      %{
+        user: user_on_shift_fixture(),
+        coffee: coffee,
+        bread: bread,
+        cart: [{coffee, 4}, {bread, 2}],
+        promotion: spend_fixture("100000", "10000")
+      }
+    end
+
+    defp buy(user, cart, payment \\ %{}) do
+      Sales.create_sale(
+        user,
+        for({product, quantity} <- cart, do: %{product_id: product.id, quantity: quantity}),
+        Map.merge(%{amount_paid: "1000000"}, payment)
+      )
+    end
+
+    test "is taken off the note, and each item keeps its share", ctx do
+      assert {:ok, sale} = buy(ctx.user, ctx.cart)
+
+      assert {sale.promotion_id, sale.promotion_name} == {ctx.promotion.id, ctx.promotion.name}
+      assert Decimal.equal?(sale.spend_discount, 10_000)
+      assert Decimal.equal?(sale.subtotal, 98_000)
+      assert Decimal.equal?(sale.discount, 0)
+      assert Decimal.equal?(sale.total, 98_000)
+
+      items = Map.new(sale.items, &{&1.product_id, &1})
+
+      for {product, share, line_total} <- [
+            {ctx.coffee, 7_407, 72_593},
+            {ctx.bread, 2_593, 25_407}
+          ] do
+        item = items[product.id]
+        assert Decimal.equal?(item.spend_discount, share)
+        assert Decimal.equal?(item.line_total, line_total)
+        assert Decimal.equal?(item.discount, 0)
+        assert {item.promotion_id, item.promotion_name} == {nil, nil}
+      end
+    end
+
+    # The screen has the lines as they were added, the sale by product.
+    test "the sale agrees with the screen, whatever the order of its lines", ctx do
+      cart = Enum.reverse(ctx.cart)
+
+      assert buy(ctx.user, cart, %{expected_total: "108000"}) == {:error, :prices_changed}
+      assert {:ok, sale} = buy(ctx.user, cart, %{expected_total: "98000"})
+      assert Decimal.equal?(sale.total, 98_000)
+    end
+
+    test "nothing below it, nor from a promotion that doesn't run here", ctx do
+      nothing = fn cart, total ->
+        assert {:ok, sale} = buy(ctx.user, cart)
+        assert {sale.promotion_id, sale.promotion_name} == {nil, nil}
+        assert Decimal.equal?(sale.spend_discount, 0)
+        assert Decimal.equal?(sale.total, total)
+      end
+
+      nothing.([{ctx.coffee, 4}], 80_000)
+
+      for change <- [
+            %{all_stores: false, store_ids: [store_fixture().id]},
+            %{all_stores: true, starts_on: Date.add(today(), -9), ends_on: Date.add(today(), -1)},
+            %{ends_on: Date.add(today(), 9), active: false}
+          ] do
+        {:ok, _} = Promotions.update_promotion(promo_admin(), ctx.promotion, change)
+        nothing.(ctx.cart, 108_000)
+      end
+    end
+
+    test "a manual discount is held to what is left", ctx do
+      {:ok, _} = Promotions.set_cashier_discount_limit(promo_admin(), "10")
+
+      assert buy(ctx.user, ctx.cart, %{discount: "9801"}) == {:error, :discount_over_limit}
+      assert {:ok, sale} = buy(ctx.user, ctx.cart, %{discount: "9800"})
+      assert Decimal.equal?(sale.total, 88_200)
+
+      admin = admin()
+      shift_fixture(admin)
+      assert buy(admin, ctx.cart, %{discount: "98001"}) == {:error, :invalid_discount}
+      assert {:ok, _} = buy(admin, ctx.cart, %{discount: "98000"})
+    end
+
+    test "a credit sale owes the total after it", ctx do
+      customer = Zahlungs.CustomersFixtures.customer_fixture()
+
+      {:ok, _} =
+        buy(ctx.user, ctx.cart, %{
+          payment_method: "credit",
+          customer_id: customer.id,
+          amount_paid: "",
+          due_date: Date.add(today(), 30)
+        })
+
+      assert Decimal.equal?(Customers.balance(customer), 98_000)
+    end
+
+    test "the reports are net of it and say what it took off", ctx do
+      {:ok, _} = buy(ctx.user, ctx.cart)
+
+      report = Sales.sales_report(store_scope(), today(), today())
+      assert Decimal.equal?(report.revenue, 98_000)
+      assert Decimal.equal?(report.gross_sales, 98_000)
+      assert Decimal.equal?(report.promo_discount, 10_000)
+      assert Decimal.equal?(report.gross_profit, 56_000)
+
+      top = Map.new(Sales.top_products(store_scope(), today(), today()), &{&1.name, &1.revenue})
+      assert Decimal.equal?(top["Kopi Contoh"], 72_593)
+      assert Decimal.equal?(top["Roti Contoh"], 25_407)
+
+      by_category =
+        Map.new(Sales.sales_by_category(store_scope(), today(), today()), &{&1.category, &1})
+
+      assert Decimal.equal?(by_category["Minuman Contoh"].revenue, 72_593)
+
+      assert [row] = Promotions.report(store_scope(), today(), today())
+      assert {row.promotion_id, row.name, row.items} == {ctx.promotion.id, ctx.promotion.name, 6}
+      assert Decimal.equal?(row.discount, 10_000)
+      assert Decimal.equal?(row.revenue, 98_000)
+    end
+
+    test "with a product promotion both count, and both are reported", ctx do
+      own = promotion_fixture(%{product_ids: [ctx.coffee.id], value: "5"})
+      # 80.000 less 4.000, and 28.000.
+      assert {:ok, sale} = buy(ctx.user, ctx.cart)
+      assert Decimal.equal?(sale.total, 94_000)
+      assert sale.promotion_id == ctx.promotion.id
+
+      assert Decimal.equal?(
+               Sales.sales_report(store_scope(), today(), today()).promo_discount,
+               14_000
+             )
+
+      assert [first, second] = Promotions.report(store_scope(), today(), today())
+      assert {first.promotion_id, second.promotion_id} == {ctx.promotion.id, own.id}
+      assert Decimal.equal?(first.discount, 10_000)
+      assert Decimal.equal?(second.discount, 4_000)
+    end
+
+    test "consignment goods in the note stay out of it", ctx do
+      consigned =
+        product_fixture(
+          price: d("30000"),
+          purchase_price: d("20000"),
+          consignment: true,
+          supplier_id: supplier_fixture().id
+        )
+
+      assert {:ok, sale} = buy(ctx.user, [{ctx.coffee, 4}, {consigned, 1}])
+      assert Decimal.equal?(sale.total, 110_000)
+
+      assert {:ok, sale} = buy(ctx.user, [{ctx.coffee, 5}, {consigned, 1}])
+      assert Decimal.equal?(sale.total, 120_000)
+      item = Enum.find(sale.items, & &1.consignment)
+      assert Decimal.equal?(item.spend_discount, 0)
+      assert Decimal.equal?(item.line_total, 30_000)
+
+      assert [settled] = Sales.consignment_settlement(store_scope(), today(), today())
+      assert {settled.qty_sold, Decimal.to_integer(settled.revenue)} == {2, 60_000}
+      assert Decimal.equal?(settled.payable, 40_000)
+
+      assert [%{items: 5} = row] = Promotions.report(store_scope(), today(), today())
+      assert Decimal.equal?(row.revenue, 90_000)
+    end
+
+    test "a returned sale is out of the reports", ctx do
+      {:ok, sale} = buy(ctx.user, ctx.cart)
+      assert {:ok, _} = Sales.return_sale(sale, promo_admin())
+
+      assert Promotions.report(store_scope(), today(), today()) == []
+      report = Sales.sales_report(store_scope(), today(), today())
+      assert Decimal.equal?(report.promo_discount, 0)
+      assert {stock_of(ctx.coffee), stock_of(ctx.bread)} == {20, 20}
+    end
+  end
+
   describe "saving and selling, safely" do
     import Zahlungs.ShiftsFixtures
 
