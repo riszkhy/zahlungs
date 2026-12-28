@@ -1,6 +1,6 @@
 # Promo minimal belanja (sub-proyek 3 program promo) — desain
 
-Tanggal: 2026-12-28 · Status: menunggu tinjauan
+Tanggal: 2026-12-28 · Status: disetujui 2026-12-28
 Branch: `feat/promo-minimal-belanja`
 Dasar: `2026-10-31-promo-produk-design.md`, `2026-12-27-promo-beli-gratis-design.md`
 
@@ -45,7 +45,8 @@ dihitung dan tidak dipotong.
   bertingkat, admin membuat beberapa promo.
 - **Digabung dengan promo produk** (diputuskan 2026-12-28).
 - **Diskon manual** tetap boleh; paling banyak sebesar sisa setelah semua promo,
-  dan batas persen kasir dihitung dari sisa itu.
+  dan batas persen kasir dihitung dari sisa itu ("... dari subtotal setelah
+  promo.").
 
 Contoh dengan "belanja 100.000 potong 10.000":
 
@@ -183,6 +184,7 @@ laporan titipan.
 - Potongan rupiah 0 atau sama besar atau lebih besar dari minimal belanja (itu
   juga menangkap isian yang tertukar).
 - Persen di luar 0 sampai 100; "maksimal potongan" 0 atau negatif.
+- Rupiah dengan sen, di isian promo jenis ini.
 - Angka yang ditulis meragukan, seperti "100,000.00", ditolak seperti isian
   Nilai sekarang.
 - Mengganti jenis ke promo produk tanpa memilih produk atau kategori.
