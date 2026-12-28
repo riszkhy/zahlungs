@@ -45,14 +45,15 @@
           <br :if={promoted?(item)} /><small :if={promoted?(item)}>{item.promotion_name} -{format_money(item.discount)}</small>
         </td>
         <td class="c">{item.quantity}x</td>
-        <td class="r">{format_money(item.line_total)}</td>
+        <td class="r">{format_money(before_spend(item))}</td>
       </tr>
     </table>
 
     <div class="line"></div>
 
     <div :if={promo_saving(@sale)} class="row"><span>Hemat promo</span><span>-{format_money(promo_saving(@sale))}</span></div>
-    <div class="row"><span>Subtotal</span><span>{format_money(@sale.subtotal)}</span></div>
+    <div class="row"><span>Subtotal</span><span>{format_money(before_spend(@sale))}</span></div>
+    <div :if={@sale.promotion_name} class="row"><span>{@sale.promotion_name}</span><span>-{format_money(@sale.spend_discount)}</span></div>
     <div class="row"><span>Discount</span><span>{format_money(@sale.discount)}</span></div>
     <div class="row"><span>Tax</span><span>{format_money(@sale.tax)}</span></div>
     <div class="row b"><span>Total</span><span>{format_money(@sale.total)}</span></div>

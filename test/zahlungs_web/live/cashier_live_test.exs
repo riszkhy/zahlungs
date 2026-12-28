@@ -1636,6 +1636,160 @@ defmodule ZahlungsWeb.CashierLiveTest do
     end
   end
 
+  describe "minimum spend at the cashier" do
+    import Zahlungs.PromotionsFixtures
+
+    alias Zahlungs.Promotions
+
+    @reminder "Belanja Rp 100.000 potong Rp 10.000: kurang Rp 8.000 lagi"
+
+    # 92.000 of coffee, 16.000 of tea.
+    setup do
+      user = user_on_shift_fixture()
+      coffee = product_fixture(name: "Kopi Contoh", price: Decimal.new("92000"), stock: 10)
+      tea = product_fixture(name: "Teh Contoh", price: Decimal.new("16000"), stock: 10)
+      promotion = spend_fixture("100000", "10000", %{name: "Belanja Hemat"})
+      %{user: user, coffee: coffee, tea: tea, promotion: promotion}
+    end
+
+    defp cashier_with(user, products) do
+      Enum.reduce(
+        products,
+        mount_live(CashierLive, user),
+        &event(&2, "add", %{"id" => &1.id})
+      )
+    end
+
+    # What the amounts under a cart (or in the popup) say, in their order.
+    defp amounts(html) do
+      ~r{<dt[^>]*>\s*(.*?)\s*</dt>\s*<dd[^>]*>\s*(.*?)\s*</dd>}s
+      |> Regex.scan(html, capture: :all_but_first)
+      |> Enum.map(&List.to_tuple/1)
+      |> Enum.filter(fn {label, _} ->
+        label in ["Hemat promo", "Subtotal", "Belanja Hemat", "Diskon", "Total"]
+      end)
+    end
+
+    defp popup_html(socket) do
+      socket
+      |> event("review_checkout")
+      |> html()
+      |> String.split(~s(id="confirm-sale-content"), parts: 2)
+      |> List.last()
+    end
+
+    test "says how much is missing, then takes it off under the subtotal", ctx do
+      socket = cashier_with(ctx.user, [ctx.coffee])
+      assert html(socket) =~ @reminder
+      assert amounts(html(socket)) == [{"Subtotal", "Rp 92.000"}, {"Total", "Rp 92.000"}]
+
+      socket = event(socket, "add", %{"id" => ctx.tea.id})
+      refute html(socket) =~ "kurang Rp"
+
+      reached = [
+        {"Subtotal", "Rp 108.000"},
+        {"Belanja Hemat", "−Rp 10.000"},
+        {"Total", "Rp 98.000"}
+      ]
+
+      assert amounts(html(socket)) == reached
+      # Each line at its own price.
+      assert html(socket) =~ "Rp 16.000"
+
+      paying = event(socket, "payment", %{"amount_paid" => "98000"})
+      assert amounts(popup_html(paying)) == reached
+
+      sold = checkout(paying)
+      assert Decimal.equal?(sold.assigns.last_sale.total, 98_000)
+      assert html(sold) =~ "Belanja Hemat"
+    end
+
+    test "goods on consignment don't count, and the reminder says so", ctx do
+      consigned =
+        product_fixture(
+          price: Decimal.new("50000"),
+          consignment: true,
+          supplier_id: supplier_fixture().id
+        )
+
+      socket = cashier_with(ctx.user, [ctx.coffee, consigned])
+      assert html(socket) =~ @reminder <> " (barang titipan tidak dihitung)"
+      assert Decimal.equal?(socket.assigns.total, 142_000)
+
+      refute html(cashier_with(ctx.user, [ctx.coffee])) =~ "barang titipan"
+    end
+
+    test "a promotion that ended meanwhile: the sale is refused, the screen catches up", ctx do
+      socket = cashier_with(ctx.user, [ctx.coffee, ctx.tea])
+      {:ok, _} = Promotions.set_active(promo_admin(), ctx.promotion, false)
+
+      socket = socket |> event("payment", %{"amount_paid" => "108000"}) |> checkout()
+
+      assert flash(socket, :error) =~ "Harga atau promo berubah"
+      assert socket.assigns.last_sale == nil
+      assert Decimal.equal?(socket.assigns.total, 108_000)
+      refute html(socket) =~ "Belanja Hemat"
+    end
+
+    test "a manual discount goes by what is left after it", ctx do
+      {:ok, _} = Promotions.set_cashier_discount_limit(promo_admin(), "10")
+
+      # 9.200 is 10% of 92.000; of 98.000 it may be 9.800.
+      socket =
+        ctx.user
+        |> cashier_with([ctx.coffee])
+        |> event("payment", %{"discount" => "9201", "amount_paid" => "200000"})
+
+      assert html(socket) =~ "Diskon maksimal 10% dari subtotal."
+
+      socket = event(socket, "add", %{"id" => ctx.tea.id})
+      assert socket.assigns.can_checkout
+
+      over = event(socket, "payment", %{"discount" => "9801", "amount_paid" => "200000"})
+      refute over.assigns.can_checkout
+      assert html(over) =~ "Diskon maksimal 10% dari subtotal setelah promo."
+
+      paying = event(socket, "payment", %{"discount" => "9800", "amount_paid" => "200000"})
+
+      assert amounts(popup_html(paying)) == [
+               {"Subtotal", "Rp 108.000"},
+               {"Belanja Hemat", "−Rp 10.000"},
+               {"Diskon", "−Rp 9.800"},
+               {"Total", "Rp 88.200"}
+             ]
+    end
+
+    # 9.900 is allowed of 99.000, not of the 98.000 left of 108.000.
+    test "a manual discount allowed until it came in: the screen says why not", ctx do
+      {:ok, _} = Promotions.set_cashier_discount_limit(promo_admin(), "10")
+      cake = product_fixture(price: Decimal.new("7000"), stock: 10)
+      bread = product_fixture(price: Decimal.new("9000"), stock: 10)
+
+      socket =
+        ctx.user
+        |> cashier_with([ctx.coffee, cake])
+        |> event("payment", %{"discount" => "9900", "amount_paid" => "200000"})
+
+      assert socket.assigns.can_checkout
+
+      socket = event(socket, "add", %{"id" => bread.id})
+      refute socket.assigns.can_checkout
+      assert html(socket) =~ "Diskon maksimal 10% dari subtotal setelah promo."
+    end
+
+    test "with a product promotion each has its row", ctx do
+      promotion_fixture(%{product_ids: [ctx.tea.id], value: "10"})
+      socket = cashier_with(ctx.user, [ctx.coffee, ctx.tea])
+
+      assert amounts(html(socket)) == [
+               {"Hemat promo", "−Rp 1.600"},
+               {"Subtotal", "Rp 106.400"},
+               {"Belanja Hemat", "−Rp 10.000"},
+               {"Total", "Rp 96.400"}
+             ]
+    end
+  end
+
   describe "promotions at the cashier" do
     import Zahlungs.PromotionsFixtures
 

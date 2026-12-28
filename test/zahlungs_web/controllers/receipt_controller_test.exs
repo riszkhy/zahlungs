@@ -69,6 +69,32 @@ defmodule ZahlungsWeb.ReceiptControllerTest do
     refute response =~ "-Rp 0"
   end
 
+  test "a minimum spend has a row of its own, the lines keep their prices", %{conn: conn} do
+    user = user_on_shift_fixture()
+
+    [coffee, bread] =
+      for price <- ["20000", "14000"], do: product_fixture(price: Decimal.new(price))
+
+    cart = [%{product_id: coffee.id, quantity: 4}, %{product_id: bread.id, quantity: 2}]
+    receipt = &(conn |> log_in_user(user) |> get("/sales/#{&1.id}/receipt") |> html_response(200))
+
+    {:ok, before} = Sales.create_sale(user, cart, %{amount_paid: "108000"})
+    refute receipt.(before) =~ "Belanja Hemat"
+
+    Zahlungs.PromotionsFixtures.spend_fixture("100000", "10000", %{name: "Belanja Hemat"})
+    {:ok, sale} = Sales.create_sale(user, cart, %{amount_paid: "98000"})
+    response = receipt.(sale)
+
+    for amount <- ["80.000,00", "28.000,00"],
+        do: assert(response =~ ~s(<td class="r">Rp #{amount}</td>))
+
+    assert response =~ ~s(<span>Subtotal</span><span>Rp 108.000,00</span>)
+    assert response =~ ~s(<span>Belanja Hemat</span><span>-Rp 10.000,00</span>)
+    assert response =~ ~s(<span>Total</span><span>Rp 98.000,00</span>)
+    assert length(String.split(response, "Belanja Hemat")) == 2
+    refute response =~ "Hemat promo"
+  end
+
   test "the receipt says how the sale was paid", %{conn: conn} do
     user = user_on_shift_fixture()
     product = product_fixture(price: Decimal.new("5000"), stock: 10)

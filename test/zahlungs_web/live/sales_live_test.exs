@@ -477,6 +477,30 @@ defmodule ZahlungsWeb.SalesLiveTest do
     end
   end
 
+  test "a sale's detail shows its minimum spend under the subtotal" do
+    Zahlungs.PromotionsFixtures.spend_fixture("100000", "10000", %{name: "Belanja Hemat"})
+    cashier = user_on_shift_fixture()
+
+    [coffee, bread] =
+      for price <- ["20000", "14000"], do: product_fixture(price: Decimal.new(price))
+
+    cart = [%{product_id: coffee.id, quantity: 4}, %{product_id: bread.id, quantity: 2}]
+    {:ok, sale} = Sales.create_sale(cashier, cart, %{amount_paid: "98000"})
+
+    detail =
+      SalesLive.Index
+      |> mount_live(cashier, action: :show, params: %{"id" => to_string(sale.id)})
+      |> html()
+      |> String.split(~s(id="sale-modal"), parts: 2)
+      |> List.last()
+
+    assert detail =~ "Rp 80.000,00"
+    assert detail =~ "Rp 28.000,00"
+    assert detail =~ ~r{Subtotal</dt><dd>Rp 108\.000,00}
+    assert detail =~ ~r{Belanja Hemat</dt>\s*<dd[^>]*>−Rp 10\.000,00}
+    assert detail =~ ~r{Total</dt><dd>Rp 98\.000,00}
+  end
+
   test "a transfer sale's detail names the account" do
     cashier = user_on_shift_fixture()
     product = product_fixture(price: Decimal.new("5000"), stock: 10)
