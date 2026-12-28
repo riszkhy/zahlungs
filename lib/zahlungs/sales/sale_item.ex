@@ -10,9 +10,12 @@ defmodule Zahlungs.Sales.SaleItem do
     # Snapshot of the product at the time of sale, like the prices above.
     field :consignment, :boolean, default: false
     # The promotion's discount on this line, and which one gave it (its name
-    # copied, like the prices). line_total = unit_price × quantity − discount.
+    # copied, like the prices). line_total = unit_price × quantity − discount
+    # − spend_discount.
     field :discount, :decimal, default: Decimal.new(0)
     field :promotion_name, :string
+    # Its share of the sale's minimum-spend discount.
+    field :spend_discount, :decimal, default: Decimal.new(0)
     # Did this line take units out of stock (goods)? Copied at sale time, so a
     # return or void puts back only what was taken, whatever the product is now.
     field :stocked, :boolean, default: true
@@ -43,6 +46,7 @@ defmodule Zahlungs.Sales.SaleItem do
       :discount,
       :promotion_id,
       :promotion_name,
+      :spend_discount,
       :stocked,
       :note
     ])

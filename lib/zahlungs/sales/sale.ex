@@ -19,6 +19,11 @@ defmodule Zahlungs.Sales.Sale do
     field :subtotal, :decimal, default: Decimal.new(0)
     field :discount, :decimal, default: Decimal.new(0)
     field :tax, :decimal, default: Decimal.new(0)
+    # What a minimum-spend promotion took off, which one, and its name (copied).
+    # subtotal is already net of it; each item keeps its share.
+    field :spend_discount, :decimal, default: Decimal.new(0)
+    belongs_to :promotion, Zahlungs.Promotions.Promotion
+    field :promotion_name, :string
     field :total, :decimal, default: Decimal.new(0)
     field :amount_paid, :decimal, default: Decimal.new(0)
     field :change_due, :decimal, default: Decimal.new(0)

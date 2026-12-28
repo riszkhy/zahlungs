@@ -94,7 +94,8 @@ barang, bersama pengingat beli X gratis Y.
 
 ## Data
 
-Satu migrasi, hanya menambah kolom.
+Satu migrasi: menambah kolom, dan melebarkan `promotions.kind` dari 10 ke 20 huruf
+(nama jenis baru tidak muat). Data lama tidak berubah.
 
 `promotions`:
 

@@ -40,6 +40,12 @@ defmodule Zahlungs.PromotionsTest do
     attrs(Map.merge(%{"kind" => "buy_get", "buy_quantity" => "2", "free_quantity" => "1"}, extra))
   end
 
+  defp spend_attrs(extra) do
+    %{"kind" => "spend_amount", "value" => "10000", "min_spend" => "100000"}
+    |> Map.merge(extra)
+    |> attrs()
+  end
+
   describe "promotions" do
     test "an admin creates one on products and categories" do
       product = product_fixture()
@@ -268,6 +274,113 @@ defmodule Zahlungs.PromotionsTest do
       promotion = Promotions.get_promotion!(promotion.id)
       assert promotion.active
       assert {promotion.buy_quantity, promotion.free_quantity} == {2, 1}
+    end
+
+    test "an admin creates one on a minimum spend, for everything in the shop" do
+      product = product_fixture()
+
+      for extra <- [%{}, %{"product_ids" => [product.id], "buy_quantity" => "2"}] do
+        assert {:ok, saved} = Promotions.create_promotion(admin(), spend_attrs(extra))
+
+        promotion = Promotions.get_promotion!(saved.id)
+        assert {promotion.kind, promotion.targets} == {"spend_amount", []}
+        assert Decimal.equal?(promotion.min_spend, 100_000)
+        assert Decimal.equal?(promotion.value, 10_000)
+        assert {promotion.max_discount, promotion.buy_quantity} == {nil, nil}
+        assert Promotion.offer(promotion) == "Belanja Rp 100.000 potong Rp 10.000"
+      end
+    end
+
+    test "a percent of the spend may have a most it takes off" do
+      percent = %{"kind" => "spend_percent", "value" => "10"}
+
+      for {most, offer} <- [
+            {"20000", "Belanja Rp 100.000 potong 10% (maks. Rp 20.000)"},
+            {"", "Belanja Rp 100.000 potong 10%"}
+          ] do
+        assert {:ok, saved} =
+                 Promotions.create_promotion(
+                   admin(),
+                   percent |> Map.put("max_discount", most) |> spend_attrs()
+                 )
+
+        assert Promotion.offer(Promotions.get_promotion!(saved.id)) == offer
+      end
+
+      assert Promotion.offer(spend_fixture("100000", "2.5%")) == "Belanja Rp 100.000 potong 2,5%"
+
+      # Only a percent has one.
+      assert {:ok, amount} =
+               Promotions.create_promotion(admin(), spend_attrs(%{"max_discount" => "20000"}))
+
+      assert Promotions.get_promotion!(amount.id).max_discount == nil
+    end
+
+    test "a minimum spend and what it takes off are checked" do
+      admin = admin()
+      percent = %{"kind" => "spend_percent", "value" => "10"}
+
+      refused = fn field, extra ->
+        assert {:error, cs} = Promotions.create_promotion(admin, spend_attrs(extra))
+        errors = errors_on(cs)
+        assert Map.keys(errors) == [field], "#{inspect(extra)}: #{inspect(errors)}"
+        hd(errors[field])
+      end
+
+      for spend <- ["", "0", "-1", "1000000001"],
+          do: refused.(:min_spend, Map.put(percent, "min_spend", spend))
+
+      assert refused.(:min_spend, %{"min_spend" => "100000.50"}) == "harus rupiah penuh"
+
+      for value <- ["100000", "150000"],
+          do:
+            assert(
+              refused.(:value, %{"value" => value}) == "harus lebih kecil dari minimal belanja"
+            )
+
+      for value <- ["", "0", "-5"], do: refused.(:value, %{"value" => value})
+      assert refused.(:value, %{"value" => "10000.50"}) == "harus rupiah penuh"
+
+      for value <- ["0", "101"], do: refused.(:value, Map.put(percent, "value", value))
+
+      for most <- ["0", "-1", "0.50"],
+          do: refused.(:max_discount, Map.put(percent, "max_discount", most))
+
+      assert {:ok, _} =
+               Promotions.create_promotion(admin, spend_attrs(%{"min_spend" => "1000000000"}))
+    end
+
+    # A version of the app that doesn't know the kind would take it off each of
+    # its products.
+    test "a product promotion that asks for a minimum spend loses its products" do
+      category = category_fixture()
+      promotion = promotion_fixture(%{category_ids: [category.id]})
+      terms = %{"kind" => "spend_amount", "value" => "10000", "min_spend" => "100000"}
+
+      assert {:ok, _} = Promotions.update_promotion(admin(), promotion, terms)
+      promotion = Promotions.get_promotion!(promotion.id)
+      assert {promotion.kind, promotion.targets} == {"spend_amount", []}
+
+      percent = %{"kind" => "percent", "value" => "10"}
+      assert {:error, cs} = Promotions.update_promotion(admin(), promotion, percent)
+      assert errors_on(cs)[:product_ids]
+
+      product = product_fixture()
+      percent = Map.merge(percent, %{"product_ids" => [product.id], "min_spend" => "5000"})
+      assert {:ok, _} = Promotions.update_promotion(admin(), promotion, percent)
+
+      promotion = Promotions.get_promotion!(promotion.id)
+      assert {promotion.min_spend, promotion.max_discount} == {nil, nil}
+      assert promotion.product_ids == [product.id]
+    end
+
+    test "rupiah off a spend isn't kept as a percentage" do
+      promotion = spend_fixture("100000", "10000")
+
+      assert {:error, cs} =
+               Promotions.update_promotion(admin(), promotion, %{"kind" => "spend_percent"})
+
+      assert errors_on(cs)[:value]
     end
 
     test "the list says which promotions run, are coming, ended or are off" do
